@@ -1,16 +1,21 @@
-export default function PageWrapper({ children }: { children: React.ReactNode }) {
+export default function PageWrapper({
+  children,
+  wide = false,
+}: {
+  children: React.ReactNode;
+  wide?: boolean;
+}) {
   return (
-    <div className="min-h-screen" style={{
-      background: "#F9F7F4",
-      color: "#1A1917",
-      "--color-bg": "#F9F7F4",
-      "--color-surface": "#FFFFFF",
-      "--color-border": "#E8E4DF",
-      "--color-text": "#1A1917",
-      "--color-muted": "#78716C",
-      "--color-accent": "#C2410C",
-    } as React.CSSProperties}>
-      <div className="mx-auto max-w-3xl px-6 py-14">
+    <div
+      className="min-h-screen transition-colors duration-300"
+      style={{
+        background: "var(--color-bg)",
+        color: "var(--color-text)",
+      }}
+    >
+      <div
+        className={`mx-auto ${wide ? "max-w-5xl" : "max-w-3xl"} px-6 pt-28 sm:pt-32 pb-20 sm:pb-24`}
+      >
         {children}
       </div>
     </div>

@@ -1,32 +1,47 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,300..700;1,14..32,300..400&family=Lora:ital,wght@0,400..600;1,400..500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,400..600;1,9..144,400..500&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Newsreader:ital,opsz,wght@0,6..72,400..500;1,6..72,400..500&display=swap');
 @import "tailwindcss";
 @source "../";
 @plugin "@tailwindcss/typography";
 @variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
-  --font-serif: 'Lora', ui-serif, Georgia, serif;
-  --color-bg: #F9F7F4;
-  --color-surface: #FFFFFF;
-  --color-border: #E8E4DF;
-  --color-text: #1A1917;
-  --color-muted: #78716C;
-  --color-accent: #C2410C;
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Fraunces', 'Iowan Old Style', Georgia, ui-serif, serif;
+  --font-serif: 'Newsreader', 'Iowan Old Style', 'Palatino Linotype', Georgia, ui-serif, serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Botanical Atelier — Sunlit Parchment, Moss & Terracotta */
+  --color-bg: #F7F4EC;
+  --color-surface: #FFFDF9;
+  --color-surface-muted: #EFEADF;
+  --color-border: #E3DCCB;
+  --color-text: #1D241C;
+  --color-muted: #5F675C;
+  --color-accent: #2E5A3E;
+  --color-accent-warm: #B45A32;
+  --color-accent-soft: #E5EFE7;
 }
 
 .dark {
-  --color-bg: #0a0a0f;
-  --color-surface: #1e2128;
-  --color-border: rgba(255,255,255,0.1);
-  --color-text: #f5f5f4;
-  --color-muted: rgba(255,255,255,0.5);
-  --color-accent: #4ade80;
+  /* Evening Conservatory — Deep Twilight Green-Black, Sage & Lantern Clay */
+  --color-bg: #0E1310;
+  --color-surface: #151C17;
+  --color-surface-muted: #1C251F;
+  --color-border: #253129;
+  --color-text: #EFECE3;
+  --color-muted: #96A196;
+  --color-accent: #8CC39C;
+  --color-accent-warm: #E29B74;
+  --color-accent-soft: #1B2D21;
 }
 
 @layer base {
   html {
     background-color: var(--browser-chrome-color, var(--color-bg));
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
   }
   body {
     background-color: var(--color-bg);
@@ -36,22 +51,27 @@
     -moz-osx-font-smoothing: grayscale;
     font-feature-settings: "kern" 1, "liga" 1, "cv11" 1;
   }
+  ::selection {
+    background: var(--color-accent-soft);
+    color: var(--color-text);
+  }
 
   pre {
-    @apply overflow-x-auto rounded-xl p-5 text-sm leading-relaxed;
-    background: #1C1917;
+    @apply overflow-x-auto rounded-2xl p-5 text-sm leading-relaxed;
+    background: #141A16;
+    border: 1px solid rgba(255, 255, 255, 0.07);
   }
   code {
     font-size: 0.875em;
-    background: #EDE9E4;
-    color: #C2410C;
-    padding: 0.15em 0.4em;
-    border-radius: 4px;
-    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    background: var(--color-surface-muted);
+    color: var(--color-accent-warm);
+    padding: 0.15em 0.45em;
+    border-radius: 6px;
+    font-family: var(--font-mono);
   }
   pre code {
     background: transparent;
-    color: #E7E5E4;
+    color: #E7EBE6;
     padding: 0;
     font-size: 1em;
   }
@@ -60,175 +80,91 @@
 /* Mermaid */
 .mermaid-wrapper {
   @apply my-8 flex justify-center overflow-x-auto rounded-2xl p-6;
-  background: #EFEBE6;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
 }
 
 /* KaTeX */
 .katex-display {
   @apply my-8 overflow-x-auto;
 }
-
 .inline-katex {
   display: inline;
 }
-
 .inline-katex .katex {
   font-size: 1em;
 }
 
-/* Lexical Editor */
-.lexical-editor {
-  font-family: var(--font-serif);
-  font-size: 1rem;
-  line-height: 1.7;
-  color: #37352F;
-}
-
-.editor-paragraph {
-  margin: 0.5rem 0;
-}
-
-.editor-h1 {
-  font-size: 2.5rem;
-  font-weight: 700;
-  line-height: 1.2;
-  margin-top: 1rem;
-  margin-bottom: 0.25rem;
-  font-family: var(--font-sans);
-}
-
-.editor-h2 {
-  font-size: 1.875rem;
-  font-weight: 600;
-  line-height: 1.3;
-  margin-top: 0.75rem;
-  margin-bottom: 0.25rem;
-  font-family: var(--font-sans);
-}
-
-.editor-h3 {
-  font-size: 1.5rem;
-  font-weight: 600;
-  line-height: 1.4;
-  margin-top: 0.5rem;
-  margin-bottom: 0.25rem;
-  font-family: var(--font-sans);
-}
-
-.editor-ul {
-  list-style-type: disc;
-  padding-left: 1.5rem;
-  margin: 0.5rem 0;
-}
-
-.editor-ol {
-  list-style-type: decimal;
-  padding-left: 1.5rem;
-  margin: 0.5rem 0;
-}
-
-.editor-li {
-  margin: 0.25rem 0;
-}
-
-.editor-nested-li {
-  list-style-type: circle;
-}
-
-.editor-blockquote {
-  border-left: 3px solid #37352F;
-  padding-left: 1rem;
-  margin: 1rem 0;
-  color: #37352F;
-}
-
-.editor-text-code {
-  background: rgba(135, 131, 120, 0.15);
-  color: #EB5757;
-  padding: 0.2em 0.4em;
-  border-radius: 3px;
-  font-size: 0.85em;
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-}
-
-.editor-code-block {
-  background: #1C1917;
-  color: #E7E5E4;
-  padding: 1rem;
-  border-radius: 8px;
-  margin: 1rem 0;
-  overflow-x: auto;
-  font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-  font-size: 0.875rem;
-  line-height: 1.6;
-  tab-size: 2;
-}
-
-.editor-link {
-  color: #1A1917;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.editor-image-wrapper {
-  display: block;
-  margin: 1rem 0;
-}
-
-.editor-hr-wrapper {
-  margin: 1.5rem 0;
-}
-
-/* Prose — post body */
+/* Botanical Editorial Prose */
 .prose {
-  --tw-prose-body:        #292524;
-  --tw-prose-headings:    #1A1917;
-  --tw-prose-lead:        #57534E;
-  --tw-prose-links:       #1A1917;
-  --tw-prose-bold:        #1A1917;
-  --tw-prose-counters:    #A8A29E;
-  --tw-prose-bullets:     #D6D3D1;
-  --tw-prose-hr:          #E8E4DF;
-  --tw-prose-quotes:      #1A1917;
-  --tw-prose-quote-borders: #C2410C;
-  --tw-prose-captions:    #78716C;
-  --tw-prose-code:        #C2410C;
-  --tw-prose-pre-bg:      #1C1917;
-  --tw-prose-th-borders:  #E8E4DF;
-  --tw-prose-td-borders:  #F5F5F4;
+  --tw-prose-body: var(--color-text);
+  --tw-prose-headings: var(--color-text);
+  --tw-prose-lead: var(--color-muted);
+  --tw-prose-links: var(--color-accent);
+  --tw-prose-bold: var(--color-text);
+  --tw-prose-counters: var(--color-muted);
+  --tw-prose-bullets: var(--color-accent);
+  --tw-prose-hr: var(--color-border);
+  --tw-prose-quotes: var(--color-text);
+  --tw-prose-quote-borders: var(--color-accent);
+  --tw-prose-captions: var(--color-muted);
+  --tw-prose-code: var(--color-accent-warm);
+  --tw-prose-pre-bg: #141A16;
+  --tw-prose-th-borders: var(--color-border);
+  --tw-prose-td-borders: var(--color-border);
+  --tw-prose-invert-body: var(--color-text);
+  --tw-prose-invert-headings: var(--color-text);
+  --tw-prose-invert-lead: var(--color-muted);
+  --tw-prose-invert-links: var(--color-accent);
+  --tw-prose-invert-bold: var(--color-text);
+  --tw-prose-invert-counters: var(--color-muted);
+  --tw-prose-invert-bullets: var(--color-accent);
+  --tw-prose-invert-hr: var(--color-border);
+  --tw-prose-invert-quotes: var(--color-text);
+  --tw-prose-invert-quote-borders: var(--color-accent);
+  --tw-prose-invert-captions: var(--color-muted);
+  --tw-prose-invert-code: var(--color-accent-warm);
+  --tw-prose-invert-pre-bg: #141A16;
+  --tw-prose-invert-th-borders: var(--color-border);
+  --tw-prose-invert-td-borders: var(--color-border);
+
   font-family: var(--font-serif);
   font-size: 1.125rem;
-  line-height: 1.85;
-  color: #292524;
+  line-height: 1.88;
+  color: var(--color-text);
 }
 .prose h1, .prose h2, .prose h3, .prose h4 {
-  font-family: var(--font-sans);
-  font-weight: 600;
+  font-family: var(--font-display);
+  font-weight: 500;
   letter-spacing: -0.02em;
+  color: var(--color-text);
 }
 .prose h2 {
   margin-top: 2.5em;
-  font-size: 1.4em;
+  font-size: 1.55em;
 }
 .prose h3 {
   margin-top: 2em;
-  font-size: 1.2em;
+  font-size: 1.25em;
 }
 .prose a {
+  color: var(--color-accent);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   font-weight: 500;
+  transition: opacity 0.15s ease;
 }
 .prose a:hover {
-  color: #C2410C;
+  opacity: 0.72;
 }
 .prose blockquote {
   font-style: italic;
   border-left-width: 3px;
-  border-left-color: #C2410C;
-  background: #FEF9F5;
+  border-left-color: var(--color-accent);
+  background: var(--color-surface);
+  color: var(--color-muted);
   padding: 1em 1.5em;
-  border-radius: 0 8px 8px 0;
+  border-radius: 0 14px 14px 0;
 }
 .prose blockquote p::before,
 .prose blockquote p::after {
@@ -236,14 +172,14 @@
 }
 .prose img {
   @apply rounded-2xl;
+  border: 1px solid var(--color-border);
 }
 .prose hr {
-  border-color: #E8E4DF;
+  border-color: var(--color-border);
 }
 
-
-:root { --site-header-height: 3rem; }
-@media (min-width: 640px) { :root { --site-header-height: 3.5rem; } }
+:root { --site-header-height: 3.5rem; }
+@media (min-width: 640px) { :root { --site-header-height: 4rem; } }
 .site-header { padding-top: env(safe-area-inset-top, 0px); }
 .site-header-inner {
   padding-left: max(1.5rem, env(safe-area-inset-left, 0px));

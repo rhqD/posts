@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { Volume2, VolumeX } from "lucide-react";
 
-export default function BGMPlayer() {
+export default function BGMPlayer({ color }: { color?: string }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [playing, setPlaying] = useState(false);
   const [mounted, setMounted] = useState(false);
@@ -35,15 +35,14 @@ export default function BGMPlayer() {
 
   return (
     <button
+      type="button"
       onClick={toggle}
-      className="p-1.5 rounded-lg transition-all duration-300 hover:bg-black/5 dark:hover:bg-white/10 relative"
+      className="p-1.5 rounded-md transition-opacity duration-150 hover:opacity-100 opacity-85 relative cursor-pointer"
+      style={{ color: playing ? "var(--color-accent)" : color }}
+      aria-label={playing ? "Pause ambient audio" : "Play ambient audio"}
       title={playing ? "Pause BGM" : "Play BGM"}
     >
-      {playing ? (
-        <Volume2 size={16} className="text-emerald-400" />
-      ) : (
-        <VolumeX size={16} className="text-black/40 dark:text-white/40" />
-      )}
+      {playing ? <Volume2 size={15} strokeWidth={1.75} /> : <VolumeX size={15} strokeWidth={1.75} />}
     </button>
   );
 }

@@ -68,11 +68,12 @@ function RichText({ text }: { text: NotionBlock[] }) {
         if (annotations.bold) cls += " font-bold";
         if (annotations.italic) cls += " italic";
         if (annotations.strikethrough) cls += " line-through";
-        if (annotations.code) cls += " bg-stone-100 dark:bg-stone-800 px-1 py-0.5 rounded text-sm font-mono text-red-600";
+        if (annotations.code) cls += " px-1.5 py-0.5 rounded text-sm font-mono";
         const url = t.text?.link?.url || t.href;
         const content = t.plain_text || "";
-        if (url) return <a key={i} href={url} className={`underline underline-offset-2 ${cls}`}>{content}</a>;
-        return <span key={i} className={cls}>{content}</span>;
+        const codeStyle = annotations.code ? { background: "var(--color-surface-muted)", color: "var(--color-accent)" } : undefined;
+        if (url) return <a key={i} href={url} className={`underline underline-offset-2 ${cls}`} style={codeStyle}>{content}</a>;
+        return <span key={i} className={cls} style={codeStyle}>{content}</span>;
       })}
     </>
   );
@@ -125,7 +126,10 @@ function BlockRenderer({ block, pageId }: { block: NotionBlock; pageId: string }
 
     case "quote":
       return (
-        <blockquote className="border-l-4 border-green-400 pl-4 my-4 italic text-stone-500">
+        <blockquote
+          className="pl-4 my-5 italic"
+          style={{ borderLeft: "2px solid var(--color-accent)", color: "var(--color-muted)" }}
+        >
           <RichText text={value.rich_text} />
           {children && children.map((c, i) => <BlockRenderer key={i} block={c} pageId={pageId} />)}
         </blockquote>
@@ -133,7 +137,10 @@ function BlockRenderer({ block, pageId }: { block: NotionBlock; pageId: string }
 
     case "callout":
       return (
-        <div className="flex gap-3 p-4 my-4 rounded-xl bg-stone-50 dark:bg-stone-800 border">
+        <div
+          className="flex gap-3 p-4 my-5 rounded-xl"
+          style={{ background: "var(--color-surface)", border: "1px solid var(--color-border)" }}
+        >
           {value.icon?.emoji && <span className="text-xl">{value.icon.emoji}</span>}
           <div className="flex-1"><RichText text={value.rich_text} /></div>
         </div>
@@ -268,7 +275,13 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   }, [code, language, prismLang]);
 
   if (language === "mermaid") {
-    return <div ref={ref} className="my-6 overflow-x-auto rounded-xl p-4 bg-white border" />;
+    return (
+      <div
+        ref={ref}
+        className="my-6 overflow-x-auto rounded-xl p-5"
+        style={{ background: "#FCFBF8", border: "1px solid var(--color-border)" }}
+      />
+    );
   }
 
   return (

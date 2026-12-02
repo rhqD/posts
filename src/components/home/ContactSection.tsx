@@ -2,16 +2,17 @@
 
 import { motion } from "framer-motion";
 import { useState } from "react";
-import { Github, Linkedin, Twitter, Globe, Mail, Download, Copy, Check, Flower2, MessageCircle } from "lucide-react";
-import { staggerContainer, scaleIn } from "@/lib/animations";
+import Link from "next/link";
+import { ArrowRight, ArrowUpRight, Check, Copy, Download, Github, Linkedin, Mail, Sprout, Twitter } from "lucide-react";
 import type { Profile } from "@/lib/types";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const socials: { key: string; label: string; icon: any; color: string; hoverGlow: string }[] = [
-  { key: "github", label: "GitHub", icon: Github, color: "#f0f6fc", hoverGlow: "rgba(240,246,252,0.15)" },
-  { key: "linkedin", label: "LinkedIn", icon: Linkedin, color: "#0a66c2", hoverGlow: "rgba(10,102,194,0.15)" },
-  { key: "twitter", label: "Twitter", icon: Twitter, color: "#1d9bf0", hoverGlow: "rgba(29,155,240,0.15)" },
-];
+const ease = [0.22, 1, 0.36, 1] as const;
+
+const socials = [
+  { key: "github", label: "GitHub", icon: Github },
+  { key: "linkedin", label: "LinkedIn", icon: Linkedin },
+  { key: "twitter", label: "Twitter", icon: Twitter },
+] as const;
 
 export default function ContactSection({ profile }: { profile: Profile | null }) {
   const [copied, setCopied] = useState(false);
@@ -25,152 +26,139 @@ export default function ContactSection({ profile }: { profile: Profile | null })
   };
 
   return (
-    <section id="contact" className="px-6 py-12 sm:py-16 relative overflow-hidden"
-      style={{ background: "linear-gradient(180deg, #0a0d10 0%, #0d1117 50%, #0a0a0f 100%)" }}>
-      {/* Floating flower/plant silhouettes */}
-      <motion.div className="absolute top-1/4 right-[5%] pointer-events-none opacity-[0.04]"
-        animate={{ rotate: [0, 10, 0, -10, 0], y: [0, -15, 0, 15, 0] }}
-        transition={{ duration: 20, repeat: Infinity }}>
-        <Flower2 size={120} />
-      </motion.div>
-      <motion.div className="absolute bottom-1/4 left-[5%] pointer-events-none opacity-[0.03]"
-        animate={{ rotate: [0, -8, 0, 8, 0], y: [0, 10, 0, -10, 0] }}
-        transition={{ duration: 15, repeat: Infinity }}>
-        <Flower2 size={100} />
-      </motion.div>
+    <section
+      id="contact"
+      className="px-6 py-16 sm:py-24"
+      style={{ background: "var(--color-bg)", color: "var(--color-text)" }}
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        whileInView={{ opacity: 1, y: 0 }}
+        viewport={{ once: true, amount: 0.25 }}
+        transition={{ duration: 0.5, ease }}
+        className="mx-auto max-w-4xl rounded-3xl px-7 py-12 sm:px-14 sm:py-16 text-center relative overflow-hidden"
+        style={{
+          background: "var(--color-surface)",
+          border: "1px solid var(--color-border)",
+        }}
+      >
+        {/* Soft ambient conservatory glow */}
+        <div
+          aria-hidden="true"
+          className="absolute -top-24 -right-24 w-72 h-72 rounded-full pointer-events-none opacity-45 blur-3xl"
+          style={{ background: "var(--color-accent-soft)" }}
+        />
 
-      <div className="max-w-2xl mx-auto text-center relative z-10">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ duration: 0.5 }}
-          className="mb-8 sm:mb-12"
-        >
-          <span className="text-xs font-semibold uppercase tracking-[0.3em] mb-4 block" style={{ color: "rgba(168,255,200,0.4)" }}>
-            <MessageCircle size={12} className="inline mr-2" />
-            Contact
-          </span>
-          <h2 className="text-3xl sm:text-5xl font-bold tracking-tight mb-4" style={{ color: "#fff", fontFamily: "var(--font-serif)" }}>
-            Let&apos;s<br />
-            <span style={{ background: "linear-gradient(90deg, #4ade80, #22d3ee, #a78bfa)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}>
-              grow together
-            </span>
-          </h2>
-          <p className="text-sm" style={{ color: "rgba(255,255,255,0.3)" }}>
-            {profile ? "Open to conversations about frontend, perf, gardening, or anything interesting." : "Find me online."}
+        <div className="relative z-10">
+          <div
+            className="w-10 h-10 rounded-full mx-auto mb-5 flex items-center justify-center"
+            style={{ background: "var(--color-accent-soft)", color: "var(--color-accent)" }}
+          >
+            <Sprout size={18} strokeWidth={1.75} />
+          </div>
+
+          <p
+            className="text-xs uppercase tracking-[0.2em] font-medium mb-3"
+            style={{ color: "var(--color-accent-warm)" }}
+          >
+            Correspondence
           </p>
-        </motion.div>
+          <h2
+            className="text-3xl sm:text-5xl font-normal tracking-[-0.025em] mb-4"
+            style={{ fontFamily: "var(--font-display)", color: "var(--color-text)" }}
+          >
+            Let&apos;s stay in touch.
+          </h2>
+          <p
+            className="text-sm sm:text-base leading-relaxed max-w-lg mx-auto mb-8"
+            style={{ color: "var(--color-muted)" }}
+          >
+            Always glad to talk about frontend architecture, web performance, small hardware experiments, or plants.
+          </p>
 
-        {/* Social icons */}
-        <motion.div
-          className="flex flex-wrap justify-center gap-3 sm:gap-4 mb-12"
-          variants={staggerContainer}
-          initial="hidden"
-          whileInView="visible"
-          viewport={{ once: true }}
-        >
-          {socials.map(({ key, label, icon: Icon, color, hoverGlow }) => {
-            const url = profile?.social_links?.[key as keyof NonNullable<Profile["social_links"]>];
-            if (!url) return null;
-            return (
-              <motion.a
-                key={key}
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                variants={scaleIn}
-                whileHover={{ scale: 1.12, y: -4 }}
-                whileTap={{ scale: 0.95 }}
-                className="w-14 h-14 rounded-2xl flex items-center justify-center border relative overflow-hidden transition-all group/icon"
-                style={{ borderColor: "rgba(255,255,255,0.06)", background: "rgba(255,255,255,0.02)" }}
-                title={label}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.borderColor = `${color}44`;
-                  e.currentTarget.style.boxShadow = `0 0 30px ${hoverGlow}`;
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.borderColor = "rgba(255,255,255,0.06)";
-                  e.currentTarget.style.boxShadow = "none";
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            {socials.map(({ key, label, icon: Icon }) => {
+              const url = profile?.social_links?.[key];
+              if (!url) return null;
+              return (
+                <a
+                  key={key}
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-medium transition-opacity hover:opacity-80"
+                  style={{
+                    background: "var(--color-accent)",
+                    color: "var(--color-bg)",
+                  }}
+                >
+                  <Icon size={15} strokeWidth={1.8} />
+                  {label}
+                  <ArrowUpRight size={14} />
+                </a>
+              );
+            })}
+
+            {profile?.email && (
+              <button
+                type="button"
+                onClick={handleCopy}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-medium transition-opacity hover:opacity-75 cursor-pointer"
+                style={{
+                  background: "var(--color-bg)",
+                  color: "var(--color-text)",
+                  border: "1px solid var(--color-border)",
                 }}
               >
-                <Icon size={20} style={{ color: "rgba(255,255,255,0.45)" }} />
-              </motion.a>
-            );
-          })}
-          {/* Email always shown if available */}
-          {profile?.email && (
-            <motion.button
-              variants={scaleIn}
-              onClick={handleCopy}
-              whileHover={{ scale: 1.12, y: -4 }}
-              whileTap={{ scale: 0.95 }}
-              className="w-14 h-14 rounded-2xl flex items-center justify-center border relative overflow-hidden transition-all"
-              style={{ borderColor: "rgba(255,255,255,0.06)", background: "rgba(255,255,255,0.02)" }}
-              title="Copy email"
-              onMouseEnter={(e) => {
-                e.currentTarget.style.borderColor = "rgba(234,67,53,0.3)";
-                e.currentTarget.style.boxShadow = "0 0 24px rgba(234,67,53,0.1)";
+                {copied ? <Check size={14} style={{ color: "var(--color-accent)" }} /> : <Mail size={14} />}
+                {copied ? "Email copied" : profile.email}
+                {!copied && <Copy size={13} className="opacity-60" />}
+              </button>
+            )}
+
+            {profile?.resume_url && (
+              <a
+                href={profile.resume_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-medium transition-opacity hover:opacity-75"
+                style={{
+                  background: "var(--color-bg)",
+                  color: "var(--color-text)",
+                  border: "1px solid var(--color-border)",
+                }}
+              >
+                <Download size={14} />
+                Resume
+              </a>
+            )}
+
+            <Link
+              href="/posts"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm font-medium transition-opacity hover:opacity-75"
+              style={{
+                background: "var(--color-bg)",
+                color: "var(--color-text)",
+                border: "1px solid var(--color-border)",
               }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.borderColor = "rgba(255,255,255,0.06)";
-                e.currentTarget.style.boxShadow = "none";
-              }}
             >
-              {copied ? <Check size={18} className="text-green-400" /> : <Mail size={18} style={{ color: "rgba(255,255,255,0.45)" }} />}
-            </motion.button>
-          )}
-        </motion.div>
+              Browse Writing
+              <ArrowRight size={14} />
+            </Link>
+          </div>
 
-        {/* Email copy + Resume */}
-        <motion.div
-          className="flex flex-wrap justify-center gap-4"
-          initial={{ opacity: 0, y: 10 }}
-          whileInView={{ opacity: 1, y: 0 }}
-          viewport={{ once: true }}
-          transition={{ delay: 0.3, duration: 0.5 }}
-        >
-          {profile?.email && (
-            <motion.button
-              onClick={handleCopy}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.97 }}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full text-sm transition-all border"
-              style={{ borderColor: "rgba(255,255,255,0.08)", color: "rgba(255,255,255,0.35)" }}
-            >
-              {copied ? <Check size={14} className="text-green-400" /> : <Copy size={14} />}
-              {copied ? "Copied!" : profile.email}
-            </motion.button>
-          )}
-
-          {profile?.resume_url && (
-            <motion.a
-              href={profile.resume_url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full text-sm font-medium"
-              style={{ background: "linear-gradient(135deg, #4ade80, #22d3ee)", color: "#0a0a0f" }}
-              whileHover={{ scale: 1.03, boxShadow: "0 0 30px rgba(74,222,128,0.25)" }}
-              whileTap={{ scale: 0.97 }}
-            >
-              <Download size={14} />
-              Resume
-            </motion.a>
-          )}
-        </motion.div>
-
-        {/* Bottom quote */}
-        <motion.p
-          className="mt-16 text-sm italic"
-          style={{ color: "rgba(255,255,255,0.12)" }}
-          initial={{ opacity: 0 }}
-          whileInView={{ opacity: 1 }}
-          viewport={{ once: true }}
-          transition={{ delay: 0.8, duration: 0.8 }}
-        >
-          &ldquo;The best time to plant a tree was 20 years ago. The second best time is now.&rdquo;
-        </motion.p>
-      </div>
+          <p
+            className="mt-10 pt-8 text-sm italic max-w-md mx-auto"
+            style={{
+              fontFamily: "var(--font-serif)",
+              color: "var(--color-muted)",
+              borderTop: "1px solid var(--color-border)",
+            }}
+          >
+            &ldquo;The best time to plant a tree was 20 years ago. The second best time is now.&rdquo;
+          </p>
+        </div>
+      </motion.div>
     </section>
   );
 }

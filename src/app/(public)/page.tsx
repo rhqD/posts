@@ -5,7 +5,7 @@ import { getFeaturedPosts } from "@/lib/notion";
 export const dynamic = "force-static";
 
 export default async function HomePage() {
-  const featuredPosts = await getFeaturedPosts(4);
+  const featuredPosts = await getFeaturedPosts(5);
 
   return (
     <HomeSectionRenderer

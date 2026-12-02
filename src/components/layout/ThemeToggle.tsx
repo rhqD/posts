@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Sun, Moon } from "lucide-react";
 
-export default function ThemeToggle() {
+export default function ThemeToggle({ color }: { color?: string }) {
   const [dark, setDark] = useState(false);
   const [mounted, setMounted] = useState(false);
 
@@ -23,19 +23,18 @@ export default function ThemeToggle() {
     localStorage.setItem("theme", next ? "dark" : "light");
   };
 
-  if (!mounted) return <div className="w-8 h-8" />;
+  if (!mounted) return <div className="w-7 h-7" />;
 
   return (
     <button
+      type="button"
       onClick={toggle}
-      className="p-1.5 rounded-lg transition-all duration-300 hover:bg-black/5 dark:hover:bg-white/10"
+      className="p-1.5 rounded-md transition-opacity duration-150 hover:opacity-100 opacity-85 cursor-pointer"
+      style={color ? { color } : undefined}
+      aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
       title={dark ? "Switch to light mode" : "Switch to dark mode"}
     >
-      {dark ? (
-        <Sun size={16} className="text-white/50" />
-      ) : (
-        <Moon size={16} className="text-black/50" />
-      )}
+      {dark ? <Sun size={15} strokeWidth={1.75} /> : <Moon size={15} strokeWidth={1.75} />}
     </button>
   );
 }
