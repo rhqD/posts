@@ -57,9 +57,9 @@ export default function Header() {
       : overHero
         ? "linear-gradient(180deg, rgba(12,18,14,0.42) 0%, rgba(12,18,14,0) 100%)"
         : "transparent";
-  const headerBorder = scrolled && !isYard
-    ? isDark ? "1px solid #253129" : "1px solid #E3DCCB"
-    : "1px solid transparent";
+  const headerShadow = scrolled && !isYard
+    ? isDark ? "inset 0 -1px 0 #253129" : "inset 0 -1px 0 #E3DCCB"
+    : "none";
 
   const skyRgb = Number.parseInt(yardSky.slice(1), 16);
   const skyLuminance = (((skyRgb >> 16) & 255) * 0.2126 + ((skyRgb >> 8) & 255) * 0.7152 + (skyRgb & 255) * 0.0722) / 255;
@@ -73,7 +73,7 @@ export default function Header() {
       style={{
         background: headerBg,
         backdropFilter: scrolled && !isYard ? "blur(18px) saturate(140%)" : "none",
-        borderBottom: headerBorder,
+        boxShadow: headerShadow,
         WebkitTouchCallout: isYard ? "none" : undefined,
       }}
     >
