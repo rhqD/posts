@@ -7,6 +7,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -222,6 +223,29 @@ func userAgent(r *http.Request) string {
 	return ua
 }
 
+// safeAuditErr strips URLs from *url.Error and redacts sensitive inputs so
+// upstream transport or provider failures never persist PII, OTP codes, or
+// cloud tokens into audit.jsonl.
+func safeAuditErr(err error, sensitive ...string) string {
+	if err == nil {
+		return ""
+	}
+	var uerr *url.Error
+	msg := err.Error()
+	if errors.As(err, &uerr) {
+		msg = "upstream transport failed"
+	}
+	for _, s := range sensitive {
+		if s != "" {
+			msg = strings.ReplaceAll(msg, s, "<redacted>")
+		}
+	}
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return msg
+}
+
 // ---- auth -------------------------------------------------------------
 
 func (s *Server) sendSMS(w http.ResponseWriter, r *http.Request) {
@@ -265,7 +289,7 @@ func (s *Server) sendSMS(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.sms.Send(r.Context(), phone); err != nil {
 		s.record(r, store.Anonymous(), audit.KindSMS, audit.ResultFailed, map[string]any{
-			"phone": store.MaskPhone(phone), "err": err.Error(),
+			"phone": store.MaskPhone(phone), "err": safeAuditErr(err, phone),
 		})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 		return
@@ -308,11 +332,12 @@ func (s *Server) verifySMS(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusUnauthorized, "login_failed")
 		return
 	}
-	pass, err := s.sms.Check(r.Context(), phone, strings.TrimSpace(body.Code))
+	code := strings.TrimSpace(body.Code)
+	pass, err := s.sms.Check(r.Context(), phone, code)
 	pass = s.challenges.finish(phone, cookie.Value, pass && err == nil)
 	if err != nil {
 		s.record(r, store.Anonymous(), audit.KindLogin, audit.ResultFailed, map[string]any{
-			"phone": store.MaskPhone(phone), "err": err.Error(),
+			"phone": store.MaskPhone(phone), "err": safeAuditErr(err, phone, code),
 		})
 		fail(w, http.StatusUnauthorized, "login_failed")
 		return

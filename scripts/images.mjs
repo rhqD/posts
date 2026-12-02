@@ -11,7 +11,10 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 
 const DIR = process.env.CONTENT_DIR ?? 'content/posts';
@@ -21,29 +24,167 @@ const PREFIX = 'images/';
 const LIMIT = 4;
 const TIMEOUT_MS = 25000;
 const MAX_WIDTH = 1600;
+const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
 const QUALITY = 80;
-const RASTER = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/avif', 'image/tiff'];
+const ALLOWED_TYPES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/jpg',
+  'image/webp',
+  'image/avif',
+  'image/tiff',
+  'image/gif',
+]);
+const ALLOWED_FORMATS = new Set(['png', 'jpeg', 'webp', 'avif', 'tiff', 'gif']);
 // Notion's built-in page covers are served from its own CDN and are tiny
 // gradients; re-hosting them adds nothing.
-const SKIP_COVER_HOSTS = ['app.notion.com'];
+const SKIP_COVER_HOSTS = new Set(['app.notion.com']);
 const INDEX = path.join(path.dirname(DIR), 'posts.index.json');
+const SAFE_KEY = /^[a-f0-9]{16}\.webp$/;
 
 const hash = (buf) => crypto.createHash('sha256').update(buf).digest('hex').slice(0, 16);
 
-async function fetchImage(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(TIMEOUT_MS) });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
-  const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-  if (!type.startsWith('image/')) throw new Error('not an image: ' + type);
-  return { buf: Buffer.from(await res.arrayBuffer()), type };
+function isPrivateIPv4(ip) {
+  const parts = ip.split('.').map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  return (
+    a === 0 ||                                // 0.0.0.0/8
+    a === 10 ||                               // 10.0.0.0/8
+    (a === 100 && b >= 64 && b <= 127) ||     // 100.64.0.0/10 (CGNAT + Aliyun metadata 100.100.100.200)
+    a === 127 ||                              // 127.0.0.0/8
+    (a === 169 && b === 254) ||               // 169.254.0.0/16 (link-local / cloud metadata)
+    (a === 172 && b >= 16 && b <= 31) ||      // 172.16.0.0/12
+    (a === 192 && b === 168) ||               // 192.168.0.0/16
+    a >= 224                                  // multicast / reserved
+  );
 }
 
-async function normalise(img) {
-  if (!RASTER.includes(img.type)) {
-    return { data: img.buf, ext: img.type.split('/')[1] ?? 'bin' };
+export function isPrivateIP(raw) {
+  const ip = raw.replace(/^\[|\]$/g, '').split('%')[0].toLowerCase();
+  const family = net.isIP(ip);
+  if (family === 4) return isPrivateIPv4(ip);
+  if (family !== 6) return false;
+  if (ip === '::' || ip === '::1') return true;
+  if (ip.startsWith('::ffff:')) {
+    const mapped = ip.slice('::ffff:'.length);
+    if (net.isIP(mapped) === 4) return isPrivateIPv4(mapped);
+    const hex = mapped.split(':');
+    if (hex.length === 2) {
+      const hi = parseInt(hex[0], 16);
+      const lo = parseInt(hex[1], 16);
+      if (Number.isInteger(hi) && Number.isInteger(lo)) {
+        return isPrivateIPv4(`${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`);
+      }
+    }
   }
-  const data = await sharp(img.buf)
-    .rotate()
+  const first = parseInt(ip.split(':')[0] || '0', 16);
+  // fc00::/7 (ULA), fe80::/10 (link-local), ff00::/8 (multicast)
+  return (first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00;
+}
+
+export function validateImageUrl(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error('invalid image URL');
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('unsupported protocol: ' + parsed.protocol);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('URL credentials are not allowed');
+  }
+  const host = parsed.hostname.replace(/\.$/, '').toLowerCase();
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error('disallowed host: ' + host);
+  }
+  if (isPrivateIP(host)) {
+    throw new Error('disallowed private IP: ' + host);
+  }
+  return parsed;
+}
+
+async function assertPublicDestination(parsed, lookup = dns.lookup) {
+  const host = parsed.hostname.replace(/^\[|\]$/g, '');
+  if (net.isIP(host)) {
+    if (isPrivateIP(host)) throw new Error('disallowed private IP: ' + host);
+    return;
+  }
+  let records;
+  try {
+    records = await lookup(host, { all: true });
+  } catch {
+    return;
+  }
+  for (const rec of records) {
+    if (isPrivateIP(rec.address)) {
+      throw new Error('host resolved to private IP: ' + host);
+    }
+  }
+}
+
+async function readBounded(res, maxBytes = MAX_BYTES) {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(`image too large: ${declared} bytes (max ${maxBytes})`);
+  }
+  if (!res.body) return Buffer.alloc(0);
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of res.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      throw new Error(`image exceeds ${maxBytes} byte limit`);
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks, total);
+}
+
+export async function fetchImage(url, { fetchImpl = fetch, lookup = dns.lookup, maxBytes = MAX_BYTES } = {}) {
+  let current = validateImageUrl(url);
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    await assertPublicDestination(current, lookup);
+    const res = await fetchImpl(current.href, {
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      redirect: 'manual',
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get('location');
+      if (!location || hop === MAX_REDIRECTS) {
+        throw new Error('too many or invalid redirects');
+      }
+      current = validateImageUrl(new URL(location, current).href);
+      continue;
+    }
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+    if (!ALLOWED_TYPES.has(type)) {
+      throw new Error('unsupported image content-type: ' + (type || 'missing'));
+    }
+    const buf = await readBounded(res, maxBytes);
+    if (buf.length === 0) throw new Error('empty image response');
+    return { buf, type };
+  }
+  throw new Error('too many redirects');
+}
+
+export async function normalise(img) {
+  if (!ALLOWED_TYPES.has(img.type)) {
+    throw new Error('unsupported image content-type: ' + (img.type || 'missing'));
+  }
+  const animated = img.type === 'image/gif';
+  const meta = await sharp(img.buf, { animated }).metadata();
+  if (!meta.format || !ALLOWED_FORMATS.has(meta.format)) {
+    throw new Error('unsupported decoded image format: ' + (meta.format || 'unknown'));
+  }
+  let pipeline = sharp(img.buf, { animated: meta.format === 'gif' });
+  if (meta.format !== 'gif') pipeline = pipeline.rotate();
+  const data = await pipeline
     .resize({ width: MAX_WIDTH, withoutEnlargement: true })
     .webp({ quality: QUALITY, effort: 4 })
     .toBuffer();
@@ -67,9 +208,18 @@ function walk(blocks, fn) {
 const CACHE = '.images-cache';
 const cacheFile = (url) => path.join(CACHE, hash(Buffer.from(url)) + '.json');
 
+function shouldSkipCover(cover) {
+  try {
+    return SKIP_COVER_HOSTS.has(new URL(cover).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 async function processOne(url) {
   try {
-    return JSON.parse(await fs.readFile(cacheFile(url), 'utf8'));
+    const cached = JSON.parse(await fs.readFile(cacheFile(url), 'utf8'));
+    if (cached && typeof cached.key === 'string' && SAFE_KEY.test(cached.key)) return cached;
   } catch {}
   const src = await fetchImage(url);
   const { data, ext } = await normalise(src);
@@ -110,8 +260,7 @@ async function main() {
     });
 
     const cover = doc.post?.cover_url;
-    if (typeof cover === 'string' && cover.startsWith('http')
-        && !SKIP_COVER_HOSTS.some((h) => cover.includes(h))) {
+    if (typeof cover === 'string' && cover.startsWith('http') && !shouldSkipCover(cover)) {
       jobs.push({ url: cover });
     }
   }
@@ -177,4 +326,6 @@ async function main() {
     (inBytes / 1024 / 1024).toFixed(1) + 'MB -> ' + (outBytes / 1024 / 1024).toFixed(1) + 'MB), ' + failed + ' failed');
 }
 
-main().catch((err) => { console.error(err); process.exit(1); });
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((err) => { console.error(err); process.exit(1); });
+}

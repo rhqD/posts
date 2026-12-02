@@ -5,15 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"time"
 )
 
 // UpdateSecretParameter rewrites an OOS encrypted parameter. Used to persist a
 // rotated refresh token, so a restart never finds a dead one.
 func UpdateSecretParameter(ctx context.Context, hc *http.Client, region string, creds Credentials, name, value string) error {
-	if hc == nil {
-		hc = &http.Client{Timeout: 10 * time.Second}
-	}
 	endpoint := "https://oos." + region + ".aliyuncs.com/"
 	body, err := Call(ctx, hc, endpoint, "UpdateSecretParameter", "2019-06-01", creds, map[string]string{
 		"Name":  name,

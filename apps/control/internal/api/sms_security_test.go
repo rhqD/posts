@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"renhanquan/control/internal/store"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +129,47 @@ func TestClientIPTrustsOnlyLocalProxyLastHop(t *testing.T) {
 		req.Header.Set("X-Forwarded-For", tc.xff)
 		if got := clientIP(req); got != tc.want {
 			t.Fatalf("%s: %s", tc.peer, got)
+		}
+	}
+}
+
+type leakySMS struct{}
+
+func (leakySMS) Name() string { return "leaky" }
+func (leakySMS) Send(_ context.Context, phone string) error {
+	return &url.Error{Op: "Get", URL: "https://dypnsapi.aliyuncs.com/?PhoneNumber=" + phone + "&SecurityToken=SECRET_STS", Err: errors.New("timeout")}
+}
+func (leakySMS) Check(_ context.Context, phone, code string) (bool, error) {
+	return false, errors.New("bad phone " + phone + " code " + code)
+}
+
+func TestSMSFailuresNeverAuditRawPhoneCodeOrURL(t *testing.T) {
+	f, _, _ := managementFixture(t)
+	phone := "13800000001"
+	code := "987654"
+
+	// Trigger a real send with a leaky provider to verify send-error sanitization.
+	f.api.sms = leakySMS{}
+	requireStatus(t, callManagement(f, nil, "POST", "/auth/sms/send", map[string]any{"phone": phone}), 200)
+
+	// Activate a valid challenge, then fail Check with a leaky error.
+	f.api.challenges.activate(phone, strings.Repeat("a", 64))
+	requireStatus(t, callManagement(f, nil, "POST", "/auth/sms/verify", map[string]any{"phone": phone, "code": code}, &http.Cookie{Name: "sid_login", Value: strings.Repeat("a", 64)}), 401)
+
+	f.api.audit.Close()
+	entries, err := f.st.Audit().Query(context.Background(), store.Query{}, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) < 2 {
+		t.Fatalf("expected audit entries, got %d", len(entries))
+	}
+	for _, e := range entries {
+		errText, _ := e.Detail["err"].(string)
+		for _, secret := range []string{phone, code, "SECRET_STS", "dypnsapi.aliyuncs.com"} {
+			if strings.Contains(errText, secret) {
+				t.Fatalf("audit entry %s leaked %q in err: %q", e.Kind, secret, errText)
+			}
 		}
 	}
 }

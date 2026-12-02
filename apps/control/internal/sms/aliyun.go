@@ -45,7 +45,12 @@ func NewAliyun(ak, secret string) *Aliyun {
 		TemplateParam: `{"code":"##code##","min":"5"}`,
 		CodeLength:    6,
 		Endpoint:      "https://dypnsapi.aliyuncs.com/",
-		HTTP:          &http.Client{Timeout: 10 * time.Second},
+		HTTP: &http.Client{
+			Timeout: 10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
 	}
 }
 
@@ -106,13 +111,14 @@ func (a *Aliyun) call(ctx context.Context, params map[string]string) ([]byte, er
 		return nil, err
 	}
 
+	action := params["Action"]
 	p := map[string]string{
 		"Format":           "JSON",
 		"Version":          "2017-05-25",
 		"AccessKeyId":      cred.AccessKeyID,
 		"SignatureMethod":  "HMAC-SHA1",
 		"SignatureVersion": "1.0",
-		"SignatureNonce":   fmt.Sprintf("%d", time.Now().UnixNano()),
+		"SignatureNonce":   aliyun.NewNonce(),
 		"Timestamp":        time.Now().UTC().Format("2006-01-02T15:04:05Z"),
 	}
 	if cred.SecurityToken != "" {
@@ -121,30 +127,36 @@ func (a *Aliyun) call(ctx context.Context, params map[string]string) ([]byte, er
 	for k, v := range params {
 		p[k] = v
 	}
-	p["Signature"] = aliyun.SignV1(cred.AccessKeySecret, p)
+	p["Signature"] = aliyun.SignV1Method(http.MethodPost, cred.AccessKeySecret, p)
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.Endpoint+"?"+aliyun.CanonicalQuery(p), nil)
+	// Send parameters in a form-encoded POST body so phone numbers, OTP codes
+	// and STS tokens never appear in request URLs or *url.Error messages.
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.Endpoint, strings.NewReader(aliyun.CanonicalQuery(p)))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("aliyun sms %s: invalid endpoint", action)
 	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("aliyun sms %s: transport failed", action)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("aliyun sms: status %d: %s", resp.StatusCode, string(body))
+		return nil, fmt.Errorf("aliyun sms %s: response read failed", action)
 	}
 	var head struct {
-		Code    string `json:"Code"`
-		Message string `json:"Message"`
+		Code string `json:"Code"`
 	}
-	if err := json.Unmarshal(body, &head); err == nil && head.Code != "" && head.Code != "OK" {
-		return nil, errors.New("aliyun sms: " + head.Code + " " + head.Message)
+	_ = json.Unmarshal(body, &head)
+	if resp.StatusCode != http.StatusOK {
+		if head.Code != "" {
+			return nil, fmt.Errorf("aliyun sms %s: status %d (%s)", action, resp.StatusCode, head.Code)
+		}
+		return nil, fmt.Errorf("aliyun sms %s: status %d", action, resp.StatusCode)
+	}
+	if head.Code != "" && head.Code != "OK" {
+		return nil, errors.New("aliyun sms: " + head.Code)
 	}
 	return body, nil
 }

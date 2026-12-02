@@ -37,7 +37,7 @@ func (e *ECSRoleCreds) Fetch(ctx context.Context) (Cred, error) {
 
 	hc := e.Client
 	if hc == nil {
-		hc = &http.Client{Timeout: 5 * time.Second}
+		hc = defaultHTTPClient(5 * time.Second)
 	}
 
 	token, err := e.metadataToken(ctx, hc)
@@ -48,17 +48,16 @@ func (e *ECSRoleCreds) Fetch(ctx context.Context) (Cred, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		metadataBase+"/latest/meta-data/ram/security-credentials/"+e.Role, nil)
 	if err != nil {
-		return Cred{}, err
+		return Cred{}, fmt.Errorf("aliyun: invalid metadata request")
 	}
 	req.Header.Set("X-aliyun-ecs-metadata-token", token)
 	resp, err := hc.Do(req)
 	if err != nil {
-		return Cred{}, err
+		return Cred{}, fmt.Errorf("aliyun: metadata transport failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return Cred{}, fmt.Errorf("aliyun: metadata returned %d: %s", resp.StatusCode, string(body))
+		return Cred{}, fmt.Errorf("aliyun: metadata returned %d", resp.StatusCode)
 	}
 
 	var payload struct {
@@ -83,20 +82,20 @@ func (e *ECSRoleCreds) Fetch(ctx context.Context) (Cred, error) {
 func (e *ECSRoleCreds) metadataToken(ctx context.Context, hc *http.Client) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, metadataBase+"/latest/api/token", nil)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("aliyun: invalid metadata token request")
 	}
 	req.Header.Set("X-aliyun-ecs-metadata-token-ttl-seconds", strconv.Itoa(21600))
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("aliyun: metadata token transport failed")
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 512))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("aliyun: metadata token read failed")
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("aliyun: metadata token %d: %s", resp.StatusCode, string(body))
+		return "", fmt.Errorf("aliyun: metadata token %d", resp.StatusCode)
 	}
 	return string(body), nil
 }

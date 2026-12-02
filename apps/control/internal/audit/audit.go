@@ -132,7 +132,23 @@ func (l *Logger) write(it item) {
 	e.PrevHash = l.prev
 	e.Hash = ""
 
-	payload, err := json.Marshal(e)
+	raw, err := json.Marshal(e)
+	if err != nil {
+		if it.ack != nil {
+			it.ack <- err
+		}
+		return
+	}
+	// Canonicalize through store.Entry so nested structs in Detail become
+	// map[string]any with deterministic key order.
+	var canonical store.Entry
+	if err := json.Unmarshal(raw, &canonical); err != nil {
+		if it.ack != nil {
+			it.ack <- err
+		}
+		return
+	}
+	payload, err := json.Marshal(canonical)
 	if err != nil {
 		if it.ack != nil {
 			it.ack <- err
@@ -140,15 +156,15 @@ func (l *Logger) write(it item) {
 		return
 	}
 	sum := sha256.Sum256(append([]byte(l.prev), payload...))
-	e.Hash = hex.EncodeToString(sum[:])
+	canonical.Hash = hex.EncodeToString(sum[:])
 
-	if err := l.st.Audit().Append(context.Background(), e); err != nil {
+	if err := l.st.Audit().Append(context.Background(), canonical); err != nil {
 		if it.ack != nil {
 			it.ack <- err
 		}
 		return
 	}
-	l.prev = e.Hash
+	l.prev = canonical.Hash
 	if it.ack != nil {
 		it.ack <- nil
 	}

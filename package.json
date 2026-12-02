@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test:security": "node --test tests/post-slug.test.mjs tests/mermaid.browser.test.mjs",
+    "test:security": "node --test tests/post-slug.test.mjs tests/images.test.mjs tests/mermaid.browser.test.mjs",
     "test:avatar": "node --test tests/avatar.browser.test.mjs",
     "test:yard": "node --test tests/yard-climate.browser.test.mjs tests/yard-model-cache.browser.test.mjs"
   },

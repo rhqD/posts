@@ -11,9 +11,14 @@ import (
 	"strings"
 )
 
-// SignV1 computes the RPC signature for a parameter set (HMAC-SHA1 over the
+// SignV1 computes the RPC signature for a GET parameter set (HMAC-SHA1 over the
 // canonical query, base64-encoded). The signature itself is not part of params.
 func SignV1(secret string, params map[string]string) string {
+	return SignV1Method("GET", secret, params)
+}
+
+// SignV1Method computes the RPC signature for the given HTTP method ("GET" or "POST").
+func SignV1Method(method, secret string, params map[string]string) string {
 	keys := make([]string, 0, len(params))
 	for k := range params {
 		if k == "Signature" {
@@ -33,7 +38,7 @@ func SignV1(secret string, params map[string]string) string {
 		canonical.WriteString(PercentEncode(params[k]))
 	}
 
-	toSign := "GET" + "&" + PercentEncode("/") + "&" + PercentEncode(canonical.String())
+	toSign := method + "&" + PercentEncode("/") + "&" + PercentEncode(canonical.String())
 	mac := hmac.New(sha1.New, []byte(secret+"&"))
 	mac.Write([]byte(toSign))
 	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
