@@ -2,6 +2,7 @@ package filestore
 
 import (
 	"context"
+	"fmt"
 	"sort"
 
 	"renhanquan/control/internal/store"
@@ -145,6 +146,14 @@ func (r *devices) Upsert(_ context.Context, d *store.Device) error {
 	r.f.mu.Lock()
 	defer r.f.mu.Unlock()
 	c := *d
+	switch c.IntegrationStatus {
+	case "":
+		// Before local inventory existed, every stored device came from discovery.
+		c.IntegrationStatus = store.Integrated
+	case store.Integrated, store.NotIntegrated:
+	default:
+		return fmt.Errorf("unknown device integration status %q", c.IntegrationStatus)
+	}
 	r.f.devices[d.Key] = &c
 	return nil
 }

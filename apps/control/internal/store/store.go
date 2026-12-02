@@ -64,17 +64,27 @@ type Policy struct {
 	GrantedAt   time.Time   `json:"granted_at"`
 }
 
+type IntegrationStatus string
+
+const (
+	Integrated    IntegrationStatus = "integrated"
+	NotIntegrated IntegrationStatus = "not_integrated"
+)
+
 type Device struct {
-	Key      string         `json:"key"`
-	Name     string         `json:"name"`
-	Room     string         `json:"room,omitempty"`
-	Provider string         `json:"provider"`
-	Kind     string         `json:"kind,omitempty"`
-	Online   bool           `json:"online"`
-	Readings []string       `json:"readings,omitempty"`
-	Actions  map[string]any `json:"actions,omitempty"`
-	Hidden   bool           `json:"hidden,omitempty"`
-	Missing  bool           `json:"missing,omitempty"`
+	IntegrationStatus IntegrationStatus `json:"integration_status"`
+	Key               string            `json:"key"`
+	Name              string            `json:"name"`
+	Room              string            `json:"room,omitempty"`
+	Location          string            `json:"location,omitempty"`
+	SceneKey          string            `json:"scene_key,omitempty"`
+	Provider          string            `json:"provider"`
+	Kind              string            `json:"kind,omitempty"`
+	Online            bool              `json:"online"`
+	Readings          []string          `json:"readings,omitempty"`
+	Actions           map[string]any    `json:"actions,omitempty"`
+	Hidden            bool              `json:"hidden,omitempty"`
+	Missing           bool              `json:"missing,omitempty"`
 }
 
 func (d *Device) Supports(action string) bool {

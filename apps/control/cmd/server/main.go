@@ -92,6 +92,10 @@ func main() {
 		log.Fatalf("sync devices: %v", err)
 	}
 
+	if err := seedYardPanel(ctx, st, al, os.Getenv("YARD_HOME_ADDRESS")); err != nil {
+		log.Fatalf("register yard panel: %v", err)
+	}
+
 	if err := bootstrap(ctx, st, az, adminPhone, ttl); err != nil {
 		log.Fatalf("bootstrap: %v", err)
 	}
@@ -337,7 +341,7 @@ func newXiaomiProvider(ctx context.Context) (device.Provider, error) {
 // hidden/missing devices, and per-device read ACL for every recipient/event.
 func publishDeviceUpdate(ctx context.Context, st store.Store, hub *events.Hub, update device.Update) {
 	d, err := st.Devices().Get(ctx, update.Key)
-	if err != nil {
+	if err != nil || d.IntegrationStatus == store.NotIntegrated {
 		return
 	}
 	if d.Online != update.Online {
@@ -487,7 +491,12 @@ func watchDevices(ctx context.Context, st store.Store, prov device.Provider, hub
 			}
 			keys := make([]string, 0, len(list))
 			for _, d := range list {
-				keys = append(keys, d.Key)
+				if d.IntegrationStatus == store.Integrated {
+					keys = append(keys, d.Key)
+				}
+			}
+			if len(keys) == 0 {
+				continue
 			}
 			states, err := prov.Read(ctx, keys)
 			if err != nil {

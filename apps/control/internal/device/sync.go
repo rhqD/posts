@@ -25,6 +25,12 @@ func Sync(ctx context.Context, st store.Store, provider Provider) error {
 			return err
 		}
 		for _, d := range previous {
+			if d.IntegrationStatus == store.NotIntegrated {
+				if seen[d.Key] {
+					return store.ErrConflict
+				}
+				continue
+			}
 			if failed[d.Provider] {
 				// A vendor outage is not a device deletion. Preserve local metadata,
 				// permissions, and missing status while reporting it offline.
@@ -47,12 +53,14 @@ func Sync(ctx context.Context, st store.Store, provider Provider) error {
 			for k, v := range d.Actions {
 				actions[k] = v
 			}
-			next := &store.Device{Key: d.Key, Name: d.Name, Room: d.Room, Kind: d.Kind, Online: d.Online, Provider: d.Provider, Readings: d.Readings, Actions: actions}
+			next := &store.Device{IntegrationStatus: store.Integrated, Key: d.Key, Name: d.Name, Room: d.Room, Kind: d.Kind, Online: d.Online, Provider: d.Provider, Readings: d.Readings, Actions: actions}
 			if prev, err := tx.Devices().Get(ctx, d.Key); err == nil {
 				if prev.Name != "" {
 					next.Name = prev.Name
 				}
 				next.Room = prev.Room
+				next.SceneKey = prev.SceneKey
+				next.Location = prev.Location
 				next.Hidden = prev.Hidden
 			}
 			if err := tx.Devices().Upsert(ctx, next); err != nil {

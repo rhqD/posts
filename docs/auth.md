@@ -389,6 +389,7 @@ ADDR=:8080 DATA_DIR=./data SMS_MODE=fake \
 | `SMS_TEMPLATE_PARAM` | `{"code":"##code##","min":"5"}` | 由平台生成验证码 |
 | `ALIYUN_ACCESS_KEY_ID/SECRET` | — | 仅 `SMS_CREDENTIALS=env` 时需要 |
 | `ALLOWED_PHONES` | — | 必填，空则启动失败 |
+| `YARD_HOME_ADDRESS` | — | 住宅的完整位置前缀。配置后，启动时登记 3D 面板的八组灯具和 202 卧室空调，在设备表保存完整 `location`；实际门牌仅配置在控制面主机。 |
 | `ADMIN_PHONE` | — | 首次启动建管理员 |
 | `SESSION_TTL` | `720h` | 会话有效期 |
 | `COOKIE_SECURE` | `true` | 本地 http 调试设 `false` |
@@ -419,6 +420,8 @@ ADDR=:8080 DATA_DIR=./data SMS_MODE=fake \
 - `/manage/users/`：新增内置用户、激活/启用状态、资料头像、定向撤销会话。
 - `/manage/permissions/`：按用户或匿名访客配置每台设备的不可访问/只读/可控制，展示策略来源；管理能力单独授权。
 - `/manage/devices/`：设备状态、名称/区域/隐藏编辑、同步厂商清单、只读 3D 映射。
+
+设备记录的 `integration_status` 枚举为 `integrated`（已接入）和 `not_integrated`（未接入）。厂商同步仅刷新已接入设备；未接入设备保留在库存，跳过云端读取和命令。设备管理可查看位置与场景绑定。
 
 页面仍然静态导出，数据只从控制面 API 读取，所有管理接口服务端检查会话和 ACL：`user:* / manage`、`device:* / manage`、`policy:* / grant`、`audit:* / read`。角色名称不决定权限。不能把自己没有的能力转授他人，也不能移除最后一位启用且已激活的权限管理员。匿名访客仅支持设备授权，不能授予管理能力。
 

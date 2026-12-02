@@ -70,7 +70,9 @@ func Open(dir string) (*File, error) {
 			f.policies[p.ID] = p
 		}
 		for _, d := range current.Devices {
-			f.devices[d.Key] = d
+			if err := f.Devices().Upsert(context.Background(), d); err != nil {
+				return nil, err
+			}
 		}
 		for _, s := range current.Sessions {
 			f.sessions[s.ID] = s
@@ -98,7 +100,9 @@ func Open(dir string) (*File, error) {
 		return nil, err
 	}
 	for _, d := range devices {
-		f.devices[d.Key] = d
+		if err := f.Devices().Upsert(context.Background(), d); err != nil {
+			return nil, err
+		}
 	}
 	var sessions []*store.Session
 	if err := readJSON(filepath.Join(dir, "sessions.json"), &sessions); err != nil {

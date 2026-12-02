@@ -43,3 +43,54 @@ func TestVendorPrivateFieldsNeverReachDeviceResponsesOrEvents(t *testing.T) {
 		t.Fatal("provider cache contains private metadata")
 	}
 }
+
+type inventoryProbe struct {
+	device.Provider
+	readKeys []string
+}
+
+func (p *inventoryProbe) Read(_ context.Context, keys []string) (map[string]device.Readings, error) {
+	p.readKeys = append(p.readKeys, keys...)
+	return nil, nil
+}
+
+func TestUnintegratedDeviceIsInventoryOnly(t *testing.T) {
+	f, root, _ := managementFixture(t)
+	p := &inventoryProbe{}
+	f.api.provider = p
+	ctx := context.Background()
+	d := &store.Device{Key: "yard-entry", Name: "Entry lamp", Location: "/PRIVATE_HOME/front/", IntegrationStatus: store.NotIntegrated}
+	if err := f.st.Devices().Upsert(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	list := callManagement(f, root, "GET", "/devices", nil)
+	requireStatus(t, list, 200)
+	var rows struct {
+		Devices []struct {
+			Key               string
+			IntegrationStatus store.IntegrationStatus `json:"integration_status"`
+			Permissions       struct{ Control bool }
+		}
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range rows.Devices {
+		if row.Key == d.Key {
+			found = true
+			if row.IntegrationStatus != store.NotIntegrated || row.Permissions.Control {
+				t.Fatal("incorrect integration or command availability")
+			}
+		}
+	}
+	if !found || strings.Contains(list.Body.String(), "PRIVATE_HOME") {
+		t.Fatal("incorrect inventory projection")
+	}
+	for _, k := range p.readKeys {
+		if k == d.Key {
+			t.Fatal("polled unintegrated device")
+		}
+	}
+	requireStatus(t, callManagement(f, root, "POST", "/devices/yard-entry/commands", map[string]any{"action": "set_switch", "params": map[string]any{"value": true}}), 422)
+}

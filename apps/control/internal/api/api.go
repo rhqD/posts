@@ -471,7 +471,9 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		visible = append(visible, d)
-		keys = append(keys, d.Key)
+		if d.IntegrationStatus == store.Integrated {
+			keys = append(keys, d.Key)
+		}
 	}
 
 	states := map[string]device.Readings{}
@@ -492,17 +494,18 @@ func (s *Server) listDevices(w http.ResponseWriter, r *http.Request) {
 			state = device.Readings{}
 		}
 		out = append(out, map[string]any{
-			"key":      d.Key,
-			"name":     d.Name,
-			"room":     d.Room,
-			"kind":     d.Kind,
-			"online":   d.Online,
-			"readings": d.Readings,
-			"actions":  actions,
-			"state":    state,
+			"key":                d.Key,
+			"name":               d.Name,
+			"room":               d.Room,
+			"kind":               d.Kind,
+			"online":             d.Online,
+			"integration_status": d.IntegrationStatus,
+			"readings":           d.Readings,
+			"actions":            actions,
+			"state":              state,
 			"permissions": map[string]any{
 				"read":    true,
-				"control": s.acl.Can(subj, "device:"+d.Key, "control"),
+				"control": d.IntegrationStatus == store.Integrated && s.acl.Can(subj, "device:"+d.Key, "control"),
 			},
 		})
 	}
@@ -533,7 +536,7 @@ func (s *Server) command(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, "not_found")
 		return
 	}
-	if !dev.Supports(body.Action) {
+	if dev.IntegrationStatus == store.NotIntegrated || !dev.Supports(body.Action) {
 		fail(w, http.StatusUnprocessableEntity, "unsupported_action")
 		return
 	}
@@ -638,7 +641,7 @@ func (s *Server) filterEventStates(ctx context.Context, subj store.Subject, payl
 			continue
 		}
 		d, err := s.st.Devices().Get(ctx, key)
-		if err != nil || d.Hidden || d.Missing {
+		if err != nil || d.Hidden || d.Missing || d.IntegrationStatus == store.NotIntegrated {
 			continue
 		}
 		visible[key] = state

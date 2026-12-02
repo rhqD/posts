@@ -1,7 +1,8 @@
 import { CONTROL_BASE, controlWrite } from './control';
 export type Capability = 'users' | 'devices' | 'permissions' | 'audit';
 export type User = { id: string; name: string; phone: string; role: string; avatar: string; builtin: boolean; activated: boolean; activated_at: string | null; disabled: boolean; created_at: string; sessions_count?: number };
-export type Device = { key: string; name: string; room: string; kind: string; provider: string; online: boolean; hidden?: boolean; missing?: boolean; actions?: Record<string, unknown> };
+export type IntegrationStatus = 'integrated' | 'not_integrated';
+export type Device = { integration_status?: IntegrationStatus; location?: string; scene_key?: string; key: string; name: string; room: string; kind: string; provider: string; online: boolean; hidden?: boolean; missing?: boolean; actions?: Record<string, unknown> };
 export type Policy = { id: string; subject_kind: 'user'|'anonymous'; subject_id: string; resource: string; action: string; effect: 'allow'|'deny' };
 export type AccessRow = { device: Device; read: boolean; control: boolean; sources: Policy[]; grantable: {read: boolean; control: boolean} };
 export type Access = { devices: AccessRow[]; capabilities: Record<Capability, boolean>; grantable_capabilities: Record<Capability, boolean> };
