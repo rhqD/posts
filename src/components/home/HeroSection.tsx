@@ -94,21 +94,21 @@ export default function HeroSection({ profile }: { profile: Profile | null }) {
       className="relative min-h-[92dvh] sm:min-h-screen flex items-center justify-center overflow-hidden px-6 pt-24 pb-28"
       style={{ background: "#141d16" }}
     >
-      {/* Sunlit garden illustration (light mode) */}
+      {/* Sunlit attic studio illustration (light mode) */}
       <div className="absolute inset-0 z-0 block dark:hidden">
         <Image
-          src="/garden-day-v7.jpg"
-          alt="Sunlit garden studio"
+          src="/attic-day-v1.jpg"
+          alt="Sunlit 3rd-floor attic studio"
           fill
           className="object-cover"
           priority
         />
       </div>
-      {/* Evening garden illustration (dark mode) */}
+      {/* Evening attic studio illustration (dark mode) */}
       <div className="absolute inset-0 z-0 hidden dark:block">
         <Image
-          src="/garden-night-v7.jpg"
-          alt="Garden studio at dusk"
+          src="/attic-night-v1.jpg"
+          alt="3rd-floor attic studio at night"
           fill
           className="object-cover"
           priority
