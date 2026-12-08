@@ -198,6 +198,7 @@ CDN 缓存规则（控制台优先级高于源站头，两处别配冲突）：
 - [docs/control-plane.md](docs/control-plane.md) — 那台 ECS 上装了什么、怎么发布、怎么排障
 - [docs/infra.md](docs/infra.md) — 基础设施与 ROS 接管流程
 - `docs/architecture.md` — 渲染模式、数据流、缓存策略
+- [docs/yard-performance.md](docs/yard-performance.md) — `/home` 3D 灯光池、剔除规则与性能回归清单
 - `docs/deploy.md` — 部署与运维 runbook
 - `docs/content-pipeline.md` — 内容与图片管线
 - `content/README.md` — 快照格式契约

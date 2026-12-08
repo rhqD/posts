@@ -54,16 +54,19 @@ Notion DB ──(make sync, Go)──> content/posts.index.json
 - 场景由三块拼成：
   - `yard-environment.ts`：本地生成的草地、松林、石阶、溪流与山体（不来自 Blender）
   - `yard-river.ts`：溪流水面着色（`uv.y` 是世界米数，丝状白浪沿流向拉长）
-  - `yard-waterfall.ts`：贴崖水幕 + 落水的卡通水花（气泡、水珠、泡沫池、扩散环）
-- 灯具配置来自 `public/yard/lights.json`（由 `make sync-yard` 从 yabai_home 解析生成），
+  - `yard-waterfall.ts`：贴崖水幕 + 落水卡通水花（实例化气泡与水珠 + 泡沫池 + 扩散环）
+- 灯具配置与模型指针由 `make sync-yard` 从 yabai_home 解析生成为带内容 hash 的
+  `public/yard/lights.<hash>.json`（入口写入 `src/components/yard/yard-assets.ts`）；
   开关按钮由场景按这份 JSON 注入，增删灯具不需要改页面代码；每盏灯旁的 ↗ 直接跳到对应视角。
 - 控制面板按**宽度**切换形态（`min-width: 700px`），与设备类型无关：宽屏是左上常驻面板，
-  窄屏是底部面板。面板可整体收起（`data-open`，grid 行高过渡 + 淡出），自动旋转收在「视图」区，
-  线框功能已移除。窄屏的灯光按钮换行排列，不横向滚动。
-- 日照由 `yard-solar.ts` 按 108.09°E / 34.18°N 与真实时间计算，每 10 秒刷新；可手动指定
-  日期时刻，再用「跟随实时」恢复。天空、雾与环境光随昼夜变化。
-- 模型在 OSS `models/yard-web.glb`，页面用相对路径 `/models/yard-web.glb` 加载；
-  draco 解码器在 `public/yard/draco/`。`glb` 走 CDN 一年 immutable 缓存，换模型后需刷新。
+  窄屏是底部面板。面板可整体收起（`data-open`，grid 行高过渡 + 淡出）；自动旋转与线框已移除。
+  窄屏的灯光按钮换行排列，不横向滚动。
+- 日照由 `yard-solar.ts` 按 108.09°E / 34.18°N 与当前真实时间计算，每 10 秒刷新（只读北京时间，
+  不提供手动改日期/时刻）。天空、雾与环境光随昼夜变化。
+- 模型在 OSS `models/yard-web.<hash>.glb`，由版本化清单中的 `model.url` 指向（同源，避免 CORS）；
+  draco 解码器在 `public/yard/draco/`。清单与 `glb` 均按内容 hash 配一年 `immutable` 缓存，
+  换模型或改配置只需重新 `make sync-yard` 并部署新页面，**无需刷新 CDN**。
+- 灯光池、阴影预算、远距室内剔除与渲染性能约定详见 [docs/yard-performance.md](yard-performance.md)。
 
 ## 数据来源
 
@@ -92,7 +95,7 @@ Notion DB ──(make sync, Go)──> content/posts.index.json
 CDN 控制台也配了规则，优先级高于源站响应头，两处必须一致：
 
 1. `/_next/static/` → 31536000
-2. 文件后缀 `jpg,jpeg,png,webp,gif,svg,ico,mp3,woff,woff2` → 31536000
+2. 文件后缀 `jpg,jpeg,png,webp,gif,svg,ico,mp3,woff,woff2,glb,gltf,bin,ktx2` → 31536000
 3. 兜底 `/` → 0（不缓存）
 
 > 默认规则原本是 `/` 缓存 30 天，会把 HTML 一起缓存，已改掉。改 CDN 配置时务必保持这条。
