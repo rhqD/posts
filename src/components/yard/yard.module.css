@@ -49,7 +49,7 @@
 .lightingTitle { font-size: 12px; font-weight: 500; line-height: 1.6; margin: 0 0 8px; }
 .dock { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: thin; }
 .lampPills { display: contents; }
-.lampControl { display: inline-flex; flex: 0 0 auto; align-items: stretch; overflow: hidden; border: 1px solid #ffffffd9; border-radius: 999px; background: #fafbf6d1; color: #4b5741; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.lampControl { display: inline-flex; flex: 0 0 auto; align-items: stretch; overflow: hidden; border: 1px solid #ffffffd9; border-radius: 999px; background: #fafbf6d1; color: #4b5741; }
 /* The pill inside a lamp group must stay a plain, unlayered box: any filter or
    backdrop-filter here makes Chrome paint it as its own layer and the parent's
    rounded overflow stops clipping it, so the square corners poke out. */
@@ -121,7 +121,7 @@
   backdrop-filter: blur(18px);
   box-shadow: 0 8px 28px rgba(35, 53, 44, .08);
 }
-.viewbar .pill { box-shadow: none; border-color: transparent; background: transparent; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+.viewbar .pill { box-shadow: none; border-color: transparent; background: transparent; }
 .viewbar .pill[aria-pressed='true'] { background: #455e50; color: #fff; }
 
 .sunPanel { display: none; }

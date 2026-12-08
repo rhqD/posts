@@ -38,7 +38,7 @@ export function createYardWaterfall(site: {
       const px = center + side.x * spread + sway;
       const pz = z + side.z * spread;
       // Ride the carved rock face: an independent curve sinks into the cliff.
-      const y = site.height(px, pz) + 0.1
+      const y = site.height(px, pz) + 0.16
         + Math.sin(u * 14 + t * 9) * 0.02 * Math.sin(t * Math.PI);
       vertices.push(px, y, pz);
       uvs.push(u, t);
@@ -107,17 +107,17 @@ export function createYardWaterfall(site: {
 
   // ---- cartoon plunge splash -------------------------------------------------
   const foamColor = 0xffffff;
-  const splashMaterial = () => new THREE.MeshStandardMaterial({
-    color: foamColor, roughness: 0.2, metalness: 0,
-    transparent: true, opacity: 0.96,
-    emissive: 0xe8f8ff, emissiveIntensity: 0.12,
+  const splashMaterial = new THREE.MeshLambertMaterial({
+    color: foamColor,
+    emissive: 0xe8f8ff,
+    emissiveIntensity: 0.18,
   });
 
   // Flat, bright foam pool the bubbles sit in.
   const puddle = new THREE.Mesh(
     new THREE.CircleGeometry(baseWidth * 2.3, 28),
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff, roughness: 0.65, transparent: true,
+    new THREE.MeshBasicMaterial({
+      color: 0xf4fbff, transparent: true,
       opacity: 0.78, depthWrite: false,
     }),
   );
@@ -126,16 +126,20 @@ export function createYardWaterfall(site: {
   puddle.renderOrder = 3;
   group.add(puddle);
 
-  // Round bubbles popping around the impact: no cones or pointed shapes.
+  // Round bubbles + ballistic droplets packed into one InstancedMesh (1 draw call).
   const bubbleGeometry = new THREE.IcosahedronGeometry(1, 1);
-  const crown: { mesh: THREE.Mesh; angle: number; reach: number; delay: number; size: number }[] = [];
-  for (let i = 0; i < 28; i++) {
-    const angle = (i / 28) * Math.PI * 2 + (i % 3) * 0.14;
-    const mesh = new THREE.Mesh(bubbleGeometry, splashMaterial());
-    mesh.renderOrder = 4;
-    group.add(mesh);
+  const crownCount = 28;
+  const dropletCount = 36;
+  const splashes = new THREE.InstancedMesh(bubbleGeometry, splashMaterial, crownCount + dropletCount);
+  splashes.renderOrder = 4;
+  splashes.frustumCulled = false;
+  group.add(splashes);
+
+  const crown: { index: number; angle: number; reach: number; delay: number; size: number }[] = [];
+  for (let i = 0; i < crownCount; i++) {
     crown.push({
-      mesh, angle,
+      index: i,
+      angle: (i / crownCount) * Math.PI * 2 + (i % 3) * 0.14,
       reach: baseWidth * (0.55 + (i % 7) * 0.17),
       delay: (i % 6) * 0.07,
       size: 0.13 + (i % 4) * 0.055,
@@ -143,14 +147,11 @@ export function createYardWaterfall(site: {
   }
 
   // Ballistic droplets, each on its own loop so they never pulse in sync.
-  const droplets: { mesh: THREE.Mesh; angle: number; speed: number; lift: number; phase: number; size: number }[] = [];
-  for (let i = 0; i < 36; i++) {
-    const mesh = new THREE.Mesh(bubbleGeometry, splashMaterial());
-    mesh.renderOrder = 5;
-    group.add(mesh);
+  const droplets: { index: number; angle: number; speed: number; lift: number; phase: number; size: number }[] = [];
+  for (let i = 0; i < dropletCount; i++) {
     droplets.push({
-      mesh,
-      angle: (i / 36) * Math.PI * 2 + i * 0.53,
+      index: crownCount + i,
+      angle: (i / dropletCount) * Math.PI * 2 + i * 0.53,
       speed: 1.3 + (i % 5) * 0.3,
       lift: 1.8 + (i % 4) * 0.5,
       phase: (i * 0.37) % 1,
@@ -175,51 +176,55 @@ export function createYardWaterfall(site: {
     rings.push({ mesh: ring, phase: i / 3 });
   }
 
+  const dummy = new THREE.Object3D();
+  const bounds = new THREE.Sphere(new THREE.Vector3(poolX, site.waterY + 5, (topZ + poolZ) * 0.5), 18);
   const cycle = 2.4;
 
-  return {
-    group,
-    advance(delta: number) {
-      clock.value += delta;
-      const t = (clock.value % cycle) / cycle;
+  const advance = (delta: number) => {
+    clock.value += delta;
+    const t = (clock.value % cycle) / cycle;
 
-      for (const bubble of crown) {
-        const local = THREE.MathUtils.clamp((t - bubble.delay) / 0.55, 0, 1);
-        const grow = Math.sin(Math.PI * local);
-        const material = bubble.mesh.material as THREE.MeshStandardMaterial;
-        material.opacity = 0.96 * grow;
-        const scale = bubble.size * (0.5 + grow * 1.6);
-        bubble.mesh.scale.setScalar(scale);
-        bubble.mesh.position.set(
-          poolX + Math.sin(bubble.angle) * bubble.reach * grow,
-          site.waterY + 0.05 + grow * bubble.size * 2.4,
-          poolZ + Math.cos(bubble.angle) * bubble.reach * grow * 0.75,
-        );
-        bubble.mesh.rotation.set(grow * 1.2, bubble.angle, grow * 0.8);
-      }
+    for (const bubble of crown) {
+      const local = THREE.MathUtils.clamp((t - bubble.delay) / 0.55, 0, 1);
+      const grow = Math.sin(Math.PI * local);
+      const scale = bubble.size * grow * (0.5 + grow * 1.6);
+      dummy.position.set(
+        poolX + Math.sin(bubble.angle) * bubble.reach * grow,
+        site.waterY + 0.05 + grow * bubble.size * 2.4,
+        poolZ + Math.cos(bubble.angle) * bubble.reach * grow * 0.75,
+      );
+      dummy.rotation.set(grow * 1.2, bubble.angle, grow * 0.8);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      splashes.setMatrixAt(bubble.index, dummy.matrix);
+    }
 
-      for (const drop of droplets) {
-        drop.phase = (drop.phase + delta * 0.55) % 1;
-        const life = drop.phase;
-        const radius = drop.speed * life * baseWidth * 0.62;
-        const material = drop.mesh.material as THREE.MeshStandardMaterial;
-        material.opacity = Math.max(0, 1 - life * 1.1);
-        const scale = drop.size * (1 - life * 0.3);
-        drop.mesh.scale.setScalar(scale);
-        drop.mesh.position.set(
-          poolX + Math.sin(drop.angle) * radius,
-          site.waterY + 0.12 + drop.lift * life - 3.2 * life * life * (drop.lift / 1.8),
-          poolZ + Math.cos(drop.angle) * radius * 0.75,
-        );
-        drop.mesh.rotation.set(life * 3, drop.angle, life * 2);
-      }
+    for (const drop of droplets) {
+      drop.phase = (drop.phase + delta * 0.55) % 1;
+      const life = drop.phase;
+      const radius = drop.speed * life * baseWidth * 0.62;
+      const fade = Math.max(0, 1 - life * 1.1);
+      const scale = drop.size * (1 - life * 0.3) * Math.min(1, fade * 3);
+      dummy.position.set(
+        poolX + Math.sin(drop.angle) * radius,
+        site.waterY + 0.12 + drop.lift * life - 3.2 * life * life * (drop.lift / 1.8),
+        poolZ + Math.cos(drop.angle) * radius * 0.75,
+      );
+      dummy.rotation.set(life * 3, drop.angle, life * 2);
+      dummy.scale.setScalar(scale);
+      dummy.updateMatrix();
+      splashes.setMatrixAt(drop.index, dummy.matrix);
+    }
+    splashes.instanceMatrix.needsUpdate = true;
 
-      for (const ring of rings) {
-        ring.phase = (ring.phase + delta * 0.4) % 1;
-        const scale = 0.9 + ring.phase * baseWidth * 2.8;
-        ring.mesh.scale.set(scale, scale, 1);
-        (ring.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - ring.phase) * 0.62;
-      }
-    },
+    for (const ring of rings) {
+      ring.phase = (ring.phase + delta * 0.4) % 1;
+      const scale = 0.9 + ring.phase * baseWidth * 2.8;
+      ring.mesh.scale.set(scale, scale, 1);
+      (ring.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - ring.phase) * 0.62;
+    }
   };
+  advance(0);
+
+  return { group, bounds, advance };
 }

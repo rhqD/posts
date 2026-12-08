@@ -10,7 +10,7 @@ export function createYardEnvironment() {
   let seed = 4187;
   const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
   const smooth = THREE.MathUtils.smoothstep;
-  const mat = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: .95 });
+  const mat = (color: number) => new THREE.MeshLambertMaterial({ color });
   const mesh = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
     const object = new THREE.Mesh(geometry, material);
     object.receiveShadow = true;
@@ -50,13 +50,18 @@ export function createYardEnvironment() {
   const fallTop = naturalHeight(riverX(-110), -110) + .18;
   const height = (x: number, z: number) => {
     const natural = naturalHeight(x, z);
-    if (z < -110 || z > -100) return natural;
-    const t = (z + 110) / 10;
-    const rockBed = fallTop - (fallTop - (floor - .38)) * t * t - .18;
-    const channel = 1 - smooth(riverDistance(x, z), .7, 2.8);
+    if (z < -112 || z > -94) return natural;
+    if (z > -100) {
+      const fade = 1 - smooth(z, -100, -94);
+      const basin = (1 - smooth(riverDistance(x, z), 1.8, 4.2)) * fade;
+      return THREE.MathUtils.lerp(natural, floor - 1.6, basin);
+    }
+    const t = THREE.MathUtils.clamp((z + 110) / 10, 0, 1);
+    const rockBed = fallTop - (fallTop - (floor - .38)) * t * t - .35;
+    const channel = 1 - smooth(riverDistance(x, z), 1.4, 3.8);
     return THREE.MathUtils.lerp(natural, rockBed, channel);
   };
-  const terrain = new THREE.PlaneGeometry(420, 420, 320, 320);
+  const terrain = new THREE.PlaneGeometry(420, 420, 200, 200);
   terrain.rotateX(-Math.PI / 2);
   const positions = terrain.attributes.position;
   const colors: number[] = [];
@@ -73,7 +78,7 @@ export function createYardEnvironment() {
   }
   terrain.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   terrain.computeVertexNormals();
-  mesh(terrain, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1 }));
+  mesh(terrain, new THREE.MeshLambertMaterial({ vertexColors: true }));
 
   const ribbon = (offsets: number[], level: (x: number, z: number) => number, side = 1, valleyOnly = false) => {
     const vertices: number[] = [], indices: number[] = [], uvs: number[] = [];
@@ -104,9 +109,16 @@ export function createYardEnvironment() {
   const riverMesh = mesh(ribbon([-1.4, 1.4], () => waterY), river.material);
   riverMesh.name = 'Flowing creek';
   riverMesh.geometry.computeBoundingSphere();
+  // Segment spheres along the creek let the render loop pause river updates
+  // when the camera is focused on the courtyard/pond/attic away from the stream.
+  const riverSpheres: THREE.Sphere[] = [];
+  for (let z = -120; z < 120; z += 30) {
+    const midZ = z + 15;
+    riverSpheres.push(new THREE.Sphere(new THREE.Vector3(riverX(midZ), waterY, midZ), 11));
+  }
   const waterfall = createYardWaterfall({height, riverX, width, waterY});
   group.add(waterfall.group);
-  const bank = new THREE.MeshStandardMaterial({color: 0x90957c, roughness: 1, side: THREE.DoubleSide});
+  const bank = new THREE.MeshLambertMaterial({color: 0x90957c, side: THREE.DoubleSide});
   for (const side of [-1, 1]) mesh(ribbon([1.18, 1.35, 1.55, 1.75, 1.94], (x, z) => height(x, z) + .025, side, true), bank);
 
   // Tall, irregular conifers replace the repeated spherical canopies.
@@ -137,7 +149,7 @@ export function createYardEnvironment() {
       trees.push({x, z, h: 6 + random() * 7});
     }
   }
-  const crowns = new THREE.InstancedMesh(crownGeometry, new THREE.MeshStandardMaterial({vertexColors: true, roughness: 1, side: THREE.DoubleSide}), trees.length);
+  const crowns = new THREE.InstancedMesh(crownGeometry, new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide}), trees.length);
   const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(.055, .11, 1, 7), mat(0x645b49), trees.length);
   const dummy = new THREE.Object3D();
   trees.forEach(({x, z, h}, i) => {
@@ -171,7 +183,7 @@ export function createYardEnvironment() {
     -.12, 0, -.12, .18, .65, .14, .12, 0, .12,
   ], 3));
   grassGeometry.computeVertexNormals();
-  const grasses = new THREE.InstancedMesh(grassGeometry, new THREE.MeshStandardMaterial({color: 0x777e58, side: THREE.DoubleSide, roughness: 1}), 1600);
+  const grasses = new THREE.InstancedMesh(grassGeometry, new THREE.MeshLambertMaterial({color: 0x777e58, side: THREE.DoubleSide}), 1600);
   for (let i = 0; i < 1600; i++) {
     const z = -65 + random() * 125, side = i % 2 ? 1 : -1;
     const x = riverX(z) + side * width(z) * (2 + random() ** 2 * 4);
@@ -200,16 +212,29 @@ export function createYardEnvironment() {
   pathGeometry.setIndex(pathIndices); pathGeometry.computeVertexNormals();
   mesh(pathGeometry, mat(0xb7b19b));
   const treadGeometry = new THREE.BoxGeometry(1.55, .09, .6), treadMaterial = mat(0xd0ccba);
+  const treads = new THREE.InstancedMesh(treadGeometry, treadMaterial, 11);
+  treads.receiveShadow = true;
   for (let i = 0; i < 11; i++) {
-    const tread = mesh(treadGeometry, treadMaterial);
     const t = i / 32, point = path.getPoint(t), tangent = path.getTangent(t);
-    tread.position.copy(point); tread.position.y += .06;
-    tread.rotation.y = Math.atan2(tangent.x, tangent.z);
+    dummy.position.copy(point); dummy.position.y += .06;
+    dummy.rotation.set(0, Math.atan2(tangent.x, tangent.z), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    treads.setMatrixAt(i, dummy.matrix);
   }
+  group.add(treads);
 
   return {
     group,
+    advanceRiver(delta: number) { river.advance(delta); },
+    advanceWaterfall(delta: number) { waterfall.advance(delta); },
     advanceWater(delta: number) { river.advance(delta); waterfall.advance(delta); },
+    isRiverVisible(frustum: THREE.Frustum) {
+      return riverSpheres.some(s => frustum.intersectsSphere(s));
+    },
+    isWaterfallVisible(frustum: THREE.Frustum) {
+      return frustum.intersectsSphere(waterfall.bounds);
+    },
     riverBounds: riverMesh.geometry.boundingSphere!,
     dispose() {
       const geometries = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>();

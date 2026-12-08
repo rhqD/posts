@@ -30,14 +30,21 @@ const b = (x, y, z) => new THREE.Vector3(x, z, -y);
 let renderer, scene, camera, controls, model, fullBounds;
 let onResize: (() => void) | undefined;
 let preparingLights = false;
-let activeView = 'all', transition = null, loadId = 0, dirty = true;
+let activeView = 'all', transition = null, loadId = 0, dirty = true, cameraDirty = true, dragging = false;
 let sun, hemisphere;
 let sunTimer;
+let lastSunShadowDir = new THREE.Vector3(), hasSunShadow = false, sunShadowPending = false;
 const sunEvents = new AbortController();
 let floodlight = null, floodlightState = { on: false }, floodlightLens = null, pointerDown = null, floodlightProfile = null;
+let spotPool = [], gatePool = [];
+let interactiveObjects = [], interiorObjects = [];
+let interiorShown = true;
+const buildingCenter = b(4.5, 19.5, 5.5);
 let climateModel: ReturnType<typeof bindClimateModel> = null;
 let climateReadings: ClimateState = {};
 const lampRaycaster = new THREE.Raycaster();
+const NO_CAST_SHADOW = /^(Attic_Books_Merged|Attic_Props_Merged|Pond_Iris_Merged|Pond_Koi_Merged|Interior_1F_Merged|Interior_2F_Merged|Door_Numbers_Merged|Right_Garden_Lawn_Blades|Lawn_.*|Osmanthus_Pine_Bark_Mulch|West_Border_Flowers|North_Border_Delphiniums|Garden_Soil_Scanned|Pond_Water.*|.*_Glass.*)$/;
+const INTERIOR_ONLY = /^(Attic_Books_Merged|Attic_Props_Merged|Attic_Furniture_Merged|Interior_2F_Merged|40477340_bookcase.*|Office_Chair.*|Desk_Leg.*|P2S_Glass)$/;
 // Both this manifest and its model use content-addressed URLs. A new build
 // never follows a cached fixed-name pointer from an older deployment.
 const LIGHTS = await fetch(YARD_LIGHTS_URL).then(r => {
@@ -98,19 +105,19 @@ const presets = {
   waterfall: { position: new THREE.Vector3(-32, 18, -66), target: new THREE.Vector3(-57, 6, -104), fov: 44 },
   waterside: { position: b(18,-48,31), target: b(-17,16,2) },
   landscape: { position: b(32,-48,23), target: b(-7,16,7.5), fov: 42 },
-  yard: { position: b(14,-8,14), target: b(4.5,4.8,1.3) },
-  pond: { position: b(4.5,2.4,3.6), target: b(1.45,6.3,.03) },
-  garden: { position: b(2,-1.5,6.2), target: b(7.45,4.6,1.6) },
-  top: { position: b(4.5,3.8,21), target: b(4.5,4.5,0) },
+  yard: { position: b(14,-8,14), target: b(4.5,4.8,1.3), noRiver: true },
+  pond: { position: b(4.5,2.4,3.6), target: b(1.45,6.3,.03), noRiver: true },
+  garden: { position: b(2,-1.5,6.2), target: b(7.45,4.6,1.6), noRiver: true },
+  top: { position: b(4.5,3.8,21), target: b(4.5,4.5,0), noRiver: true },
   attic: { position: b(3.5,22.3,9.5), target: b(1,24.7,8.85), fov: 65, interior: true },
-  lamp: { position: b(6.4,9.8,3.3), target: b(8.85,7.95,2.05) },
-  entry: { position: b(7.5,8.3,3.1), target: b(4.5,13.12,2.35) },
-  gate: { position: b(4.5,8.5,4.7), target: b(5.2,-.06,2.2) },
+  lamp: { position: b(6.4,9.8,3.3), target: b(8.85,7.95,2.05), noRiver: true },
+  entry: { position: b(7.5,8.3,3.1), target: b(4.5,13.12,2.35), noRiver: true },
+  gate: { position: b(4.5,8.5,4.7), target: b(5.2,-.06,2.2), noRiver: true },
   terrace: { position: b(8,13.8,11.2), target: b(4.5,18,9.1) },
   atticDesk: { position: b(3.5,19.8,9.45), target: b(2.27,21.3,9.0), fov: 65, interior: true },
   atticFloor: { position: b(3.5,22.3,9.45), target: b(2.88,24.9,9.2), fov: 60, interior: true },
   balcony: { position: b(0.6,12.25,5.75), target: b(4.3,12.75,7.5), fov: 68, interior: true },
-  rearDoor: { position: b(4.5,28.6,1.9), target: b(4.5,25.6,3.7), fov: 55 }
+  rearDoor: { position: b(4.5,28.6,1.9), target: b(4.5,25.6,3.7), fov: 55, noRiver: true }
 };
 function fail(error) {
   console.error(error);
@@ -142,19 +149,16 @@ function selectView(name, immediate = false) {
   controls.maxPolarAngle = Math.PI * (name === 'ac' ? .66 : .495);
   if (immediate || reducedMotion || preset.interior) { camera.position.copy(position); controls.target.copy(target); controls.update(); transition = null; }
   else transition = { from: camera.position.clone(), to: position, fromTarget: controls.target.clone(), toTarget: target, start: performance.now() };
+  cameraDirty = true;
+  if (!preset.interior && sunShadowPending && sun?.intensity > 0) {
+    sun.shadow.needsUpdate = true;
+    sunShadowPending = false;
+  }
   dirty = true;
 }
 function resize() {
   camera.aspect = root.clientWidth / root.clientHeight; camera.updateProjectionMatrix();
-  renderer.setSize(root.clientWidth, root.clientHeight); dirty = true;
-}
-function compass() {
-  const arrow = $('#north-arrow');
-  if (!arrow) return;
-  const c = controls.target.clone().project(camera);
-  const n = controls.target.clone().add(new THREE.Vector3(0,0,1)).project(camera);
-  const angle = Math.atan2(n.x-c.x, n.y-c.y) * 180 / Math.PI;
-  arrow.style.transform = `rotate(${angle}deg)`;
+  renderer.setSize(root.clientWidth, root.clientHeight); cameraDirty = true; dirty = true;
 }
 // Colour of a lamp given its state. Fixtures that expose colour or colour
 // temperature get their own hue; the rest fall back to the warm default.
@@ -173,6 +177,116 @@ function lampIntensity(base, state) {
   if (!state.on) return 0;
   const b = state.brightness == null ? 1 : THREE.MathUtils.clamp(state.brightness / 100, 0, 1);
   return base * b;
+}
+// Fixed light pool: keeps shader light/shadow counts constant so toggling any
+// combination of lamps never triggers WebGL/Metal shader recompilation.
+function ensureLightPool() {
+  if (!spotPool.length) {
+    // 2 shadowed SpotLights dynamically leased to the 2 active spot fixtures
+    // closest to the camera (e.g. atticDesk+atticFloor, balcony East+West).
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.SpotLight(LAMP_WARM, 0, 8, THREE.MathUtils.degToRad(80), .85, 2);
+      light.castShadow = true;
+      light.shadow.autoUpdate = false;
+      light.shadow.needsUpdate = true;
+      light.shadow.mapSize.set(512, 512);
+      light.shadow.camera.near = .02;
+      light.shadow.camera.far = 9;
+      light.shadow.bias = -.0001;
+      light.shadow.normalBias = .015;
+      light.userData.owner = null;
+      scene.add(light, light.target);
+      spotPool.push(light);
+    }
+  }
+  if (!gatePool.length) {
+    for (let i = 0; i < 2; i++) {
+      const light = new THREE.PointLight(LAMP_WARM, 0, 7, 2);
+      light.castShadow = false;
+      scene.add(light);
+      gatePool.push(light);
+    }
+  }
+}
+function syncLightPool() {
+  if (!camera || !spotPool.length) return;
+  const activeSpots = [];
+  for (const [key, group] of Object.entries(extraLights)) {
+    if (!group.state?.on || !group.fixtures?.length) continue;
+    if (key === 'gate') continue;
+    const color = lampColor(group.state);
+    const intensity = lampIntensity(group.intensity, group.state);
+    for (const fixture of group.fixtures) {
+      activeSpots.push({
+        id: fixture.id,
+        fixture,
+        color,
+        intensity,
+        distSq: fixture.position.distanceToSquared(camera.position),
+      });
+    }
+  }
+  activeSpots.sort((a, b) => a.distSq - b.distSq);
+
+  // Keep existing shadowed-slot ownership stable when still active so shadows
+  // don't needlessly re-render as the user orbits the camera.
+  const chosen = activeSpots.slice(0, spotPool.length);
+  const assigned = new Array(spotPool.length).fill(null);
+  const remaining = [];
+  for (const item of chosen) {
+    const existing = spotPool.findIndex((l, idx) => !assigned[idx] && l.userData.owner === item.id);
+    if (existing >= 0) assigned[existing] = item;
+    else remaining.push(item);
+  }
+  // Prefer shadowed slots (0..1) for newly turned-on fixtures.
+  for (const item of remaining) {
+    const slot = assigned.findIndex(v => v === null);
+    if (slot >= 0) assigned[slot] = item;
+  }
+  for (let i = 0; i < spotPool.length; i++) {
+    const light = spotPool[i];
+    const item = assigned[i];
+    if (!item) {
+      light.intensity = 0;
+      light.userData.owner = null;
+      continue;
+    }
+    const switched = light.userData.owner !== item.id;
+    light.intensity = item.intensity;
+    light.color.copy(item.color);
+    if (switched) {
+      const f = item.fixture;
+      light.position.copy(f.position);
+      light.target.position.copy(f.target);
+      light.target.updateMatrixWorld();
+      light.distance = f.range;
+      light.angle = f.angle;
+      light.penumbra = f.penumbra;
+      light.userData.owner = item.id;
+      if (light.castShadow) {
+        light.shadow.camera.far = f.range;
+        light.shadow.camera.updateProjectionMatrix();
+        light.shadow.needsUpdate = true;
+      }
+    }
+  }
+
+  const gate = extraLights.gate;
+  const gateOn = Boolean(gate?.state?.on && gate?.fixtures?.length);
+  const gateColor = gateOn ? lampColor(gate.state) : null;
+  const gateIntensity = gateOn ? lampIntensity(gate.intensity, gate.state) : 0;
+  for (let i = 0; i < gatePool.length; i++) {
+    const light = gatePool[i];
+    const fixture = gate?.fixtures?.[i];
+    if (gateOn && fixture) {
+      light.position.copy(fixture.position);
+      light.distance = fixture.range;
+      light.color.copy(gateColor);
+      light.intensity = gateIntensity;
+    } else {
+      light.intensity = 0;
+    }
+  }
 }
 function renderFloodlight() {
   const state = floodlightState;
@@ -229,6 +343,7 @@ function bindFloodlight() {
   floodlight.map = floodlightProfile;
   floodlight.position.copy(lensPosition).addScaledVector(direction, .015);
   floodlight.target.position.copy(floodlight.position).addScaledVector(direction, 12);
+  floodlight.visible = true;
   floodlight.castShadow = true;
   floodlight.shadow.autoUpdate = false; floodlight.shadow.needsUpdate = true;
   floodlight.shadow.mapSize.set(1024, 1024);
@@ -242,16 +357,12 @@ function renderLightDevice(key) {
   const state = group.state;
   const button = $(`[data-light-group="${key}"]`);
   button.setAttribute('aria-checked', String(state.on));
-  group.lights.forEach(light => {
-    light.visible = true;
-    light.intensity = lampIntensity(light.userData.baseIntensity, state);
-    light.color.copy(lampColor(state));
-  });
   group.emitters.forEach(mesh => materialsOf(mesh).forEach(m => {
     m.color.set(state.on ? 0xffedcf : 0xc9cece);
     if (state.on) m.emissive.copy(lampColor(state)); else m.emissive.set(0x000000);
     m.emissiveIntensity = state.on ? 2.3 : 0;
   }));
+  syncLightPool();
   dirty = true;
 }
 // Renderers keyed by device type. Adding a device kind means adding one entry
@@ -296,10 +407,12 @@ registerDevice(
   () => renderFloodlight(),
 );
 function bindExtraLights() {
+  ensureLightPool();
   model.updateMatrixWorld(true);
+  for (const light of spotPool) { light.intensity = 0; light.userData.owner = null; }
+  for (const light of gatePool) { light.intensity = 0; }
   for (const [key, group] of Object.entries(extraLights)) {
-    group.lights.forEach(light => { scene.remove(light); if (light.target) scene.remove(light.target); light.dispose(); });
-    group.lights = [];
+    group.fixtures = [];
     group.emitters = group.meshes.map(name => model.getObjectByName(name)).filter(Boolean);
     const available = group.emitters.length === group.meshes.length;
     const groupButton = document.querySelector('[data-light-group="' + key + '"]');
@@ -307,33 +420,52 @@ function bindExtraLights() {
     if (locateButton) locateButton.disabled = !available;
     if (groupButton) { groupButton.disabled = !available; groupButton.title = available ? '' : '当前模型缺少灯具，请重新导出'; }
     if (!available) continue;
-    for (const mesh of group.emitters) {
+    group.emitters.forEach((mesh, idx) => {
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(m => m.clone()) : mesh.material.clone();
       // Diffusers transmit their own lamp light instead of occluding it.
       mesh.castShadow = false;
       const bounds = new THREE.Box3().setFromObject(mesh);
       const center = bounds.getCenter(new THREE.Vector3()).add(group.offset);
-      // Two samples along a broad LED panel approximate distributed emission
-      // and keep the emitter outside the central opaque lamp stem.
-      const positions = group.panel ? [-1,1].map(side => center.clone().add(new THREE.Vector3(bounds.getSize(new THREE.Vector3()).x * .3 * side,0,0))) : [center];
-      for (const position of positions) {
-        const light = group.type === 'spot'
-          ? new THREE.SpotLight(0xffe6bf,0,group.range,THREE.MathUtils.degToRad(80),.85,2)
-          : new THREE.PointLight(0xffe6bf,0,group.range,2);
-        light.position.copy(position);
-        light.userData.baseIntensity = group.intensity / positions.length;
-        // Gate globe lights use diffuse fill; avoid two six-face shadow maps.
-        light.castShadow = key !== 'gate';
-        light.shadow.autoUpdate = false; light.shadow.needsUpdate = true;
-        light.shadow.mapSize.set(key === 'entry' ? 1024 : 512, key === 'entry' ? 1024 : 512);
-        light.shadow.camera.near = .02; light.shadow.camera.far = group.range;
-        light.shadow.bias = -.0001; light.shadow.normalBias = .015;
-        if (light.target) { light.target.position.copy(position).add(new THREE.Vector3(0,-4,0)); scene.add(light.target); }
-        scene.add(light); group.lights.push(light);
-      }
-    }
+      const aim = key === 'terrace' ? new THREE.Vector3(0, -4, 1.4) : new THREE.Vector3(0, -4, 0);
+      group.fixtures.push({
+        id: `${key}:${idx}`,
+        position: center,
+        target: center.clone().add(aim),
+        range: group.range || 7,
+        angle: group.panel ? THREE.MathUtils.degToRad(84) : key === 'terrace' ? THREE.MathUtils.degToRad(82) : THREE.MathUtils.degToRad(80),
+        penumbra: group.panel ? .92 : .85,
+      });
+    });
     renderDevice(key);
   }
+  syncLightPool();
+}
+function syncInteriorVisibility() {
+  if (!interiorObjects.length || !camera) return;
+  const want = Boolean(presets[activeView]?.interior || camera.position.distanceTo(buildingCenter) < 18);
+  if (want === interiorShown) return;
+  interiorShown = want;
+  for (const o of interiorObjects) o.visible = want;
+}
+function collectInteractiveObjects() {
+  const targets = new Set();
+  interiorObjects = [];
+  interiorShown = true;
+  if (climateModel?.unit) targets.add(climateModel.unit);
+  if (!model) { interactiveObjects = [...targets]; return; }
+  model.traverse(o => {
+    if (o.isMesh && (INTERIOR_ONLY.test(o.name) || (o.parent && INTERIOR_ONLY.test(o.parent.name)))) {
+      interiorObjects.push(o);
+    }
+    if (o.name.startsWith('Yard_West_Floodlight')) { targets.add(o); return; }
+    for (const group of Object.values(extraLights)) {
+      if (o.name === group.root || group.meshes.includes(o.name) || (group.prefix && o.name.startsWith(group.prefix))) {
+        targets.add(o);
+        return;
+      }
+    }
+  });
+  interactiveObjects = [...targets];
 }
 function clickLamp(event) {
   const start = pointerDown; pointerDown = null;
@@ -341,6 +473,8 @@ function clickLamp(event) {
   const rect = renderer.domElement.getBoundingClientRect();
   const pointer = new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
   lampRaycaster.setFromCamera(pointer, camera);
+  // Fast pre-check against interactive fixtures before testing full scene occlusion.
+  if (interactiveObjects.length && !lampRaycaster.intersectObjects(interactiveObjects, true).length) return;
   const hit = lampRaycaster.intersectObject(model, true)[0];
   // Use nearest visible surface: walls and other objects can occlude the lamp.
   if (!hit) return;
@@ -376,8 +510,14 @@ function applySun(instant = new Date()) {
   const daylight = THREE.MathUtils.smoothstep(direction.y, 0, .4);
   const warmth = THREE.MathUtils.smoothstep(direction.y, 0, .65);
   sun.position.copy(sun.target.position).addScaledVector(direction, 55);
-  sun.shadow.needsUpdate = true;
   sun.intensity = 2.6 * daylight;
+  const sunMoved = !hasSunShadow || direction.angleTo(lastSunShadowDir) > THREE.MathUtils.degToRad(.25);
+  if (sun.intensity > 0 && sunMoved) {
+    lastSunShadowDir.copy(direction);
+    hasSunShadow = true;
+    if (dragging || presets[activeView]?.interior) sunShadowPending = true;
+    else { sun.shadow.needsUpdate = true; sunShadowPending = false; }
+  }
   sun.color.set(0xffa563).lerp(new THREE.Color(0xfff1d9), warmth);
   hemisphere.intensity = .2 + daylight * .9;
   hemisphere.color.set(0x60758e).lerp(new THREE.Color(0xd9efff), daylight);
@@ -428,8 +568,14 @@ async function loadModel(key) {
     if (model) { scene.remove(model); dispose(model); }
     model = gltf.scene;
     model.traverse(o => {
-      if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
-      materialsOf(o).forEach(m => { m.wireframe = false; });
+      if (o.isMesh) {
+        const mats = materialsOf(o);
+        const transparent = mats.some(m => m.transparent);
+        const skipShadow = transparent || NO_CAST_SHADOW.test(o.name) || (o.parent && NO_CAST_SHADOW.test(o.parent.name));
+        o.castShadow = !skipShadow;
+        o.receiveShadow = true;
+        mats.forEach(m => { m.wireframe = false; });
+      }
     });
     scene.add(model);
     climateModel = bindClimateModel(model);
@@ -437,18 +583,19 @@ async function loadModel(key) {
     opts.onClimateReady?.(Boolean(climateModel));
     bindFloodlight();
     bindExtraLights();
+    collectInteractiveObjects();
     updateDeviceIndicators();
-    // Keep every fixture in the light layout at zero intensity when off. One
-    // async compile covers every switch combination instead of compiling on tap.
+    // Compile the fixed light-pool shaders once behind the loading overlay and
+    // run one render so GPU/Metal pipeline states are warm before first click.
     $('#load-message').textContent = '正在准备灯光与静态阴影…';
     await renderer.compileAsync(scene, camera);
     if (id !== loadId) return;
-    // The loading overlay covers this first render. It allocates shadow maps
-    // and uploads lamp textures before controls become interactive.
-    sun.shadow.needsUpdate = true;
+    sun.shadow.needsUpdate = sun.intensity > 0;
+    sunShadowPending = false;
     renderer.render(scene, camera);
     renderer.domElement.dataset.shaderPrograms = String(renderer.info.programs.length);
     preparingLights = false;
+    cameraDirty = true;
     dirty = true;
     // Frame the building rather than any outlying interior prop.
     const building = model.getObjectByName('____15') || model;
@@ -465,8 +612,8 @@ async function loadModel(key) {
 }
 let loader, landscape, draco, environmentTarget;
 try {
-  renderer = new THREE.WebGLRenderer({ antialias:true, alpha:true, powerPreference:'high-performance' });
-  renderer.setPixelRatio(Math.min(devicePixelRatio,1.7)); renderer.setSize(root.clientWidth, root.clientHeight);
+  renderer = new THREE.WebGLRenderer({ antialias:true, alpha:false, powerPreference:'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio,1.5)); renderer.setSize(root.clientWidth, root.clientHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
   $('#stage').appendChild(renderer.domElement);
@@ -477,8 +624,16 @@ try {
   scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(40, root.clientWidth / root.clientHeight, .05, 250);
   controls = new OrbitControls(camera,renderer.domElement); controls.enableDamping = true; controls.dampingFactor = .075;
   controls.minDistance = 1; controls.maxDistance = 100; controls.maxPolarAngle = Math.PI*.495;
-  controls.addEventListener('change', () => { dirty = true; });
-  controls.addEventListener('start', () => { transition = null; });
+  controls.addEventListener('change', () => { cameraDirty = true; dirty = true; });
+  controls.addEventListener('start', () => { transition = null; dragging = true; });
+  controls.addEventListener('end', () => {
+    dragging = false;
+    if (sunShadowPending && !presets[activeView]?.interior && sun?.intensity > 0) {
+      sun.shadow.needsUpdate = true;
+      sunShadowPending = false;
+      dirty = true;
+    }
+  });
   hemisphere = new THREE.HemisphereLight(0xe4ebef,0xafa48a,1.15); scene.add(hemisphere);
   const environment = new RoomEnvironment(); const pmrem = new THREE.PMREMGenerator(renderer);
   environmentTarget = pmrem.fromScene(environment,.04);
@@ -496,38 +651,49 @@ try {
   draco = new DRACOLoader(); draco.setDecoderPath('/yard/draco/'); draco.setWorkerLimit(2);
   loader = new GLTFLoader(); loader.setDRACOLoader(draco);
   let previous = performance.now(), waterElapsed = 0;
-  const waterFrustum = new THREE.Frustum();
-  const waterProjection = new THREE.Matrix4();
+  const viewFrustum = new THREE.Frustum();
+  const viewProjection = new THREE.Matrix4();
+  let climateVisible = false, riverVisible = false, waterfallVisible = false;
   renderer.setAnimationLoop(now => {
     const delta = Math.min((now-previous)/1000,.1); previous = now;
     if (transition) {
       const t = Math.min(1,(now-transition.start)/650), e = t*t*(3-2*t);
       camera.position.lerpVectors(transition.from,transition.to,e); controls.target.lerpVectors(transition.fromTarget,transition.toTarget,e);
-      dirty = true; if (t === 1) transition = null;
+      cameraDirty = true; dirty = true; if (t === 1) transition = null;
     }
     const changed = controls.update(delta);
+    if (cameraDirty || changed) {
+      camera.updateMatrixWorld();
+      viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      viewFrustum.setFromProjectionMatrix(viewProjection);
+      climateVisible = Boolean(climateModel && viewFrustum.intersectsObject(climateModel.unit));
+      const exterior = !presets[activeView]?.interior && !presets[activeView]?.noRiver;
+      riverVisible = exterior && landscape.isRiverVisible(viewFrustum);
+      waterfallVisible = exterior && landscape.isWaterfallVisible(viewFrustum);
+      syncInteriorVisibility();
+      syncLightPool();
+      cameraDirty = false;
+    }
     if (!preparingLights && climateModel) {
-      waterProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      waterFrustum.setFromProjectionMatrix(waterProjection);
-      const visible = !document.hidden && waterFrustum.intersectsObject(climateModel.unit);
+      const visible = !document.hidden && climateVisible;
       if (climateModel.animate(now, delta, reducedMotion, visible)) dirty = true;
     }
-    if (!reducedMotion && !document.hidden) {
+    if (!reducedMotion && !document.hidden && (riverVisible || waterfallVisible)) {
       waterElapsed += delta;
       if (waterElapsed >= .05) {
-        waterProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-        waterFrustum.setFromProjectionMatrix(waterProjection);
-        if (waterFrustum.intersectsSphere(landscape.riverBounds) && !presets[activeView]?.interior) {
-          landscape.advanceWater(waterElapsed); dirty = true;
-        }
+        if (riverVisible) landscape.advanceRiver(waterElapsed);
+        if (waterfallVisible) landscape.advanceWaterfall(waterElapsed);
+        dirty = true;
         waterElapsed = 0;
       }
+    } else {
+      waterElapsed = 0;
     }
     if (!preparingLights && (dirty || changed)) {
       renderer.render(scene,camera);
       const programs = String(renderer.info.programs.length);
       if (renderer.domElement.dataset.shaderPrograms !== programs) renderer.domElement.dataset.shaderPrograms = programs;
-      compass(); dirty = false;
+      dirty = false;
     }
   });
   onResize = () => resize();
