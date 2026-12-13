@@ -1,5 +1,7 @@
 # 部署与运维
 
+本页用于 `www.renhanquan.com`。部署 `games.renhanquan.com` 请用[游戏独立站运维指南](../apps/games/OPERATIONS.md)，两个站点的 OSS 桶、CDN 配置和证书绑定分别维护。
+
 ## 基础设施现状
 
 | 项 | 值 |

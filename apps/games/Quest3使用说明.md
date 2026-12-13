@@ -83,7 +83,7 @@ npm run quest
 
 ## 开发验证
 
-`npm test` 运行游戏逻辑回归。WebXR 测试另需 Chrome、Playwright 和 Meta IWER。若项目中未安装 Playwright，可将 `PLAYWRIGHT_PATH` 指向已安装的 Playwright 模块。以下命令将模拟器装在忽略提交的测试目录中，游戏包不包含模拟器。
+`npm test` 运行游戏逻辑回归。WebXR 测试另需 Chrome、Playwright 和 Meta IWER。首次验证可按[开发交接](AGENTS.md)安装整套测试工具。已配置 Playwright 时，以下命令只需补装模拟器。测试工具位于忽略提交的目录中，游戏包不包含模拟器。
 
 ```sh
 npm install --prefix .test/xr-tools --ignore-scripts --no-audit --no-fund iwer@2.9.2
@@ -91,4 +91,4 @@ npm run build:offline
 npm run test:quest
 ```
 
-HTTPS 服务运行时也可执行 `npm run test:quest -- https://192.168.1.100:8443/`，按终端提示替换地址。该测试仅在临时 Chrome 实例中信任测试证书的公钥。模拟器检查双眼渲染、手柄射线、单人移动、小地图定位与下令、缩放范围、点选框选、派工、建造、训练、升级、对战、退出重进和存档。实际帧率、手部抖动和操作舒适度需在头显上确认。
+本机局域网 HTTPS 服务运行时也可执行 `npm run test:quest -- https://192.168.1.100:8443/`，按终端提示替换地址。该测试按 IP 读取 `.test/quest-tls/` 下的测试证书，仅在临时 Chrome 实例中信任它的公钥。正式站点使用公信证书，请在头显浏览器直接打开游戏域名。模拟器检查双眼渲染、手柄射线、单人移动、小地图定位与下令、缩放范围、点选框选、派工、建造、训练、升级、对战、退出重进和存档。实际帧率、手部抖动和操作舒适度需在头显上确认。
