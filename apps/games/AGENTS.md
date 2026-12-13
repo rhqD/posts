@@ -1,0 +1,65 @@
+# 群雄之地 · 开发交接
+
+线上入口是 [games.renhanquan.com](https://games.renhanquan.com/)。维护版本在 `rhqD/posts` 的 `apps/games/`，与博客、`/home` 院景和家庭设备控制面分别构建、发布。游戏是单机静态站，支持自由建设和人机对战。进度保存在本机浏览器，尚无联机服务和跨设备同步。
+
+先在仓库根目录运行 `git status -sb` 和 `git worktree list`，核对当前分支与 `origin/main`。有其他任务的未提交改动时保留现场，在基于最新主线的干净工作树里继续。只改游戏时，使用本目录的 npm 锁文件。根目录的 pnpm、Next.js、ESLint 和 `make publish` 都不负责游戏。
+
+[玩家操作](玩法说明.md) · [Quest 3 手柄](Quest3使用说明.md) · [数值表](兵种与科技.md) · [发布、排障与回滚](OPERATIONS.md)
+
+## 从新检出到可试玩
+
+需要 Node.js 22.15 或更高版本。第一行从仓库根目录执行，后文命令都在 `apps/games/` 运行。
+
+```sh
+cd apps/games
+npm ci
+npm run build
+npm test
+npm run preview
+```
+
+打开 [本地菜单](http://127.0.0.1:4173/)。用 `Ctrl+C` 停止预览，或另开终端继续。端口占用可用 `PORT=4174 npm run preview`。预览只提供构建好的文件。修改源码后重新构建并刷新，封面文件名改变时还要重启预览。
+
+## 按任务定位
+
+表中省略路径的源码位于 `src/`。`build.mjs` 用 esbuild 内联脚本、样式、地图预览和 Three.js 授权文字。编辑 `src/` 下的源文件，避免直接改产物。
+
+| 任务 | 代码入口 | 验证重点 |
+| --- | --- | --- |
+| 主菜单与跳转 | `src/lobby.html`、`lobby.css`、`valley.jpg` → `dist/index.html`。对局模板 `src/index.html` → `dist/play.html` | 桌面、窄屏、操作指南、返回菜单。`SITE_BUILD` 控制网站和离线路径 |
+| 自由建设与人机对战 | `game.ts` → `colony.ts` 的 `frame`。每 0.05 秒推进一次 `Settlement.tick` 或 `Duel.tick`，对战由后者推进双方。`valley.ts` 的 `Valley.frame` 负责画面 | 网页和 VR 共用同一局。避免把模拟步长绑定到显示帧率，或让蓝方每步更新两次 |
+| 经济、建造、行军与战斗 | `settlement.ts` 管资源、工地、队列、`Paths` 与存档。`duel.ts` 管对手、视野与胜负。`water.ts` 管航道，`ferry.ts` 管船只表现 | 伐木场和采矿场完工后自动派工、资源耗尽、过桥、跨海与中途读档 |
+| 兵种、时代、研究 | `roster.ts`、`progression.ts`、`technology.ts`、`ratings.ts`。菜单见 `scholar.ts`、`colony.ts` 与 `table-orders.ts` | 同类研究在同一阵营共享，现有及新建建筑都要生效。改数值后运行 `npm run reference`，检查并提交生成的 `兵种与科技.md` |
+| 地图、镜头和性能 | `scale.ts` 选图，`library.ts` 展示地图，`map.ts`、`geography.ts` 管布局。`view.ts`、`navigation.ts` 管相机，`atlas.ts` 管小地图，`terrain.ts`、`forest.ts`、`crowd.ts` 管绘制 | 保留缩放、斜视与自由视角，鼠标贴边不平移。大地图测相同分辨率、画质、人数下的平均 FPS 和 P95 帧耗时，60 FPS 是优化目标 |
+| Quest 3 | `quest.ts` 创建练习场。正式对局从 `colony.ts` 进入 `table.ts`。`table-pointer.ts` 处理射线，`table-orders.ts` 下令，`table-panel.ts` 和 `table-chart.ts` 绘制面板和小地图 | 练习、正式对局各进出 VR 一次，检查选择、下令、缩放、俯角、退出后继续游玩 |
+| 演武沙盘 | `/play.html#drill` 走 `game.ts` 的 `main`，由 `worker.ts` 和 `sim.ts` 独立模拟，统计在 `metrics.ts` | 这条路径的 Worker 和性能数字仅代表演武场景 |
+
+## 地图和存档兼容
+
+- 网站用 `/play.html` 进入自由建设，加 `#duel` 切到人机对战。查询串放在片段之前，例如 [黑森林对战](https://games.renhanquan.com/play.html?map=forest#duel)。`?map=` 可选 `valley`（默认 4×4 区块）、`grand`（16×16）、`highland`、`forest`、`islands`（均为 32×32）。按 N 选图。
+- `scale.ts` 的 `storageKey` 按地图和模式分开保存。默认两份为 `river-crown.town.2` 和 `river-crown.duel.1`。`highland` 沿用 `huge` 前缀。网站、预览端口、局域网和离线文件的存档彼此独立。`/quest.html` 练习不写对局存档，俯角偏好单独保存。
+- `colony.ts` 在运行时约每 15 秒保存，隐藏页面和退出 VR 时也会保存。读取失败会停用保存以保护旧档。排查时在隔离的浏览器上下文重现，保留原始数据，避免清空用户存储或点击「重新开局」。
+- `Settlement.save` 写入 `format: 2` 和地图标识 `worldId` 对应的 `world` 字段，红方由 `Duel.snapshot` 一起保存。大地图依赖固定的树木顺序，黑森林和海岛还依赖资源点顺序。改生成算法、ID、队列或存档字段前，先用旧档做恢复测试，必要时写迁移并验证采集量、部队与双方进度。
+
+## 按改动选择测试
+
+`npm test` 跑模拟逻辑。浏览器测试使用已安装的 Google Chrome，Playwright 和 IWER 在临时目录安装。以下命令在同一终端运行，新终端要重新设置 `PLAYWRIGHT_PATH`。
+
+```sh
+npm install --prefix .test/xr-tools --ignore-scripts --no-audit --no-fund playwright@1.62.1 iwer@2.9.2
+export PLAYWRIGHT_PATH="$PWD/.test/xr-tools/node_modules/playwright"
+npm run build
+npm run test:web
+npm run build:offline
+node tests/restore-camera.mjs
+npm run test:quest
+```
+
+| 场景 | 命令与预期 |
+| --- | --- |
+| 网站 | `npm run test:web` 自启临时 HTTP 服务，检查菜单、帮助、练习入口、两种对局、换图和存档。截图在 `.test/web-*.png` |
+| 离线对局 | 先用 `npm run build:offline` 生成三个对局 HTML 和一个 VR 练习 HTML。`npm run test:browser` 跑整套桌面回归。旧档恢复后移动镜头卡死时先跑 `node tests/restore-camera.mjs`，检查树木索引与 `Valley.hit` |
+| 地图和负载 | 离线构建后分别运行 `node tests/maps-browser.mjs`、`node tests/grand-browser.mjs --huge`、`node tests/huge-battle-browser.mjs`。`npm run test:visuals` 记录画面和帧耗时 |
+| VR | `npm run test:quest` 用 IWER 模拟 Quest 3。`npm run quest` 会先构建离线页面，默认以局域网 HTTPS 8443 提供 `/` 练习和 `/play` 对局。测试脚本的 HTTPS 参数会查找本机测试证书，仅用于该局域网服务。实机检查舒适度、手柄和持续帧率 |
+
+交接时记录所测构建、地图、模式、设备和失败步骤。区分 Git 提交、OSS 发布和线上验证。只改文档无需发版。`.test/` 包含临时证书、截图和验证文件。该目录、`dist/` 与离线 HTML 都留在本地。

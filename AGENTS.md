@@ -3,6 +3,8 @@
 这个文件是给 AI agent（以及未来的你）看的操作手册。README.md 面向人类访客，
 docs/ 下有更细的专题文档。**如果文档和代码冲突，以代码为准，并顺手修文档。**
 
+**维护《群雄之地》时先读 [apps/games/AGENTS.md](apps/games/AGENTS.md)**。游戏域名为 [games.renhanquan.com](https://games.renhanquan.com/)，有独立的 npm 构建和[发布流程](apps/games/OPERATIONS.md)。下文的 Next.js、`make publish`、主站 OSS 桶和证书续期说明只适用于主站。
+
 ## 这是什么
 
 个人网站 renhanquan.com：主页 + 博客。
@@ -45,6 +47,7 @@ OSS bucket renhanquan-site (cn-hangzhou)
 | `src/components` | home / post / layout 组件 |
 | `src/content/bio.ts` | 个人资料、技能、经历，**手写的静态数据** |
 | `src/lib/notion.ts` | 读 `content/` 快照；没有快照时才回退到 Notion API |
+| `apps/games` | 群雄之地，独立的 Three.js / WebXR 静态游戏，含源码、测试和部署脚本 |
 | `apps/api/cmd/sync` | Notion → content/ 的同步工具（Go，零外部依赖） |
 | `apps/control` | 家庭设备网关：短信登录、权限、设备抽象、审计（独立部署） |
 | `content/` | 构建期内容快照，**要提交进 git** |
