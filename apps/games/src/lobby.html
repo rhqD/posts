@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1a20">
+<title>群雄之地 · River Crown</title>
+<meta name="description" content="在河谷建造城镇、训练军队，或戴上 Quest 3，在立体沙盘上指挥一场中世纪战役。">
+<link rel="canonical" href="https://games.renhanquan.com/">
+<link rel="icon" href="data:,">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+ <svg class="crest" viewBox="0 0 60 70" aria-hidden="true">
+  <path d="M3 6 30 2 57 6V31Q57 54 30 67Q3 54 3 31Z" fill="#194255" stroke="currentColor" stroke-width="2"/>
+  <path d="M8 10 30 7 52 10V32Q52 50 30 61Q8 50 8 32Z" fill="none" stroke="currentColor"/>
+  <path fill="currentColor" d="M14 22 24 29 30 17 36 29 46 22 41 38H19Z M19 40H41V43H19Z M26 50 30 46 34 50 30 54Z"/>
+ </svg>
+ <span>RIVER CROWN</span>
+ <button id="help" aria-haspopup="dialog"><span aria-hidden="true">?</span> 操作指南</button>
+</header>
+<main>
+ <p class="kicker">中世纪 <i>◆</i> 即时战略</p>
+ <h1>群雄之地</h1>
+ <p class="intro">从一座城镇开始，在河谷筑城，向海岛远征。</p>
+ <nav aria-label="游戏模式">
+  <a class="mode" id="town" href="./play.html">
+   <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M4 28V7H8V11H12V7H20V11H24V7H28V28H20V22A4 4 0 0 0 12 22V28Z M16 7V1L23 3 16 5 M4 15H28"/></svg>
+   <span>自由建设<small>经营城镇，研究科技，探索五张地图</small></span>
+  </a>
+  <a class="mode" id="duel" href="./play.html#duel">
+   <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M25 28 4 7 3 3 8 4 28 25 M20 26 26 20 M12 19 4 27 6 29 14 21 M6 20 12 26 M17 10 23 4 29 3 28 8 21 15"/></svg>
+   <span>人机对战<small>集结军队，守住主城，攻下敌方领地</small></span>
+  </a>
+  <a class="mode" id="quest" href="./quest.html">
+   <svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 13Q3 8 8 8H24Q29 8 29 13V21Q29 25 24 25H21Q19 25 17 22Q16 21 15 22Q13 25 11 25H8Q3 25 3 21Z M7 8 10 4H22L25 8"/><circle cx="10" cy="16" r="2.4"/><circle cx="22" cy="16" r="2.4"/></svg>
+   <span>VR 沙盘<small>用 Quest 3 练习指挥，或在电脑上预览</small></span>
+  </a>
+ </nav>
+</main>
+<footer>进度自动保存在当前浏览器中，建设与对战分别存档。</footer>
+<dialog aria-labelledby="guide">
+ <form method="dialog"><button aria-label="关闭">×</button></form>
+ <h2 id="guide">操作指南</h2>
+ <h3>鼠标与键盘</h3>
+ <p>单击选择村民，按住左键拖动可框选。右键点击空地移动，点击树木或矿石采集，点击敌人进攻。</p>
+ <p>按 N 选择地图，按 Y 打开科技树。进入右上角设置，可以保存进度并回到主菜单。</p>
+ <h3>Quest 3 手柄</h3>
+ <p>用头显浏览器打开游戏，选择模式后点「进入 VR」。右扳机选人，指向空地按 A 移动，指向资源按 A 采集。</p>
+ <p>右摇杆后拉看远景，按 Y 切换俯角。右扳机点小地图定位，选人后对准小地图按 A 远距离移动。</p>
+ <p>VR 沙盘是独立练习场。需要存档时，请进入自由建设或人机对战。</p>
+</dialog>
+<script>
+ document.getElementById('help').onclick=()=>document.querySelector('dialog').showModal();
+</script>
+</body>
+</html>
