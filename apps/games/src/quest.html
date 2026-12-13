@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>群雄之地 · 河谷沙盘</title>
+<style>/*STYLE*/</style></head>
+<body>
+<canvas id="world" aria-label="可拖动的立体河谷沙盘"></canvas><canvas id="mini" hidden></canvas>
+<header>
+ <div class="title">
+  <svg class="mark" viewBox="0 0 60 70" fill="none">
+    <path d="M3 6 30 2 57 6V31Q57 54 30 67Q3 54 3 31Z" fill="#183340" stroke="#dfba77" stroke-width="2"/>
+    <path d="M8 10 30 7 52 10V32Q52 50 30 61Q8 50 8 32Z" stroke="#a88248"/>
+    <path fill="#efcb87" d="M14 22 24 29 30 17 36 29 46 22 41 38H19Z M19 40H41V43H19Z M26 50 30 46 34 50 30 54Z"/>
+  </svg>
+  <div><h1>群雄之地</h1><span>河 谷 沙 盘　<span class="star">◆</span>　指 挥 练 习</span></div>
+ </div>
+ <div class="actions"><a id="game" href="./play.html">自由建设</a><a id="duel" href="./play.html#duel">人机对战</a>
+ <button id="vrButton" disabled>进入 VR</button></div>
+</header>
+<div id="explain" role="status" hidden>
+ <button id="dismiss" aria-label="关闭">×</button><strong>Quest 3 · 沉浸模式</strong><p id="reason"></p>
+ <div>进入后使用左摇杆平移，右摇杆后拉可缩小。右扳机点小地图定位，选人后在小地图上按 A 移动。按左手 Y 切换俯角，按住右手握键并前后推右摇杆可微调。右扳机点选或框选，左扳机追加，A 下令，B 取消，长按 B 退出。</div>
+</div>
+<div id="chart"></div>
+<aside aria-label="沙盘控制">
+ <button id="closer" title="放大" aria-label="放大">＋</button>
+ <button id="home" title="回到王城" aria-label="回到王城"><svg viewBox="0 0 24 24"><path d="M3 11 12 3 21 11 M6 9V21H10V14H14V21H18V9"/></svg></button>
+ <button id="farther" title="缩小" aria-label="缩小">−</button>
+ <button id="elevation" title="切换俯角 (Y) · 按住右键上下拖动可微调" aria-label="切换俯角" aria-keyshortcuts="Y"><span>俯角</span><b id="degrees"></b></button>
+</aside>
+<footer><nav id="sites"></nav><div class="tips">进入 VR 练习　 ·　 右扳机选择　 ·　 A 下令　 ·　 B 取消</div></footer>
+<div id="splash"><strong>群雄之地</strong><span>正在铺设河谷沙盘…</span></div>
+<script>/*GAME*/</script><!--CREDIT--></body></html>

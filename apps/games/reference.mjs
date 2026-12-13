@@ -1,0 +1,68 @@
+// Generate a readable numerical reference straight from the live balance tables.
+import {buildSync} from 'esbuild';
+import {writeFileSync} from 'node:fs';
+const entries=['settlement','roster','progression','technology','ratings'];
+const {contents}=buildSync({stdin:{contents:entries.map(k=>"export * from './src/"+k+"'").join(';'),resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
+const {Settlement,topics,schools,byId,allRoles,roles,catalogue,groups,bonusAgainst,power,armor,reach,rangedHit,rankNames,ages,names,prerequisites,requiredAge,ageNeeds,researchCost,baseline,specialized,discovery,benefit,primary,tierNames,nextTier,effect}=await import('data:text/javascript;base64,'+Buffer.from(contents).toString('base64'));
+const base=new Settlement(),full=new Settlement();
+full.age=4;
+for(const t of topics)full.learned.add(t.id);
+const rows=['# 群雄之地 · 建筑、单位与科技','',
+ '表中每组数值按「初始 → 完成全部研究」排列。相同的数值只写一次。满级包括该兵种的全部进阶和对应专项科技，按新开局计算。对特定目标的额外加成和临时减伤另算。','',
+ '「近攻」使用目标的近防，「远攻」使用目标的远防。兵种优势按目标所属类别计算。草原游骑属于骑兵，使用骑兵攻防科技。',''];
+const compare=(a,b)=>a===b?a:a+' → '+b;
+function table(header,data){
+ rows.push('| '+header.join(' | ')+' |','| '+header.map(()=>'---').join(' | ')+' |');
+ for(const row of data)rows.push('| '+row.join(' | ')+' |');
+ rows.push('')
+}
+const price=cost=>cost.map((n,i)=>n?n+' '+names[i]:'').filter(Boolean).join('、');
+const kinds=Object.keys(catalogue).sort((a,b)=>requiredAge(a)-requiredAge(b));
+rows.push('## 时代晋级','','任选两种建筑时，每种只计一次。城镇中心升级时暂停本地生产，其他城镇中心可继续工作。','');
+table(['目标','已建成的建筑','费用','用时'],[1,2,3].map(n=>{
+ const plan=researchCost('hall',n);
+ return [ages[n+1],ageNeeds[n],price(plan.cost),plan.time+' 秒']
+}));
+rows.push('## 建筑','','建造用时按一名农民计算。城镇中心的造价和用时适用于城堡时代起增建的城镇中心。','');
+table(['建筑','时代','前置','建造费用','用时','耐久','可生产单位或用途'],kinds.map(k=>{
+ const b=catalogue[k],units=allRoles.filter(r=>roles[r].kind===k).map(r=>roles[r].title);
+ return [b.title,ages[requiredAge(k)],k==='hall'?'开局赠送一座':prerequisites[k]?catalogue[prerequisites[k]].title:'—',price(b.cost),b.time+' 秒',b.hp,units.join('、')||b.desc]
+}));
+rows.push('## 单位属性','','费用和生产用时按首次开放时计算，科技和时代加成另计。','');
+for(const [family,name] of Object.entries(groups)){
+ rows.push('### '+name,'');
+ const data=allRoles.filter(r=>roles[r].family===family).map(r=>{
+   const s=roles[r],rank=rankNames(r).length;
+   const offense=s.power?(rangedHit(r)?'远攻 ':'近攻 ')+compare(power(base,r),power(full,r,rank)):'—';
+   const endurance=compare(s.hp,s.hp+12*rank+(r==='worker'?15:0));
+   const defenses=[false,true].map(flag=>compare(armor(base,r,flag),armor(full,r,flag)));
+   const advantage=s.bonus.map(f=>groups[f]+' ×'+bonusAgainst(r,f)).join('、');
+   return [s.title,ages[s.age].replace('时代',''),catalogue[s.kind].title,price(s.cost),base.duration({kind:s.kind,level:baseline(s.kind)},r)+' 秒',endurance,offense,...defenses,compare(reach(base,r),reach(full,r))||'—',s.speed,advantage||'—']
+ });
+ table(['单位','时代','生产建筑','费用','用时','生命','攻击','近防','远防','距离','移速','优势对局'],data)
+}
+const common=[],promotions=[];
+for(const k of kinds){
+ if(k==='hall'||specialized(k)||allRoles.some(r=>roles[r].kind===k&&primary(r)))continue;
+ for(let n=baseline(k);n<4;n++){
+   const plan=researchCost(k,n);
+   common.push([catalogue[k].title,discovery(k,n+1),ages[n+1],price(plan.cost),plan.time+' 秒',benefit(k,n+1)])
+ }
+}
+for(const r of allRoles)for(const [i,title] of tierNames(r).entries()){
+ const step=nextTier(r,i);
+ promotions.push([roles[r].title,title,ages[step.age],price(step.cost),step.time+' 秒',effect(r,i+1)])
+}
+rows.push('## 建筑科技','','同一建筑的各级科技按表中顺序研究，效果为研究后的总值。','');
+table(['建筑','项目','时代','费用','用时','效果'],common);
+rows.push('## 陆地单位进阶','','同一单位按表中顺序进阶。建筑面板与兵种图鉴中的同名进阶共享进度。战船升级归入船坞专项研究。','');
+table(['单位','项目','时代','费用','用时','累计效果'],promotions);
+rows.push('## 专项研究','',
+ '按 Y 选择研究建筑。每行科技只需支付一次，研究完成后全阵营生效。本表按研究建筑分组。','');
+for(const k of schools){
+ rows.push('### '+catalogue[k].title,'');
+ const data=topics.filter(t=>t.kind===k).map(t=>[t.title,ages[t.age],t.requires?byId.get(t.requires).title:'—',price(t.cost),t.time+' 秒',t.effect]);
+ table(['研究','时代','前置','费用','用时','效果'],data)
+}
+writeFileSync('兵种与科技.md',rows.join('\n'));
+console.log(kinds.length,'buildings,',allRoles.length,'units,',common.length,'building upgrades,',promotions.length,'unit promotions,',topics.length,'specialized topics exported')

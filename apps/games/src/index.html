@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>群雄之地 · 翠河谷地</title>
+<style>/*STYLE*/</style></head><body>
+<svg style="position:absolute;width:0;height:0" xmlns="http://www.w3.org/2000/svg"><defs>
+<linearGradient id="metal" x2="0" y2="1"><stop stop-color="#fff2bc"/><stop offset=".54" stop-color="#d4a353"/><stop offset="1" stop-color="#f3ca79"/></linearGradient>
+<linearGradient id="sky" x2=".6" y2="1"><stop stop-color="#27779a"/><stop offset="1" stop-color="#0b2441"/></linearGradient>
+<symbol id="crown" viewBox="0 0 64 78">
+<path d="M3 8 32 1 61 8V39Q60 58 32 75 4 58 3 39Z" fill="#231b15" stroke="#a96f34" stroke-width="1.7"/>
+<path d="M5 9 32 3 59 9V39Q58 57 32 72 6 57 5 39Z" fill="url(#sky)" stroke="url(#metal)" stroke-width="3"/>
+<path d="M32 6 56 11V38Q55 54 32 68Z" fill="#000" opacity=".16"/>
+<path d="M10 13 32 8 54 13V39Q53 52 32 66 11 52 10 39Z" fill="none" stroke="#f9d884" opacity=".67"/>
+<path fill="url(#metal)" d="m14 25 10 8 8-15 8 15 10-8-5 17H19zm5 19h26v3H19zm9 9 4-4 4 4-4 5z"/><g fill="#ffe399"><circle cx="14" cy="24" r="2"/><circle cx="50" cy="24" r="2"/><circle cx="32" cy="17" r="2.4"/></g></symbol>
+<symbol id="patrol" viewBox="0 0 40 40"><path d="M3 34h34M6 33V15h7v18m14 0V15h7v18M5 14V9h2v2h2V9h2v2h2V9h1v5zm21 0V9h2v2h2V9h2v2h2V9h1v5zM14 19h12v14M17 33v-6a3 3 0 0 1 6 0v6m-3-14V3m1 1c6-3 7 3 13 1l-3 3 3 3c-6 2-7-4-13-1" stroke-width="1.5"/><path d="M9 18h1v5H9zm21 0h1v5h-1zm-15 2h10v3H15" fill="currentColor" stroke="none"/></symbol>
+<symbol id="march" viewBox="0 0 40 40"><path d="m7 36 9-33m0 3c7-5 14 7 22 3l-6 6 3 7c-10 4-13-8-22-3M3 10l5-2-5 18m21-3-4 13m15-10c-4 1-6-4-11-2l-1 6c5-2 7 3 11 1l-2-2z"/><path d="m23 8 3 6-5 2-3-6z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="battle" viewBox="0 0 40 40"><path d="M4 3l6 2 21 23-3 3L5 10zM24 34l10-10m-4 6 6 6M8 30l-5 6m2-12 10 10m1-12-7 6 3 3 7-7m0-9L30 5l6-2-1 7-11 10"/><path d="M3 34l3 3m28 0 3-3" stroke-width="3"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path d="M6 5h4v14H6zm8 0h4v14h-4z" fill="currentColor" stroke="none"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z" fill="currentColor"/></symbol>
+<symbol id="reset" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8m-2-8V4m0 6h6"/></symbol>
+<symbol id="home" viewBox="0 0 24 24"><path d="m3 11 9-8 9 8M6 10v10h4v-6h4v6h4V10"/></symbol>
+<symbol id="full" viewBox="0 0 24 24"><path d="M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5"/></symbol>
+<symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2q-2 1-2 3m0 3h.01"/></symbol>
+<symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+<symbol id="men" viewBox="0 0 24 24"><circle cx="10" cy="8" r="4"/><path d="M3 20c0-9 14-9 14 0M16 5q6 4 0 7m1 3q4 0 4 5"/></symbol>
+<symbol id="image" viewBox="0 0 24 24"><path d="m2 19 8-13 5 9 3-5 5 9zM7 12h6"/><circle cx="17" cy="5" r="1"/></symbol>
+<symbol id="down" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></symbol>
+</defs></svg>
+<canvas id="world" tabindex="0"></canvas><div id="vignette"></div>
+<div id="hud">
+<header class="topleft plate"><svg id="crest"><use href="#crown"/></svg><div><h1>群雄之地</h1><div class="sub">翠河谷地 <i>◆</i> 演武沙盘</div></div></header>
+<nav class="clock plate">
+  <button id="freeze" title="暂停或继续（空格）"><svg><use href="#pause"/></svg></button>
+  <span id="clock">00:00</span><i></i><button id="speed" title="切换速度（T）">1×</button><i></i>
+  <button id="restart" title="重置当前场景（R）"><svg><use href="#reset"/></svg></button>
+</nav>
+<aside>
+  <button class="plate" id="perf" title="查看性能详情与帧率测试"><canvas id="plot" width="132" height="60"></canvas><strong id="fps">—</strong> FPS <svg><use href="#down"/></svg></button>
+  <button class="plate square" id="guide" title="操作说明（H）"><svg><use href="#help"/></svg></button>
+  <button class="plate square" id="screen" title="全屏（F）"><svg><use href="#full"/></svg></button>
+</aside>
+<section id="details" class="plate" hidden>
+  <h3>渲染性能 <span id="api">WebGL 2</span></h3><div id="gpu"></div>
+  <div id="readings"></div>
+  <button class="primary" id="sample">测量 15 秒帧率</button><div id="result"></div>
+</section>
+<div class="map plate"><canvas id="mini" width="420" height="420" title="点击或拖动以移动镜头"></canvas>
+  <div id="compass">北</div><button class="plate" id="resetView" title="回到当前场景初始视角（空白处双击或 Home）"><svg><use href="#home"/></svg></button>
+</div>
+<div id="bar">
+  <div id="guideLine">框选部队 <em>·</em> 右键移动 <em>·</em> 滚轮缩放 <em>·</em> C 随军视角</div>
+  <div class="modes plate">
+    <button data-mode="patrol" class="on" title="四军在各自的营地巡逻（1）"><svg><use href="#patrol"/></svg>分营巡逻</button>
+    <button data-mode="march" title="四军反复跨河行军（2）"><svg><use href="#march"/></svg>跨河行军</button>
+    <button data-mode="battle" title="四军在河谷中持续对练（3）"><svg><use href="#battle"/></svg>四方会战</button>
+  </div>
+</div>
+<div id="tools" class="plate">
+  <div class="row"><label for="troops"><svg><use href="#men"/></svg>总兵力</label><strong><output id="count">800</output> <small>人</small></strong></div>
+  <div class="slide"><span>100</span><input id="troops" type="range" min="100" max="1000" step="100" value="800" aria-label="总兵力"><span>1000</span></div>
+  <div class="row"><label><svg><use href="#image"/></svg>画质</label><div class="tabs"><button data-q="0">低</button><button data-q="1">中</button><button class="on" data-q="2">高</button></div></div>
+</div>
+<div id="score" hidden></div>
+<div id="notice" hidden></div>
+</div>
+<div id="selectBox" hidden></div><div id="marker" hidden></div>
+<dialog class="plate" id="helpBox">
+ <button class="x" title="关闭"><svg><use href="#close"/></svg></button>
+ <h2>演武沙盘</h2>
+ <p>指挥四支军队，观察同一片河谷在不同负载下的表现。切换场景或总兵力会重置演练，每个阵营各占四分之一。</p>
+ <div class="keys">
+ <span>平移</span><b>W A S D / 方向键 / 中键拖动</b>
+ <span>旋转与俯仰</span><b>Q E / 右键拖动</b>
+ <span>缩放</span><b>滚轮 / 触控板 / ＋ －</b>
+ <span>随军视角</span><b>双击士兵 / C 跟随，再按 C 返回</b>
+ <span>返回初始视角</span><b>双击地面 / Home</b>
+ <span>选择部队</span><b>左键点选或框选，Shift 追加</b>
+ <span>前往目标</span><b>右键单击 / 选中后轻触地面</b>
+ <span>取消选择</span><b>Esc / 单击空地</b>
+ <span>暂停 · 变速 · 重置</span><b>空格 · T · R</b>
+ <span>切换场景 · 隐藏界面</span><b>1 / 2 / 3 · Tab</b>
+ </div>
+ <p>点击小地图跳转。会战中各军持续补员，比分表示累计击退数。点击右上角 FPS，查看实时数据并测量 15 秒帧率。</p>
+ <button class="primary">返回沙盘</button>
+</dialog>
+<div id="splash"><svg><use href="#crown"/></svg><h2>群雄之地</h2><span>正在铺设河谷与城镇…</span></div>
+<!--CREDIT--><script>/*GAME*/</script></body></html>
