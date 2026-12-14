@@ -1,4 +1,5 @@
-import {barrier,planned,isWall,Wall,wallLine,wallAxes,oblique,outside,wallGapSquared,panelSize} from './walls';
+import {barrier,planned,isWall,Wall,wallLine,wallAxes,oblique,panelsIntersect,wallGapSquared,panelSize} from './walls';
+import {address,index,gx,gz,snap,tile,world,treeHalf,resourceHalf,footprint,oriented,overlaps,covers,eachCell,stampPlot} from './plots';
 import {channels,dockShore,shoals,water} from './water';
 import {byId,durability,grade,gathering,smithFamilies,Topic} from './technology';
 import {ferries,landing} from './geography';
@@ -98,8 +99,6 @@ export function prepareValley(){
  stone.push({...home,r:4});
 }
 const N=gridWidth,H=N/2,K=N*N;
-const index=(x:number,z:number)=>Math.round(x*2)+H+N*(Math.round(z*2)+H);
-const gx=(k:number)=>((k%N)-H)*.5,gz=(k:number)=>(Math.floor(k/N)-H)*.5;
 const directions=[1,-1,N,-N,N+1,N-1,-N+1,-N-1];
 const sq=(a:number)=>a*a;
 const limit=boundary;
@@ -107,13 +106,26 @@ const stepX=(k:number)=>k%N;
 const cell=(p:Point)=>index(clamp(p.x,-limit,limit),clamp(p.z,-limit,limit));
 const bounds=(x:number,z:number)=>Math.abs(x)<limit&&Math.abs(z)<limit;
 const trunkWidth=.68;
-// A standing tree covers a square of 5 x 5 half-unit navigation cells.
-// Adjacent squares share an edge or corner regardless of the rendered scale.
-const treeHalf=2;
-const woodOffsets=new Set<number>();
-for(let j=-treeHalf;j<=treeHalf;j++)for(const sign of [-1,1]){
-  woodOffsets.add(j*N+sign*(treeHalf+1));
-  woodOffsets.add(j+sign*N*(treeHalf+1))
+// Keep lumberjacks on an exposed face. Small deposits can also be
+// harvested from a corner if at least one of its two approaches is open.
+function workEdge(kind:Source){
+ const r=resourceHalf(kind)!;
+ const offsets=new Map<number,[number,number]|null>();
+ for(let j=-r;j<=r;j++)for(const sign of [-1,1]){
+   offsets.set(j*N+sign*(r+1),null);
+   offsets.set(j+sign*N*(r+1),null)
+ }
+ if(kind!=='tree')for(const i of [-1,1])for(const j of [-N,N])offsets.set((i+j)*(r+1),[i,j]);
+ return offsets
+}
+const woodEdge=workEdge('tree');
+type WorkEdge=ReturnType<typeof workEdge>;
+const workEdges=new Map<Site['kind'],WorkEdge>([
+ ['tree',woodEdge],['gold',workEdge('gold')],['rock',workEdge('rock')],['berry',workEdge('berry')]
+]);
+function exposed(edge:WorkEdge,grid:Uint8Array,center:number,k:number){
+ const corner=edge.get(k-center);
+ return corner===null||!!corner&&(!grid[k-corner[0]]||!grid[k-corner[1]])
 }
 const depositWidth=(k:string)=>k==='rock'?2.08:k==='gold'?1.86:k==='berry'?1.4:1.2;
 export const treeScale=(s:Site)=>Number.isFinite(s.w)&&s.w>0?s.w/trunkWidth:1;
@@ -174,9 +186,8 @@ class Paths{
    grid.set(this.base);
    for(const {left,right,z} of ferries)grid.fill(0,index(left,z)+1,index(right,z));
    for(const s of sites){
-     if(s.building||s.removed||s.kind==='fish'||s.kind==='sheep'||s.kind==='deer')continue;
-     if(s.kind==='tree')this.tree(s);
-     else this.raster(s)
+     if(s.removed||!workEdges.has(s.kind))continue;
+     stampPlot(grid,footprint(s))
    }
    const land=this.terrain,queue=this.fifo;
    let tail=0;
@@ -190,11 +201,10 @@ class Paths{
    }else{
      // Resources only disappear. Start at the newly freed footprint and
      // expand into any space it opens, leaving all other regions alone.
-     const center=cell(cleared),radius=cleared.kind==='tree'?treeHalf:Math.ceil(Math.max(cleared.w,cleared.d)+1);
-     for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){
-       const k=center+i+j*N;
+     eachCell(footprint(cleared),(i,j)=>{
+       const k=address(i,j);
        if(!land[k-1]||!land[k+1]||!land[k-N]||!land[k+N])visit(k)
-     }
+     })
    }
    for(let i=0;i<tail;i++){
      const k=queue[i];visit(k-1);visit(k+1);visit(k-N);visit(k+N)
@@ -206,47 +216,14 @@ class Paths{
    this.blocked.set(this.terrain);this.redGrid.set(this.terrain);
    for(const s of sites)if(s.building&&!s.removed&&!planned(s)&&s.kind!=='field')this.raster(s)
  }
- private tree(s:Site){
-   const k=cell(s);
-   for(let j=-treeHalf;j<=treeHalf;j++){
-     const start=k+j*N;
-     for(let i=start-treeHalf;i<=start+treeHalf;i++)this.blocked[i]=1
-   }
- }
  // New wall sections only add obstacles. Do not rebuild the entire forest grid per section.
  startWall(s:Site){
    this.corridors.length=0;this.rev++;this.raster(s)
  }
  private raster(s:Site){
-   const w=s.w/2+.23,d=s.d/2+.23,axis=oblique(s);
-   const open=s.kind==='gate'&&s.progress===1&&!s.locked;
-   const blue=!open||!!s.enemy,red=!open||!s.enemy;
-   for(let x=Math.max(-limit-1,Math.ceil((s.x-w)*2)*.5);x<=Math.min(limit+1,s.x+w);x+=.5)
-    for(let z=Math.max(-limit-1,Math.ceil((s.z-d)*2)*.5);z<=Math.min(limit+1,s.z+d);z+=.5){
-      if(axis&&outside(axis,x-s.x,z-s.z,0,0,.23))continue;
-      const k=index(x,z);
-      if(blue)this.blocked[k]=1;
-      if(red)this.redGrid[k]=1
-    }
-   if(!barrier(s.kind))return;
-   // Join a nearby trunk to its closest point on the panel. Leave wide gaps
-   // alone. Felling a tree rebuilds both grids, removing only its own joins.
-   const a=axis??wallAxes(s.rotation);
-   for(const t of this.nearby(s,4)){
-     if(t.kind!=='tree'||t.removed||Math.abs(t.x-s.x)>4||Math.abs(t.z-s.z)>4)continue;
-     const dx=t.x-s.x,dz=t.z-s.z;
-     const u=clamp(dx*a.x+dz*a.z,-panelSize.w/2,panelSize.w/2);
-     const v=clamp(dz*a.x-dx*a.z,-panelSize.d/2,panelSize.d/2);
-     const x=s.x+u*a.x-v*a.z,z=s.z+u*a.z+v*a.x;
-     const length=Math.hypot(t.x-x,t.z-z);
-     if(length>Math.max(panelSize.w/2,t.w/2+1.2)+1e-6)continue;
-     const steps=Math.max(1,Math.ceil(length*5));
-     for(let i=0;i<=steps;i++){
-       const k=index(x+(t.x-x)*i/steps,z+(t.z-z)*i/steps);
-       if(blue)this.blocked[k]=1;
-       if(red)this.redGrid[k]=1
-     }
-   }
+   const plot=footprint(s),open=s.kind==='gate'&&s.progress===1&&!s.locked;
+   if(!open||s.enemy)stampPlot(this.blocked,plot);
+   if(!open||!s.enemy)stampPlot(this.redGrid,plot)
  }
  free(p:Point,red=false){
    const grid=red?this.redGrid:this.blocked;
@@ -352,7 +329,7 @@ class Paths{
  // connected grove. Only a tree touching the previous row can be considered.
  woodline(u:Person,tree:Site){
    const red=!!u.enemy;
-   if(this.woodSpot(tree,red)>=0)return tree;
+   if(this.resourceSpot(tree,red,woodEdge)>=0)return tree;
    const seen=new Set([tree.id]),queue=[tree],span=2*treeHalf+1;
    let next:Site|undefined,best=Infinity;
    for(let head=0;head<queue.length&&!next;){
@@ -364,7 +341,7 @@ class Paths{
          const k=cell(s);
          if(Math.abs(stepX(k)-stepX(center))>span||Math.abs(gz(k)-gz(center))*2>span)continue;
          seen.add(s.id);
-         if(this.woodSpot(s,red)<0){queue.push(s);continue}
+         if(this.resourceSpot(s,red,woodEdge)<0){queue.push(s);continue}
          const d=dist(u,s)+.5*dist(s,tree);
          if(d<best){best=d;next=s}
        }
@@ -372,12 +349,12 @@ class Paths{
    }
    return next
  }
- private woodSpot(site:Site,red:boolean,from?:Point){
+ private resourceSpot(site:Site,red:boolean,edge:WorkEdge,from?:Point){
    const center=cell(site),grid=red?this.redGrid:this.blocked;
    let best=Infinity,spot=-1;
-   for(const delta of woodOffsets){
+   for(const delta of edge.keys()){
      const k=center+delta;
-     if(grid[k]||this.base[k])continue;
+     if(grid[k]||this.base[k]||!exposed(edge,grid,center,k))continue;
      const d=from?sq(gx(k)-from.x)+sq(gz(k)-from.z):0;
      if(d>=best)continue;
      if(!from)return k;
@@ -392,18 +369,18 @@ class Paths{
    let found=-1,head=0,tail=1;
    const prev=this.prev,queue=this.fifo,grid=u.enemy?this.redGrid:this.blocked;
    if(!site)return this.journey(u,start,goal,grid);
-   const plan=planned(site),wood=site.kind==='tree',center=cell(site);
+   const plan=planned(site),edge=workEdges.get(site.kind),center=cell(site);
    if((site.kind==='sheep'||site.kind==='deer')&&this.terrain[center])return null;
-   // An inner tree has no accessible work face. Do not BFS the whole map.
+   // Skip the full search for completely surrounded deposits.
    const distant=grand&&dist(u,p)>36;
-   const work=wood?this.woodSpot(site,!!u.enemy,distant?u:undefined):-1;
-   if(wood&&work<0)return null;
+   const work=edge?this.resourceSpot(site,!!u.enemy,edge,distant?u:undefined):-1;
+   if(edge&&work<0)return null;
    if(distant){
      // A worker must reach the outside of the future wall, even on a long march.
      const a=wallAxes(site.rotation),side=((u.z-p.z)*a.x-(u.x-p.x)*a.z)<0?-1:1;
-     const target=wood?work:this.free(plan?{x:p.x-side*a.z,z:p.z+side*a.x}:p,!!u.enemy);
+     const target=edge?work:this.free(plan?{x:p.x-side*a.z,z:p.z+side*a.x}:p,!!u.enemy);
      const distance=gap({x:gx(target),z:gz(target)},site);
-     if(target>=0&&(wood||distance<=.93&&(!plan||distance>.34))){
+     if(target>=0&&(edge||distance<=.93&&(!plan||distance>.34))){
        const route=this.journey(u,start,target,grid);
        if(route)return route
      }
@@ -425,7 +402,7 @@ class Paths{
      const dx=gx(k)-p.x,dz=gz(k)-p.z;
      const gap2=axis?wallGapSquared(axis,dx,dz):
        sq(Math.max(0,Math.abs(dx)-site.w*.5))+sq(Math.max(0,Math.abs(dz)-site.d*.5));
-     if(!this.base[k]&&(!plan||gap2>.34*.34)&&(wood?woodOffsets.has(k-center):site.kind==='field'
+     if(!this.base[k]&&(!plan||gap2>.34*.34)&&(edge?exposed(edge,grid,center,k):site.kind==='field'
         ?Math.abs(dx)<=site.w*.31&&Math.abs(dz)<=site.d*.31:gap2<=radius*radius)){
        if(!reserved.some(a=>sq(gx(a)-gx(k))+sq(gz(a)-gz(k))<.77)){found=k;break}
        if(fallback<0){fallback=k;stopAfter=head+320}
@@ -887,50 +864,51 @@ export class Settlement{
    return ''
  }
  placement(k:Kind,x:number,z:number,rot:number){
-   const spec=catalogue[k],axis=barrier(k)&&!Number.isInteger(rot)?wallAxes(rot):undefined;
-   const w=axis?Math.abs(axis.x)*spec.w+Math.abs(axis.z)*spec.d:rot%2?spec.d:spec.w;
-   const d=axis?Math.abs(axis.z)*spec.w+Math.abs(axis.x)*spec.d:rot%2?spec.w:spec.d;
+   return this.checkPlot(k,snap({x,z}),rot)
+ }
+ private checkPlot(k:Kind,{x,z}:Point,rot:number){
+   const spec=catalogue[k],{w,d}=oriented(spec.w,spec.d,rot);
+   const plot=footprint({kind:k,x,z,w,d,rotation:rot});
    let reason=this.buildingBlocker(k)||this.short(spec.cost);
+   if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(rot)||
+     Math.abs(x)+w/2>buildEdge||Math.abs(z)+d/2>buildEdge)
+     return {x,z,w,d,plot,reason:'超出可建设范围'};
    if(!reason&&k==='dock'&&(!dockShore(x,z)||landing(x,z,8)||bridges.some(m=>Math.abs(z-m)<5&&Math.abs(x-river(m))<10)))reason='请将船坞中心放在岸线上，避开桥梁和渡口';
-   if(!reason&&(Math.abs(x)+w/2>buildEdge||Math.abs(z)+d/2>buildEdge))reason='超出可建设范围';
-   if(!Number.isFinite(x)||!Number.isFinite(z))return {w,d,reason:'超出可建设范围'};
-   const y=land(x,z);
-   if(!reason&&k!=='dock')for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
-     const a=x+(axis?i*axis.x*spec.w-j*axis.z*spec.d:i*w)/2;
-     const b=z+(axis?i*axis.z*spec.w+j*axis.x*spec.d:j*d)/2;
-     if(islands&&(bank(a,b)<1.16||landing(a,b)))reason='海面和渡口处不可建设';
-     else if(bank(a,b)<1.16||bridges.some(m=>Math.abs(b-m)<2.1&&Math.abs(a-river(m))<6.8))reason='河道和桥梁上不可建设';
-     else if(Math.abs(land(a,b)-y)>.82&&!reason)reason='地面起伏太大'
+   if(!reason&&k!=='dock'){
+     const y=land(x,z);
+     eachCell(plot,(i,j)=>{
+       if(reason)return;
+       const a=world(i),b=world(j),coast=bank(a,b);
+       if(islands&&(coast<1.16||landing(a,b)))reason='海面和渡口处不可建设';
+       else if(coast<1.16||bridges.some(m=>Math.abs(b-m)<2.1&&Math.abs(a-river(m))<6.8))reason='河道和桥梁上不可建设';
+       else if(Math.abs(land(a,b)-y)>.82)reason='地面起伏太大'
+     })
    }
    if(!reason&&this.nearby({x,z},14).some(s=>{
-     const pad=barrier(k)&&(barrier(s.kind)||s.kind==='tree')?0:s.building?.86:.38;
-     const dx=x-s.x,dz=z-s.z;
-     if(s.removed||Math.abs(dx)>=(w+s.w)/2+pad||Math.abs(dz)>=(d+s.d)/2+pad)return false;
-     const other=oblique(s);
-     if(axis&&outside(axis,dx,dz,s.w/2,s.d/2,pad,other))return false;
-     return !other||!outside(other,dx,dz,w/2,d/2,pad,axis)
+     if(s.removed||Math.abs(x-s.x)>14||Math.abs(z-s.z)>14||!overlaps(plot,footprint(s)))return false;
+     return !(barrier(k)&&barrier(s.kind))||panelsIntersect(x-s.x,z-s.z,rot,s.rotation)
    }))reason='与建筑或资源重叠';
-   const inside=(u:Person)=>axis?!outside(axis,u.x-x,u.z-z,0,0,.3):Math.abs(u.x-x)<w/2+.3&&Math.abs(u.z-z)<d/2+.3;
+   const inside=(u:Person)=>covers(plot,tile(u.x),tile(u.z));
    if(!reason&&!barrier(k)&&(this.units.some(inside)||this.rival?.units.some(inside)))reason='请先移开这里的单位';
-   return {w,d,reason}
+   return {x,z,w,d,plot,reason}
  }
  wallPlan(k:Wall,start:Point,end:Point,rotation:number,visible?:(p:Point)=>boolean){
-   const spec=catalogue[k],{points,rot}=wallLine(start,end,rotation);
+   const spec=catalogue[k],{points,rot}=wallLine(snap(start),snap(end),rotation);
    let reason='';
-   const sites=[],valid:boolean[]=[];
+   const sites=[],plots=[],valid:boolean[]=[];
    for(const p of points){
-     const test=this.placement(k,p.x,p.z,rot);
+     const test=this.checkPlot(k,p,rot);
      const error=visible&&!visible(p)?'需在己方视野内建造':test.reason||this.short(spec.cost.map(n=>n*(sites.length+1)));
-     valid.push(!error);
+     plots.push(test.plot);valid.push(!error);
      if(error){reason||=error;continue}
      sites.push({...p,w:test.w,d:test.d})
    }
-   return {points,rot,sites,valid,reason,cost:spec.cost.map(n=>n*sites.length)}
+   return {points,rot,sites,plots,valid,reason,cost:spec.cost.map(n=>n*sites.length)}
  }
  build(k:Kind,x:number,z:number,rot:number,party:Person[],append=false){
-   const {w,d,reason}=this.placement(k,x,z,rot);
-   if(reason){this.tell(reason);return}
-   return this.construct(k,[{x,z,w,d}],rot,party,append)?.[0]
+   const plan=this.placement(k,x,z,rot);
+   if(plan.reason){this.tell(plan.reason);return}
+   return this.construct(k,[plan],rot,party,append)?.[0]
  }
  buildWall(k:Wall,start:Point,end:Point,rot:number,party:Person[],append=false,visible?:(p:Point)=>boolean){
    const plan=this.wallPlan(k,start,end,rot,visible);
@@ -1202,7 +1180,15 @@ export class Settlement{
          if(d>=radius||u.hold||u.job!=='idle'||boarding)continue;
          const a=d>.001?Math.atan2(u.x-v.x,u.z-v.z):u.id*2.4,r=Math.min(.14,radius-d);
          const p={x:u.x+r*Math.sin(a),z:u.z+r*Math.cos(a)};
-         if(boat?water(p.x,p.z):!grid[cell(p)]&&!this.paths.base[cell(p)]){u.x=p.x;u.z=p.z}
+         if(boat){
+           if(!water(p.x,p.z))continue
+         }else{
+           const k=cell(p);
+           if(grid[k]||this.paths.base[k])continue;
+           // Local separation must obey the same corner rule as a path.
+           if(grid[index(p.x,u.z)]||grid[index(u.x,p.z)])continue
+         }
+         u.x=p.x;u.z=p.z
        }
      }
      if(!buckets.has(key))buckets.set(key,[]);

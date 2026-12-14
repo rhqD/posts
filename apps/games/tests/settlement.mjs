@@ -1,8 +1,8 @@
 import {buildSync} from 'esbuild';
 import {strict as assert} from 'node:assert';
 
-const src=buildSync({entryPoints:['src/settlement.ts'],platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0].contents;
-const {Settlement,catalogue,resources,dist,home,roles,requiredAge}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
+const src=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/plots'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0].contents;
+const {Settlement,catalogue,resources,dist,home,roles,requiredAge,index,footprint,covers,tile,gx,gz}=await import('data:text/javascript;base64,'+Buffer.from(src).toString('base64'));
 const until=(sim,test,seconds=60)=>{
  for(let i=0;i<seconds*20&&!test();i++)sim.tick(.05);
  assert.ok(test(),String(test)+' at '+sim.time);
@@ -189,12 +189,92 @@ for(const [kind,resource] of [['mill','berry'],['lumber','tree'],['quarry','rock
  console.log('Restore stale tree indices, retain woodcutting jobs and cleared trees, reload without drift');
 }
 
+// Render offsets and scale stay in the save. Ground occupation and work
+// positions follow the same signed half-unit cells on either side of zero.
+for(const [kind,r] of [['tree',2],['gold',2],['rock',2],['berry',1]]){
+ const town=new Settlement(),u=town.units[0];
+ town.sites=town.sites.slice(0,1);town.units=[u];
+ const s=town.add(kind,-23.24,34.21,.56,.71);
+ town.paths.reset(town.sites);
+ const plot=footprint(s);
+ assert.deepEqual(plot,footprint({...s,x:-22.77,z:33.76,w:2.2,d:2.15}));
+ assert.deepEqual([plot.x,plot.z,plot.right-plot.left+1,plot.bottom-plot.top+1],[-46,68,2*r+1,2*r+1]);
+ for(let j=-4;j<=4;j++)for(let i=-4;i<=4;i++){
+   const k=index(-23+i/2,34+j/2),blocked=+(Math.max(Math.abs(i),Math.abs(j))<=r);
+   assert.equal(town.paths.blocked[k],blocked);
+   assert.equal(town.paths.redGrid[k],blocked)
+ }
+ assert(town.collect(u,s));
+ const k=u.route[0];
+ assert.equal(Math.max(Math.abs(tile(gx(k))-plot.x),Math.abs(tile(gz(k))-plot.z)),r+1);
+ const saved=new Settlement(town.save()),old=saved.site(s.id);
+ assert.deepEqual([old.x,old.z],[s.x,s.z]);assert.deepEqual(footprint(old),plot);
+ assert.deepEqual(saved.paths.blocked,town.paths.blocked);
+ s.amount=1;until(town,()=>s.removed);
+ assert.equal(town.paths.blocked[index(-23,34)],0);
+ assert.equal(town.placement('palisade',-23,34,0).reason,'')
+}
+
+// The preview, snapped construction anchor and both movement grids must
+// agree exactly. Rotating a rectangular structure swaps its occupied axes.
+for(const rotation of [0,1]){
+ const town=new Settlement();
+ town.sites=town.sites.slice(0,1);town.paths.reset(town.sites);
+ const p=town.placement('lumber',-23.24,33.76,rotation);
+ assert.equal(p.reason,'');
+ const b=town.build('lumber',-23.24,33.76,rotation,farmers(town));
+ assert.deepEqual([b.x,b.z],[-23,34]);assert.deepEqual(footprint(b),p.plot);
+ assert.deepEqual([p.plot.right-p.plot.left+1,p.plot.bottom-p.plot.top+1],rotation?[9,11]:[11,9]);
+ for(let i=-7;i<=7;i++)for(let j=-7;j<=7;j++){
+   const k=index(-23+i/2,34+j/2),expected=+covers(p.plot,-46+i,68+j);
+   assert.equal(town.paths.blocked[k],expected);
+   assert.equal(town.paths.redGrid[k],expected)
+ }
+ town.cancel(b);assert.equal(town.placement('lumber',-23,34,rotation).reason,'')
+}
+
+// An occupied edge forbids building, a flush edge seals, and moving the
+// panel one cell away must leave a usable lane. No inferred tree connectors.
+for(const kind of ['tree','gold','rock']){
+ const town=new Settlement();
+ town.sites=town.sites.slice(0,1);
+ const s=town.add(kind,-23.19,34.2,.7,.7);
+ town.paths.reset(town.sites);
+ assert.match(town.placement('palisade',-20.5,34,0).reason,/重叠/);
+ for(const [x,open] of [[-20,false],[-19.5,true]]){
+   const p=town.placement('palisade',x,34,0);
+   assert.equal(p.reason,'');
+   const b=town.add('palisade',x,34,p.w,p.d,true);
+   town.paths.buildings(town.sites);
+   for(const enemy of [false,true]){
+     const route=town.paths.path({x:-21.5,z:32,enemy},{x:-21.5,z:36});
+     assert.equal(route?.length===8,open)
+   }
+   b.removed=true
+ }
+ const other=town.add('rock',-21.5,34,1.9,1.9);
+ town.paths.reset(town.sites);s.removed=true;town.paths.reset(town.sites,s);
+ assert.equal(town.paths.blocked[index(-24,34)],0);
+ assert.equal(town.paths.blocked[index(-22.5,34)],1);
+ const prior=town.paths.blocked.slice();town.paths.reset(town.sites);
+ assert.deepEqual(town.paths.blocked,prior);assert(!other.removed)
+}
+console.log('Shared construction cells, resource edges, rotation, save, abutment and one-cell lanes OK');
+
+// These original strokes clip the edge cells of real trees, even though
+// the trunks themselves are clear. The unobstructed panels must survive.
+{
+ const sim=new Settlement();sim.age=2;
+ assert.deepEqual(sim.wallPlan('wall',{x:-28,z:26},{x:-22,z:32},0).valid,[false,true,true,true]);
+ assert.deepEqual(sim.wallPlan('palisade',{x:-29,z:14},{x:-20,z:18},0).valid,[true,false,false,true])
+}
+
 // One drag must behave like one construction order even after saving mid-stroke.
 for(const [kind,a,b] of [
  ['palisade',{x:-26,z:17},{x:-17,z:17}],
  ['wall',{x:-27,z:22},{x:-27,z:13}],
- ['wall',{x:-28,z:26},{x:-22,z:32}],
- ['palisade',{x:-29,z:14},{x:-20,z:18}]
+ ['wall',{x:-27.5,z:26},{x:-21.5,z:32}],
+ ['palisade',{x:-35,z:11},{x:-26,z:15}]
 ]){
  const sim=new Settlement();sim.age=2;
  const before=sim.stock.slice(),rev=sim.paths.rev;

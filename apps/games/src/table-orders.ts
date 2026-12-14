@@ -1,4 +1,5 @@
-import {barrier,isWall,planned,snap} from './walls';
+import {barrier,isWall,planned} from './walls';
+import {snap} from './plots';
 import {catalogue,resources,roster,isSource,label,dist,slots} from './settlement';
 import type {Kind,Site,Source,Person,Point,Settlement,Mode} from './settlement';
 import {available,builder,civilian,vessel,primary,nextTier,roleTitle,roles} from './roster';
@@ -96,9 +97,9 @@ export class TableOrders {
    if(center)this.locate(list[0])
  }
  private placement(p:Point){
-   const {x,z}=snap(p),k=this.project!;
-   const error=this.w.duel&&!this.w.duel.visible({x,z})?'需在己方视野内建造':this.sim.placement(k,x,z,this.rotation).reason;
-   return {x,z,error}
+   const {x,z,plot,reason}=this.sim.placement(this.project!,p.x,p.z,this.rotation);
+   const error=this.w.duel&&!this.w.duel.visible({x,z})?'需在己方视野内建造':reason;
+   return {x,z,plot,error}
  }
  hover(target?:Target,start?:Point){
    this.lineHint='';
@@ -110,9 +111,9 @@ export class TableOrders {
      this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':''):plan.reason;
      return
    }
-   const {x,z,error}=this.placement(target.point);
+   const {x,z,error,plot}=this.placement(target.point);
    this.problem=error;
-   this.w.preview(this.project,{x,z},this.rotation,!error)
+   this.w.preview(this.project,{x,z},this.rotation,!error,plot)
  }
  direct({point:p,entity:e}:Target,start?:Point){
    if(this.ended)return;
