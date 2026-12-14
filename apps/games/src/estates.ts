@@ -209,6 +209,14 @@ function frontier(b:Mason,g:T.Group,k:Kind,age:number){
        b.box(oak,0,2.43,.51*side,1.98,.16,.12);
        for(let i=-2;i<=2;i++)b.box(iron,i*.33,2.33,side*.4,.073,.39,.08)
      }
+     const door=new Mason();
+     for(let j=0;j<10;j++)door.box(j%2?warm:oak,(j-4.5)*.17,1.11,0,.163,2.38,.42);
+     for(const side of [-1,1]){
+       for(const y of [.36,1.89])door.box(iron,0,y,.235*side,1.77,.13,.08);
+       door.box(oak,0,1.13,.24*side,1.84,.23,.14);
+       door.box(0xe1b368,0,1.13,.34*side,.26,.31,.09)
+     }
+     const leaf=door.mesh(g);leaf.name='gateDoor';leaf.visible=false;
      arms(b,0,3,.53,.68);streamers(g,0,h+.47,0,.66)
    }
  }else if(k==='watch'){

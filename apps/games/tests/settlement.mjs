@@ -202,7 +202,7 @@ for(const [kind,a,b] of [
  assert.equal(plan.reason,'');assert.equal(plan.sites.length,4);
  const built=sim.buildWall(kind,a,b,0,farmers(sim));
  assert.equal(built.length,4);
- assert.equal(sim.paths.rev,rev+1);
+ assert.equal(sim.paths.rev,rev);
  assert.deepEqual(sim.stock,before.map((n,i)=>n-4*catalogue[kind].cost[i]));
  for(const u of farmers(sim)){
    assert.equal(u.target,built[0].id);
@@ -229,7 +229,8 @@ for(const [kind,a,b] of [
  until(sim,()=>built[1].progress===1);
  sim.stock[1]=100;
  const blocked=sim.wallPlan('palisade',a,b,0);
- assert.match(blocked.reason,/重叠/);assert.equal(blocked.sites.length,1);
+ assert.match(blocked.reason,/重叠/);assert.deepEqual(blocked.valid,[true,false,true,true]);
+ assert.deepEqual(blocked.sites.map(s=>s.x),[-26,-20,-17]);
  assert.equal(sim.buildWall('palisade',a,b,0,[sim.units[3]]),undefined);
  assert.equal(sim.stock[1],100)
 }
@@ -259,3 +260,102 @@ for(const [kind,a,b] of [
  }
 }
 console.log('Continuous walls, clipped costs, queued construction, old mineral deposits and reload OK');
+
+// A trunk in the middle invalidates just its own panel. A waiting footprint
+// is walkable, then the worker's first stroke closes only that panel.
+{
+ const sim=new Settlement(),a={x:-26,z:17},b={x:-17,z:17};
+ const trunk=sim.add('tree',-23,17,.68,.68);
+ sim.paths.reset(sim.sites);
+ const team=farmers(sim),worker=team[0];
+ const path=(x,enemy=false)=>sim.paths.path({x,z:15,enemy},{x,z:19});
+ const before=path(-26),stock=sim.stock[1];
+ assert.deepEqual(sim.wallPlan('palisade',a,b,0).valid,[true,false,true,true]);
+ const batch=sim.buildWall('palisade',a,b,0,[worker]);
+ assert.deepEqual(batch.map(s=>s.x),[-26,-20,-17]);
+ assert.equal(sim.stock[1],stock-24);
+ assert.deepEqual(path(-26),before);assert.deepEqual(path(-26,true),before);
+ const other=team[1];other.x=-26;other.z=17;
+ until(sim,()=>batch[0].progress>0);
+ assert(batch[0].progress<1);assert.equal(batch[1].progress,0);
+ assert(dist(other,a)>=1);
+ assert.notDeepEqual(path(-26),before);assert.equal(path(-20).length,8);
+ until(sim,()=>batch.every(s=>s.progress===1));
+ for(const enemy of [true,false]){
+   for(const x of [-24,-22]){
+     const route=path(x,enemy);
+     assert(!route||route.length>8,'no shortcut through either tree seam')
+   }
+ }
+ trunk.removed=true;sim.paths.reset(sim.sites);
+ assert.equal(path(-23).length,8);assert.equal(path(-23,true).length,8)
+}
+
+// Keep the wall solid during conversion. Separate local jobs survive reload
+// without merging into the faction's shared wall upgrade.
+{
+ const sim=new Settlement();
+ const wall=(x)=>sim.add('wall',x,35,3,1,true);
+ const left=wall(-26),center=wall(-23),right=wall(-20);
+ sim.paths.reset(sim.sites);
+ assert(!sim.convertGate(center));sim.age=2;
+ const before=sim.stock.slice();
+ assert(sim.convertGate(left));assert(!sim.convertGate(left));
+ assert(sim.cancelUpgrade(left));assert.deepEqual(sim.stock,before);
+ center.damage=catalogue.wall.hp/2;
+ assert(sim.convertGate(center));assert(sim.convertGate(right));
+ assert.equal(sim.researchAt('wall'),undefined);
+ const route=(game,enemy=false)=>game.paths.path({x:-23,z:33,enemy},{x:-23,z:37});
+ const detour=route(sim);
+ assert(detour.length>8);sim.tick(.05);
+ const restored=new Settlement(sim.save()),gate=restored.site(center.id);
+ assert(restored.site(right.id).upgrade.toGate);assert(gate.upgrade.toGate);
+ assert.deepEqual(restored.stock,before.map((n,i)=>n-2*catalogue.gate.cost[i]));
+ until(restored,()=>gate.kind==='gate');
+ assert.equal(restored.site(right.id).kind,'gate');
+ assert.equal(gate.damage,catalogue.gate.hp/2);
+ assert.equal(route(restored).length,8);assert.deepEqual(route(restored,true),detour);
+ const visitor=restored.units[0];visitor.x=-23;visitor.z=33;
+ assert(restored.task(visitor,'move',{x:-23,z:37}));
+ assert(restored.toggleGate(gate));assert(!restored.paths.clearRoute(visitor));
+ assert(route(restored).length>8&&route(restored).length<detour.length,'friendly unit takes other open gate');
+ assert(restored.toggleGate(restored.site(right.id)));
+ assert.deepEqual(route(restored),detour);assert.deepEqual(route(restored,true),detour);
+ const locked=new Settlement(restored.save()),saved=locked.site(center.id);
+ assert(saved.locked);assert.deepEqual(route(locked),detour);
+ assert(locked.toggleGate(saved));assert.equal(route(locked).length,8);
+ const red=new Settlement(undefined,locked);
+ assert(!red.toggleGate(saved));assert(!red.convertGate(locked.site(left.id)));
+ saved.enemy=true;locked.paths.reset(locked.sites);
+ assert.equal(route(locked,true).length,8);assert.deepEqual(route(locked),detour);
+ assert(red.toggleGate(saved));assert.deepEqual(route(locked,true),detour)
+}
+console.log('Independent panels, passable plans, tree seams, local gate conversion, locks and reload OK');
+
+// A fully enclosed courtyard catches even a one-cell diagonal shortcut.
+// Only the owner's open gate or removal of the trunk should break the seal.
+for(const rot of [0,.25,.5,1,2.75]){
+ const town=new Settlement(),angle=rot*Math.PI/2,c=Math.cos(angle),s=Math.sin(angle);
+ town.sites=[];
+ const at=(a,b)=>({x:-23+a*c+b*s,z:34-a*s+b*c});
+ const add=(k,a,b,r)=>{
+   const {x,z}=at(a,b),q=r*Math.PI/2,w=Math.abs(Math.cos(q)),d=Math.abs(Math.sin(q));
+   const panel=town.add(k,x,z,3*w+d,3*d+w,true);panel.rotation=r;return panel
+ };
+ for(const u of [-3,0,3]){
+   if(u)add('wall',u,-4.5,rot);
+   add('wall',u,4.5,rot);
+   add('palisade',-4.5,u,rot+1);
+   if(u)add('palisade',4.5,u,rot+1)
+ }
+ const gate=add('gate',4.5,0,rot+1),p=at(0,-4.5);
+ const tree=town.add('tree',p.x,p.z,.68,.68);
+ town.paths.reset(town.sites);
+ const exit=enemy=>town.paths.path({...at(0,0),enemy},at(6,0));
+ assert(exit(false));assert.equal(exit(true),null);
+ town.toggleGate(gate);
+ assert.equal(exit(false),null);assert.equal(exit(true),null);
+ tree.removed=true;town.paths.reset(town.sites);
+ assert(exit(true));assert(exit(false))
+}
+console.log('Enclosed straight and diagonal courtyards, gates and felled trees OK');

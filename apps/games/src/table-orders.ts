@@ -1,4 +1,4 @@
-import {isWall,snap} from './walls';
+import {barrier,isWall,planned,snap} from './walls';
 import {catalogue,resources,roster,isSource,label,dist,slots} from './settlement';
 import type {Kind,Site,Source,Person,Point,Settlement,Mode} from './settlement';
 import {available,builder,civilian,vessel,primary,nextTier,roleTitle,roles} from './roster';
@@ -81,7 +81,7 @@ export class TableOrders {
    this.w.focus=undefined;
    if(e&&'role'in e){
      if(!e.shelter&&this.sim.units.includes(e))this.selected.add(e.id)
-   }else if(e&&!e.removed)this.w.focus=e
+   }else if(e&&'kind'in e&&!e.removed)this.w.focus=e
  }
  box(units:Person[],append:boolean){
    if(this.ended)return;
@@ -106,8 +106,8 @@ export class TableOrders {
    if(!this.project||!target){this.w.ghost.visible=false;return}
    if(start&&isWall(this.project)){
      const plan=this.sim.wallPlan(this.project,snap(start),snap(target.point),this.rotation,this.visibleSite);
-     this.w.previewWall(this.project,plan);
-     this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost):plan.reason;
+     this.w.previewWall(plan);
+     this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':''):plan.reason;
      return
    }
    const {x,z,error}=this.placement(target.point);
@@ -122,12 +122,12 @@ export class TableOrders {
      if(start&&isWall(this.project)){
        const k=this.project;
        const built=sim.buildWall(k,snap(start),snap(p),this.rotation,this.party,false,this.visibleSite);
-       if(built){this.reset();this.note(catalogue[k].title+'已开工 · '+built.length+' 段')}
+       if(built){this.reset();this.note(catalogue[k].title+'已规划 · '+built.length+' 段')}
        return
      }
      const {x,z,error}=this.placement(p),k=this.project;
      if(error){this.note(error);return}
-     if(sim.build(k,x,z,this.rotation,this.party)){this.reset();this.note(catalogue[k].title+'已开工')}
+     if(sim.build(k,x,z,this.rotation,this.party)){this.reset();this.note(catalogue[k].title+(barrier(k)?'已规划':'已开工'))}
      return
    }
    if(focus?.building&&!focus.removed&&focus.progress===1&&!focus.enemy&&roster(focus.kind)){
@@ -171,8 +171,10 @@ export class TableOrders {
    return title(u)+' · '+action+(u.load?' '+u.load:'')
  }
  private describe(s:Site){
+   if(planned(s))return label(s)+' · 已扣材料，可通行';
    if(s.progress<1)return label(s)+' · 施工 '+Math.floor(s.progress*100)+'%';
-   if(s.upgrade)return label(s)+' · 研究 '+Math.floor(100*s.upgrade.elapsed/s.upgrade.time)+'%';
+   if(s.kind==='gate')return label(s)+(s.locked?' · 已锁死':' · 仅友方通行');
+   if(s.upgrade)return label(s)+(s.upgrade.toGate?' · 改建城门 ':' · 研究 ')+Math.floor(100*s.upgrade.elapsed/s.upgrade.time)+'%';
    if(s.queue)return label(s)+' · 训练 '+s.queue+' 名 '+Math.floor(100*s.training)+'%';
    return label(s)+(s.kind in resources?' · 剩余 '+Math.ceil(s.amount):'')
  }
@@ -255,12 +257,15 @@ export class TableOrders {
        const u=sim.active.filter(u=>u.role==='worker'&&u.job==='idle').sort((a,b)=>dist(a,s)-dist(b,s))[0];
        if(!u)this.note('没有空闲农民');else if(sim.orders([u],s,s))this.note('已指派农民')
      });
+     if(planned(s))add('撤销规划',()=>{sim.cancel(s);this.w.focus=undefined},'退回材料');
      if(s.building&&s.progress===1){
+       if(s.kind==='gate')add(s.locked?'允许友方通行':'锁死城门',()=>sim.toggleGate(s),s.locked?'当前已锁死':'当前仅友方');
+       if(isWall(s.kind)&&!s.upgrade)add('改建城门',()=>sim.convertGate(s),sim.buildingBlocker('gate')||cost(catalogue.gate.cost));
        const list=available(s.kind,sim.age);
        for(const r of list)add(roleTitle(r,sim.rank(r)),()=>{if(sim.recruit(s,r))this.note('已加入训练队列 · '+roleTitle(r,sim.rank(r)))},cost(sim.fee(r)));
        if(s.upgrade){
          const t=s.upgrade;
-         add('取消研究',()=>sim.cancelUpgrade(s),t.topic?byId.get(t.topic)?.title:'退款')
+         add(t.toGate?'取消改建':'取消研究',()=>sim.cancelUpgrade(s),t.topic?byId.get(t.topic)?.title:'退款')
        }else{
          const plan=upgradePlan(s);
          if(plan)add((s.kind==='hall'?'进入':'研究')+discovery(s.kind as Kind,s.level+1),()=>sim.startUpgrade(s),cost(plan.cost));

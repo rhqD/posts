@@ -62,6 +62,45 @@ try{
  assert.deepEqual(hall(await save()).rally,dest);
  await page.reload();await loaded();await key('b');await shot('restored');assert(await hasFlag());
  assert.deepEqual(hall(await save()).rally,dest);
+ // A second town has one completed wall across the stroke, plus a wall
+ // in the foreground to convert using only the normal building panel.
+ const town=new Settlement();town.age=2;
+ town.add('wall',-23,17,3,1,true);
+ const foreground=town.add('palisade',-26,30,3,1,true);
+ await page.evaluate(data=>sessionStorage.setItem('gateFixture',data),town.save());
+ await page.addInitScript(()=>{
+   const town=sessionStorage.getItem('gateFixture');
+   if(town){
+     sessionStorage.removeItem('gateFixture');
+     localStorage.setItem('river-crown.town.2',town)
+   }
+ });
+ await page.reload();await loaded();await key('v');
+ await page.click('[data-cmd=tab][data-i="2"]');
+ await page.click('[data-kind=palisade]');
+ await mouse.move(781,304);await mouse.down();await mouse.move(968,398,{steps:10});
+ await page.waitForTimeout(300);await shot('skip');
+ assert.match(await page.innerText('#cursorInfo'),/木墙 × 3 · 24 木材 · 跳过 1 段/);
+ await mouse.up();
+ const partial=await save();
+ assert.deepEqual(partial.sites.filter(s=>s.kind==='palisade'&&s.z===17).map(s=>s.x),[-26,-20,-17]);
+ assert.equal(partial.stock[1],216);
+ await mouse.click(510,419);await shot('convert');
+ assert(await page.isVisible('[data-cmd=convertGate]'));
+ await page.click('[data-cmd=convertGate]');
+ assert((await save()).sites.find(s=>s.id===foreground.id).upgrade.toGate);
+ await key('t');await key('Space');
+ const lock=page.locator('[data-cmd=toggleGate]');
+ await lock.waitFor({timeout:26000});await key('Space');
+ assert.equal(await lock.innerText(),'锁死城门');await shot('open');
+ await lock.click();await shot('locked');
+ assert.equal(await lock.innerText(),'允许友方通行');
+ const gate=data=>data.sites.find(s=>s.id===foreground.id);
+ assert(gate(await save()).locked);
+ await page.reload();await loaded();await mouse.click(510,419);
+ assert.equal(await lock.innerText(),'允许友方通行');
+ await lock.click();assert.equal(gate(await save()).locked,false);
+ console.log('Skipped middle segment, converted wall and toggled saved gate in Chrome OK');
  await page.goto(url+'#duel');await page.reload();await loaded();
  await key('g');
  const enemy=await page.locator('.healthBar.hostile:not(.site)').first().boundingBox();

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {planned} from './walls';
 import {drawRally} from './rally';
 import {boundary,grand,gridWidth,mapWidth,visionWidth} from './scale';
 import {clamp,surface} from './map';
@@ -101,7 +102,7 @@ export class TableChart{
    c.save();c.beginPath();c.rect(margin,margin,span,span);c.clip();
    this.terrain(t);
    for(const s of sim.objects){
-     if(s.removed||duel&&(!duel.known(s)||s.enemy&&!duel.visible(s)))continue;
+     if(s.removed||s.enemy&&planned(s)||duel&&(!duel.known(s)||s.enemy&&!duel.visible(s)))continue;
      const x=pixel(s.x),z=pixel(s.z);
      if(!s.building){
        if(s.kind!=='gold'&&s.kind!=='rock'&&s.kind!=='fish'&&s.kind!=='berry')continue;

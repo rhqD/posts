@@ -5,6 +5,8 @@ export const panelSize={w:3,d:1} as const;
 const half=panelSize.w/2,depth=panelSize.d/2;
 export type Wall='palisade'|'wall';
 export const isWall=(k?:string):k is Wall=>k==='wall'||k==='palisade';
+export const barrier=(k:string)=>isWall(k)||k==='gate';
+export const planned=(s:Site)=>s.progress===0&&barrier(s.kind);
 export const snap=(p:Point)=>({x:Math.round(p.x*2)/2,z:Math.round(p.z*2)/2});
 
 // Rotation is in quarter turns, like the building renderer. A drag may
@@ -28,7 +30,7 @@ export function wallAxes(rotation:number){
  return {x:Math.cos(angle),z:-Math.sin(angle)}
 }
 export function oblique(s:Site){
- return isWall(s.kind)&&!Number.isInteger(s.rotation)?wallAxes(s.rotation):undefined
+ return barrier(s.kind)&&!Number.isInteger(s.rotation)?wallAxes(s.rotation):undefined
 }
 // Test the two local axes after the caller's axis-aligned bounds check.
 // Project a second oblique panel into the first one's coordinate system.
