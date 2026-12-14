@@ -1,7 +1,8 @@
 import * as T from 'three';
 import {boundary} from './scale';
 import {clamp,surface,smooth} from './map';
-import {treeScale,Person,Point} from './settlement';
+import {planned} from './walls';
+import {gap,treeScale,Person,Point} from './settlement';
 import {mounted,vessel,wheeled} from './roster';
 import {halfDepth as D,halfWidth as W} from './table-frame';
 import {TableOrders} from './table-orders';
@@ -145,6 +146,8 @@ export class TablePointer{
      if(s.kind==='tree'){
        const size=treeScale(s)*smooth(0,.105,Math.min(W-Math.abs(a.x),D-Math.abs(a.z)))*(.48+.52*smooth(0,.32,D-a.z));
        if(size>.08)capsule(s,y,4.6*size,Math.max(.39,1.05*size))
+     }else if(planned(s)){
+       if(!s.enemy&&gap(v,s)<.08)mark(s,d)
      }else if(s.building){
        const h=s.progress<1?1.65:(roofs[s.kind]??4.3);
        const box=this.box;

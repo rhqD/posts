@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import {buildSync} from 'esbuild';
-async function match(){
+async function match(gate=false){
  const src=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
  const {Settlement,Duel}=await import('data:text/javascript;base64,'+Buffer.from(src.contents).toString('base64'));
- const sim=new Settlement(),d=new Duel(sim);
+ const sim=new Settlement();
+ if(gate){
+   sim.age=2;sim.add('gate',-26,30,3,1,true);
+   return sim.save()
+ }
+ const d=new Duel(sim);
  assert(!d.visible({x:-31,z:37})&&d.visible({x:-23,z:33}));
  d.red.add('watch',-31,37,2.6,2.6,true);
  d.red.add('house',-23,33,4.1,3.6,true);
@@ -98,7 +103,7 @@ export async function checkOrders(page,path,snap){
  await point(-18,17);await wait(260);await check(/松开建造 3 段/);
  await snap('order-wall');
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(460);
- await check(/木墙已开工/);
+ await check(/木墙已规划/);
  const tree=initial.sites.filter(v=>v.kind==='tree'&&!v.removed).sort((a,b)=>Math.hypot(a.x+27,a.z-26)-Math.hypot(b.x+27,b.z-26))[0];
  console.log('tree',tree.x,tree.z);
  await point(tree.x,tree.z);await press('right','a-button');await check(/伐木/);await snap('order-tree');
@@ -157,6 +162,15 @@ export async function checkOrders(page,path,snap){
    await page.goto(path,{timeout:16000});
    await page.evaluate(()=>localStorage.removeItem('river-crown.duel.1'));
  }
+ // Use the same Touch ray to lock and unlock a finished gate.
+ await page.evaluate(data=>localStorage.setItem('river-crown.town.2',data),await match(true));
+ await page.goto(town,{timeout:20000});
+ await start('#visitVR');center=[-19,26,36,-.38];
+ await point(-26,30);await press();await check(/仅友方通行/);
+ await panel(0);await check(/已锁死/);await snap('order-gate');
+ await panel(0);await check(/仅友方通行/);await end();
+ assert.equal((await save()).sites.find(s=>s.kind==='gate').locked,false);
+ await page.goto(path,{timeout:20000});
  // Isolate the next scenario in this fresh test context.
  await page.evaluate(()=>localStorage.removeItem('river-crown.town.2'));
  console.log('Single movement, minimap dragging and orders, selection, additive selection, box drag, A gathering, training, construction preview and attack OK')

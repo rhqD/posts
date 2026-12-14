@@ -29,6 +29,7 @@ npm run preview
 | 主菜单与跳转 | `src/lobby.html`、`lobby.css`、`valley.jpg` → `dist/index.html`。对局模板 `src/index.html` → `dist/play.html` | 桌面、窄屏、操作指南、返回菜单。`SITE_BUILD` 控制网站和离线路径 |
 | 自由建设与人机对战 | `game.ts` → `colony.ts` 的 `frame`。每 0.05 秒推进一次 `Settlement.tick` 或 `Duel.tick`，对战由后者推进双方。`valley.ts` 的 `Valley.frame` 负责画面 | 网页和 VR 共用同一局。避免把模拟步长绑定到显示帧率，或让蓝方每步更新两次 |
 | 经济、建造、行军与战斗 | `settlement.ts` 管资源、工地、队列、`Paths` 与存档。`duel.ts` 管对手、视野与胜负。`water.ts` 管航道，`ferry.ts` 管船只表现 | 伐木场和采矿场完工后自动派工、资源耗尽、过桥、跨海与中途读档 |
+| 墙线和城门 | `walls.ts` 管墙段几何，`wall-mark.ts` 批量绘制地面标记。`settlement.ts` 的 `wallPlan` 逐段判定，`Paths` 管树木接缝和双方通行。桌面和手柄共用 `convertGate`、`toggleGate` | `node tests/settlement.mjs` 验证封闭院落和读档。离线构建后跑 `node tests/commands-browser.mjs` 和 `npm run test:quest -- --orders` |
 | 兵种、时代、研究 | `roster.ts`、`progression.ts`、`technology.ts`、`ratings.ts`。菜单见 `scholar.ts`、`colony.ts` 与 `table-orders.ts` | 同类研究在同一阵营共享，现有及新建建筑都要生效。改数值后运行 `npm run reference`，检查并提交生成的 `兵种与科技.md` |
 | 地图、镜头和性能 | `scale.ts` 选图，`library.ts` 展示地图，`map.ts`、`geography.ts` 管布局。`view.ts`、`navigation.ts` 管相机，`atlas.ts` 管小地图，`terrain.ts`、`forest.ts`、`crowd.ts` 管绘制 | 保留缩放、斜视与自由视角，鼠标贴边不平移。大地图测相同分辨率、画质、人数下的平均 FPS 和 P95 帧耗时，60 FPS 是优化目标 |
 | Quest 3 | `quest.ts` 创建练习场。正式对局从 `colony.ts` 进入 `table.ts`。`table-pointer.ts` 处理射线，`table-orders.ts` 下令，`table-panel.ts` 和 `table-chart.ts` 绘制面板和小地图 | 练习、正式对局各进出 VR 一次，检查选择、下令、缩放、俯角、退出后继续游玩 |
@@ -39,6 +40,7 @@ npm run preview
 - 网站用 `/play.html` 进入自由建设，加 `#duel` 切到人机对战。查询串放在片段之前，例如 [黑森林对战](https://games.renhanquan.com/play.html?map=forest#duel)。`?map=` 可选 `valley`（默认 4×4 区块）、`grand`（16×16）、`highland`、`forest`、`islands`（均为 32×32）。按 N 选图。
 - `scale.ts` 的 `storageKey` 按地图和模式分开保存。默认两份为 `river-crown.town.2` 和 `river-crown.duel.1`。`highland` 沿用 `huge` 前缀。网站、预览端口、局域网和离线文件的存档彼此独立。`/quest.html` 练习不写对局存档，俯角偏好单独保存。
 - `colony.ts` 在运行时约每 15 秒保存，隐藏页面和退出 VR 时也会保存。读取失败会停用保存以保护旧档。排查时在隔离的浏览器上下文重现，保留原始数据，避免清空用户存储或点击「重新开局」。
+- 木墙、石墙和城门的 `progress === 0` 表示已扣费的规划，预留建筑位置，允许单位通过。第一步施工才更新寻路。城门缺失 `locked` 时默认仅允许友方通过。`upgrade.toGate` 是单段改建，读档时不要按全城研究去重。
 - `Settlement.save` 写入 `format: 2` 和地图标识 `worldId` 对应的 `world` 字段，红方由 `Duel.snapshot` 一起保存。大地图依赖固定的树木顺序，黑森林和海岛还依赖资源点顺序。改生成算法、ID、队列或存档字段前，先用旧档做恢复测试，必要时写迁移并验证采集量、部队与双方进度。
 
 ## 按改动选择测试

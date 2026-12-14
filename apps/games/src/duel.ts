@@ -1,4 +1,5 @@
-import {Settlement,Site,Person,Role,Kind,Point,roles,catalogue,home,gap,dist,isSource,Source,barrier,roster} from './settlement';
+import {planned} from './walls';
+import {Settlement,Site,Person,Role,Kind,Point,roles,catalogue,home,gap,dist,isSource,Source,barrier,buildingHealth,roster} from './settlement';
 
 import {armor,power,reach,rangedHit,shoots} from './ratings';
 import {topics,grade} from './technology';
@@ -10,7 +11,7 @@ export const span=visionWidth;
 export const cell=(x:number,z:number)=>Math.floor(x+span/2)+span*Math.floor(z+span/2);
 export function maximum(t:Target){
  if('role' in t)return roles[t.role].hp+12*(t.rank||0)+(t.hpBonus||0);
- return Math.round(catalogue[t.kind as Kind].hp*(barrier(t.kind)?1+(t.level-1)*.25:1)*(t.durability||1))
+ return buildingHealth(t)
 }
 export function health(t:Target){
  const base=maximum(t)*('role'in t?1:t.progress);
@@ -89,6 +90,7 @@ export class Duel{
    for(const i of this.lit)map[i]=1;
    this.lit.length=0;
    for(const p of [...this.blue.active,...this.blue.buildings]){
+     if('kind'in p&&planned(p))continue;
      const extra='kind'in p&&p.progress===1&&(p.kind==='watch'||p.kind==='castle')&&this.blue.learned.has('watch1')?3:0;
      const r=extra+('kind'in p?grade(this.blue.learned,'sight')*3:0)+('kind'in p?p.kind==='hall'?17:p.kind==='watch'&&p.progress===1?13+2*p.level:p.kind==='castle'?14:8:p.role==='scout'?15:p.role==='tower'?17:p.role==='colossus'?8:9);
      for(let z=Math.max(-span/2,Math.floor(p.z-r));z<=Math.min(span/2-1,p.z+r);z++)
@@ -263,7 +265,7 @@ export class Duel{
  private combat(side:Settlement,opponent:Settlement){
    // Passengers stay visible to scouts but only engage after landing.
    const allies=side.active.filter(u=>!u.voyage),enemies=opponent.active.filter(u=>!u.voyage);
-   const targets:Target[]=[...enemies,...opponent.buildings];
+   const targets:Target[]=[...enemies,...opponent.buildings.filter(b=>!planned(b))];
    for(const s of side.buildings){
      if(s.progress<1||!['watch','castle','hall'].includes(s.kind))continue;
      const n=side.garrison(s).length;
@@ -317,7 +319,7 @@ export class Duel{
          if(!side.task(u,'move',goal)){
            // An enclosed objective can be unreachable until the boundary falls.
            if(u.enemy){
-             const wall=opponent.buildings.filter(b=>barrier(b.kind)).sort((a,b)=>gap(u,a)-gap(u,b))[0];
+             const wall=opponent.buildings.filter(b=>barrier(b.kind)&&!planned(b)).sort((a,b)=>gap(u,a)-gap(u,b))[0];
              if(wall)u.command=wall.id
            }else delete u.command;
            continue

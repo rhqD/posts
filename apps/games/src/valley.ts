@@ -3,11 +3,12 @@ import {boat,FerryFleet} from './ferry';
 import {grand,huge,islands,mapWidth,west} from './scale';
 import {View,canvas,townZoom} from './view';
 import {land,surface,clamp,smooth} from './map';
-import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale} from './settlement';
+import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale,gap} from './settlement';
 import {vessel,mounted,wheeled,rankNames,Role} from './roster';
 import {maxAge} from './progression';
 import {Duel,span} from './duel';
-import type {Wall} from './walls';
+import {barrier,planned} from './walls';
+import {WallMarks} from './wall-mark';
 import {drawRally} from './rally';
 import {estate,siteFrame,streamers} from './estates';
 import {depositModel} from './people';
@@ -119,7 +120,8 @@ export class Valley{
  rings:T.InstancedMesh;shadow:T.InstancedMesh;projection=new T.Vector3();ghost=new T.Group();ghostKey='';
  private readonly flag=new T.Group();
  get rally(){const s=this.focus;return s?.building&&!s.removed&&!s.enemy&&s.progress===1?s.rally:undefined}
- private readonly blockedColor=new T.MeshBasicMaterial({transparent:true,opacity:.48,depthWrite:false,color:0xfa5447});
+ private readonly plans=new WallMarks();
+ private readonly stroke=new WallMarks(this.plans.mesh.material);
  ghostColor=new T.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false});
  tempM=new T.Matrix4();selected=new Set<number>();focus?:Site;hover?:Entity;
  mist?:T.CanvasTexture;fogRevision=-1;
@@ -150,7 +152,7 @@ export class Valley{
   ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64);
   this.shadow=batch(scene,new T.CircleGeometry(.67,15).rotateX(-Math.PI*.5),huge?4100:670,new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,color:0x100d06,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),false);
   this.shadow.frustumCulled=false;
-  scene.add(this.ghost,this.flag);this.ghost.visible=this.flag.visible=false;
+  scene.add(this.ghost,this.flag,this.plans.mesh);this.ghost.visible=this.flag.visible=false;
   streamers(this.flag,0,0,0);
   this.flag.name='rally';this.flag.traverse(o=>{o.castShadow=false});
   this.resize();
@@ -222,6 +224,10 @@ export class Valley{
    for(const s of v.pitch>.5?this.sim.nearby(g,25):this.sim.sites){
      if(s.removed||this.duel&&!this.duel.known(s)||s.enemy&&!this.duel?.visible(s))continue;
      if(Math.abs(g.x-s.x)>(s.building?24:15)&&v.pitch>.5)continue;
+     if(planned(s)){
+       if(!s.enemy&&best>.75&&gap(g,s)<.08){hit=s;best=.75}
+       continue
+     }
      if(s.building){
        // At a low fixed angle, a roof can cover the footprint of the house
        // behind it. Test only the nearby visible meshes, including scaffolding.
@@ -253,27 +259,22 @@ export class Valley{
    }
    return hit
  }
- previewWall(k:Wall,plan:ReturnType<Settlement['wallPlan']>){
-   const key='line-'+k+this.sim.age;
-   if(this.ghostKey!==key){this.ghost.clear();this.ghostKey=key}
-   const group=this.ghost;
-   group.visible=true;group.position.set(0,0,0);group.rotation.y=0;
-   this.ghostColor.color.set(0x7ae8a0);
-   // Reuse both the panel meshes and the two materials as the stroke changes.
-   while(group.children.length<plan.points.length)group.add(model(k,this.sim.age));
-   for(const [i,panel] of group.children.entries()){
-     const p=plan.points[i];
-     panel.visible=!!p;if(!p)continue;
-     panel.position.set(p.x,ground(p)+.14,p.z);panel.rotation.y=plan.rot*Math.PI*.5;
-     const material=i<plan.sites.length?this.ghostColor:this.blockedColor;
-     if(panel.userData.preview!==material){
-       panel.traverse(o=>{if(o instanceof T.Mesh){o.material=material;o.castShadow=false}});
-       panel.userData.preview=material
-     }
+ private previewPanels(points:Point[],rot:number,valid:boolean[]){
+   if(this.ghostKey!=='stroke'){
+     this.ghost.clear();this.ghost.add(this.stroke.mesh);this.ghostKey='stroke';
+     this.ghost.position.set(0,0,0);this.ghost.rotation.y=0
    }
+   this.ghost.visible=true;
+   this.stroke.begin();
+   for(const [i,p] of points.entries())this.stroke.draw(p,rot,valid[i]?0x79ff9c:0xff5144);
+   this.stroke.end()
+ }
+ previewWall(plan:ReturnType<Settlement['wallPlan']>){
+   this.previewPanels(plan.points,plan.rot,plan.valid)
  }
  preview(k:Kind|undefined,p:Point,rot:number,valid:boolean){
    this.ghost.visible=!!k;if(!k)return;
+   if(barrier(k))return this.previewPanels([p],rot,[valid]);
    const level=this.sim.age;
    if(this.ghostKey!==k+level){
      this.ghost.clear();this.ghostKey=k+level;
@@ -355,6 +356,7 @@ export class Valley{
      this.flag.scale.setScalar(scale);
      this.ring(rally,.58*scale,0xffd55e)
    }
+   this.plans.begin();
    for(const s of sim.objects){
      if(s.kind==='tree'){if(s.removed)this.fall(s);continue}
      let g=this.objects.get(s.id);
@@ -382,13 +384,17 @@ export class Valley{
          continue
        }
      }
+     if(planned(s)){
+       if(!s.enemy)this.plans.draw(s,s.rotation,s===this.focus||s===this.hover?0xffffff:s.kind==='gate'?0x90efff:0xffd56e);
+       continue
+     }
      if(g&&!table&&(!grand||s.building))g.visible=true;
      const era=s.building?(s.enemy?this.duel!.red.age:sim.age):0;
-     if(s.building&&g&&g.userData.level!==era){
+     if(s.building&&g&&(g.userData.level!==era||g.userData.kind!==s.kind)){
        scene.remove(g);g=undefined
      }
      if(!g){
-       g=factionModel(s.kind,era,s.enemy);g.userData.level=era;g.position.set(s.x,ground(s),s.z);
+       g=factionModel(s.kind,era,s.enemy);g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
        g.rotation.y=s.building?s.rotation*Math.PI*.5:s.id*4.32;
        if(s.building&&s.progress<1){
          const frame=siteFrame(s.kind as Kind);frame.name='works';g.add(frame)
@@ -405,6 +411,7 @@ export class Valley{
          part.scale.y=part.userData.startScale*clamp((s.progress-.59)/.41,.05,1)
        }
      }
+     if(s.kind==='gate')g.getObjectByName('gateDoor')!.visible=!!s.locked&&s.progress===1;
      if(s.kind==='mill')g.getObjectByName('rotor')!.rotation.z=-sim.time*.56+.6;
      if(s.kind==='field'&&s.progress===1)g.getObjectByName('crop')!.scale.y=s.ready?clamp(1-(s.ready-sim.time)/(s.enemy&&this.duel?this.duel.red:sim).fallow,.036,1):.61+.39*s.amount/s.max;
      if(s.kind==='fish'){
@@ -426,6 +433,7 @@ export class Valley{
      if(s===this.focus||s===this.hover||table&&s.enemy)this.ring(s,Math.max(.89,s.w*.66),s.enemy?0xff5247:s===this.focus?0xffde8b:0xecf8e0,Math.max(.84,s.d*.68));
      stamp(this.shadow,this.shadow.count++,s.x,ground(s)+.055,s.z,0,s.w*1.04,1,s.d);
    }
+   this.plans.end();
    if(dots&&refreshDots){
      this.dotsRevision=sim.paths.rev;
      dots.instanceMatrix.needsUpdate=true;
@@ -497,7 +505,7 @@ export class Valley{
    if(v.fixed)c.setTransform(.5,.5,-.5,.5,M/2,0);
    c.drawImage(v.base,0,0);
    for(const s of this.sim.objects){
-     if(s.removed||s.kind==='tree'||s.enemy&&!this.duel?.visible(s))continue;
+     if(s.removed||s.kind==='tree'||s.enemy&&(planned(s)||!this.duel?.visible(s)))continue;
      const r=s.building?s.w*(huge?.55:grand?.85:1.8):huge?1:grand?1.55:4;
      c.fillStyle=s.enemy?'#ff5345':s.building?(s.progress<1?'#f5bd75':'#4aabff'):s.kind==='fish'?'#a4ffff':s.kind==='gold'?'#ffe639':s.kind==='rock'?'#ece4cf':'#e38154';
      c.fillRect(px(s.x)-r,px(s.z)-r,2*r,2*r);

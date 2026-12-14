@@ -79,7 +79,7 @@ export function benefit(kind:Site['kind'],level:number){
      return (kind==='castle'?'城防 · ':'')+unit+(n?' 攻击 +'+n*2+' · 生命 +'+n*12+' · 训练 −'+n*2+' 秒':'训练与进阶')
    }
    case 'smith':return '分兵种研究攻击、近防与远防';
-   case 'palisade':case 'wall':case 'gate':return (kind==='gate'?'友军通行':'阻挡通行')+' · 耐久 +'+(level-1)*25+'%';
+   case 'palisade':case 'wall':case 'gate':return (kind==='gate'?'城门防护':'阻挡通行')+' · 耐久 +'+(level-1)*25+'%';
    case 'watch':return '自动警戒 · 视野 '+(13+level*2)+' · 可驻军';
    case 'monastery':return '修士每次恢复 '+(8+(level-2)*4)+' 生命'+(level>2?' · 训练 −'+(level-2)*2+' 秒':'');
    case 'monument':return '每 10 秒获得 '+(level===4?35:15)+' 黄金';
