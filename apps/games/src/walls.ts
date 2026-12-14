@@ -7,7 +7,7 @@ export type Wall='palisade'|'wall';
 export type Panel=Point & {span?:number};
 export const isWall=(k?:string):k is Wall=>k==='wall'||k==='palisade';
 export const barrier=(k:string)=>isWall(k)||k==='gate';
-export const planned=(s:Site)=>s.progress===0&&barrier(s.kind);
+export const planned=(s:Site)=>s.progress===0&&barrier(s.kind)&&!s.gateBase;
 
 // Rotation is in quarter turns, like the building renderer. A drag may
 // produce fractional turns. Neighbouring panels share an exact end face.

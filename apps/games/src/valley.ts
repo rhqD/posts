@@ -7,10 +7,9 @@ import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale,gap} 
 import {vessel,mounted,wheeled,rankNames,Role} from './roster';
 import {maxAge} from './progression';
 import {Duel,span} from './duel';
-import {barrier,panelSize,planned} from './walls';
+import {barrier,isWall,panelSize,planned} from './walls';
 import type {Panel} from './walls';
 import {PlotGuide} from './plot-guide';
-import type {Plot} from './plots';
 import {WallMarks} from './wall-mark';
 import {drawRally} from './rally';
 import {estate,siteFrame,streamers} from './estates';
@@ -266,7 +265,7 @@ export class Valley{
  private previewPanels(points:Panel[],rot:number,valid:boolean[]){
    if(this.ghostKey!=='stroke'){
      this.ghost.clear();this.ghost.add(this.stroke.mesh);this.ghostKey='stroke';
-     this.ghost.position.set(0,0,0);this.ghost.rotation.y=0
+     this.ghost.position.set(0,0,0);this.ghost.rotation.y=0;this.ghost.scale.x=1
    }
    this.ghost.visible=true;
    this.stroke.begin();
@@ -278,16 +277,26 @@ export class Valley{
    this.guide.show(this.sim,this.duel,plan.points[plan.points.length-1],plan.plots,plan.valid);
    this.previewPanels(plan.points,plan.rot,plan.valid)
  }
- preview(k:Kind,p:Point,rot:number,valid:boolean,plot:Plot){
+ // A wall's upper rail can project several cells behind its foundation.
+ // Use the picked panel for both the preview and the actual order.
+ placement(k:Kind,ground:Point,rot:number,hit?:Entity){
+   const p=k==='gate'&&hit&&'kind' in hit&&barrier(hit.kind)?hit:ground;
+   const plan=this.sim.placement(k,p.x,p.z,rot);
+   if(this.duel&&!this.duel.visible(plan))plan.reason='需在己方视野内建造';
+   return plan
+ }
+ preview(k:Kind,p:ReturnType<Settlement['placement']>){
    this.ghost.visible=true;
+   const {rotation:rot,plot}=p,valid=!p.reason;
    this.guide.show(this.sim,this.duel,p,[plot],[valid]);
-   if(barrier(k))return this.previewPanels([p],rot,[valid]);
+   if(isWall(k))return this.previewPanels([p],rot,[valid]);
    const level=this.sim.age;
    if(this.ghostKey!==k+level){
      this.ghost.clear();this.ghostKey=k+level;
      const m=model(k,level);m.traverse(o=>{if(o instanceof T.Mesh){o.material=this.ghostColor;o.castShadow=false}});
      this.ghost.add(m);
    }
+   this.ghost.scale.x=(p.span??panelSize.w)/panelSize.w;
    this.ghostColor.color.set(valid?0x7ae8a0:0xfa5447);
    this.ghost.position.set(p.x,ground(p)+.14,p.z);this.ghost.rotation.y=rot*Math.PI*.5;
  }
@@ -406,7 +415,9 @@ export class Valley{
        g.rotation.y=s.building?s.rotation*Math.PI*.5:s.id*4.32;
        if(s.span!==undefined)g.scale.x=s.span/panelSize.w;
        if(s.building&&s.progress<1){
-         const frame=siteFrame(s.kind as Kind);frame.name='works';g.add(frame)
+         const frame=siteFrame(s.kind as Kind);frame.name='works';
+         if(s.gateBase)frame.add(factionModel(s.gateBase.kind,era,s.enemy));
+         g.add(frame)
        }
        scene.add(g);this.objects.set(s.id,g);
      }

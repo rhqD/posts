@@ -78,7 +78,8 @@ console.log('All six military branches, old and new units, concurrent training, 
 {
  const a=new Settlement();a.age=2;
  const group=a.units.slice(0,2);
- assert.ok(a.build('wall',-23,34,0,group,true));assert.ok(a.build('gate',-20,34,0,group,true));
+ const panel=add(a,'palisade',-20,34);a.paths.reset(a.sites);
+ assert.ok(a.build('wall',-23,34,0,group,true));assert.ok(a.build('gate',panel.x,panel.z,0,group,true));
  run(a,20);assert.ok(a.buildings.every(s=>s.progress===1));
  const monument=add(a,'monument',-34,37),gold=a.stock[2];
  run(a,11);assert.equal(a.stock[2],gold+15);monument.level=4;run(a,10);assert.equal(a.stock[2],gold+50)
