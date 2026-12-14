@@ -3,8 +3,8 @@ import {createRequire} from 'node:module';
 import {mkdirSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright');
-const file=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
-const {Settlement,Duel}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
+const file=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel';export {gridWidth,mapWidth} from './src/scale'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
+const {Settlement,Duel,gridWidth:N,mapWidth}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
 const start=new Settlement(),match=new Duel(start),target=match.red.spawn('guard',-13,29);
 mkdirSync('.test',{recursive:true});
 const browser=await chromium.launch({channel:'chrome',args:['--enable-gpu']});
@@ -67,11 +67,11 @@ try{
  const town=new Settlement();town.age=2;
  town.add('wall',-23,17,3,1,true);
  const foreground=town.add('palisade',-26,30,3,1,true);
- await page.evaluate(data=>sessionStorage.setItem('gateFixture',data),town.save());
+ await page.evaluate(data=>sessionStorage.setItem('townFixture',data),town.save());
  await page.addInitScript(()=>{
-   const town=sessionStorage.getItem('gateFixture');
+   const town=sessionStorage.getItem('townFixture');
    if(town){
-     sessionStorage.removeItem('gateFixture');
+     sessionStorage.removeItem('townFixture');
      localStorage.setItem('river-crown.town.2',town)
    }
  });
@@ -101,6 +101,25 @@ try{
  assert.equal(await lock.innerText(),'允许友方通行');
  await lock.click();assert.equal(gate(await save()).locked,false);
  console.log('Skipped middle segment, converted wall and toggled saved gate in Chrome OK');
+ // Send one villager across the home woodline with a real minimap click.
+ const grove=new Settlement(),villager=grove.units[0];
+ grove.units=[villager];villager.x=-27.5;villager.z=25;
+ await page.evaluate(data=>sessionStorage.setItem('townFixture',data),grove.save());
+ await page.reload();await loaded();await key('v');
+ const mini=await page.locator('#mini').boundingBox();
+ const aim=(x,z)=>[mini.x+mini.width*(.5+(x-z)/(2*mapWidth)),mini.y+mini.height*(.5+(x+z)/(2*mapWidth))];
+ await mouse.click(...aim(-33,24));
+ await mouse.click(...aim(-38.5,25),{button:'right'});
+ const travel=(await save()).units[0];
+ assert.equal(travel.job,'move');
+ const north=k=>(Math.floor(k/N)-N/2)*.5;
+ assert(travel.route.some(k=>north(k)<=20.5||north(k)>=28));
+ assert(travel.route.every(k=>!grove.paths.blocked[k]));
+ await key('t');await key('Space');await page.waitForTimeout(1500);await shot('forest');
+ await page.waitForTimeout(4500);
+ const arrived=(await save()).units[0];
+ assert(arrived.x < -37 && arrived.job==='idle');
+ console.log('Villager took',travel.route.length,'steps around the western grove and arrived OK');
  await page.goto(url+'#duel');await page.reload();await loaded();
  await key('g');
  const enemy=await page.locator('.healthBar.hostile:not(.site)').first().boundingBox();

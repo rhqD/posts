@@ -66,7 +66,7 @@ export class Duel{
      for(let i=0;i<3;i++)red.spawn('worker',east.x-2+1.6*i,east.z+3.9);
      red.spawn('scout',east.x+4.8,east.z+2);
      for(const x of [-3,-1.7,-.4,1,2.45])red.add('sheep',east.x+x,east.z-5,1,.9);
-     red.paths.reset(red.sites)
+     red.paths.buildings(red.structures)
    }
    this.reveal()
  }
@@ -258,7 +258,7 @@ export class Duel{
    }
    if('kind'in t&&hasFallen(t)){
      t.removed=true;t.queue=0;delete t.upgrade;
-     side.paths.reset(side.sites);opponent.release(t);
+     side.paths.buildings(side.structures);opponent.release(t);
      if(t===opponent.sites[0]||t===this.redHall)this.winner=side.enemy?'red':'blue'
    }
  }
