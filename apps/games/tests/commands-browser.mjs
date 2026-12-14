@@ -69,7 +69,7 @@ try{
  await page.reload();await loaded();await key('b');await shot('restored');assert(await hasFlag());
  assert.deepEqual(hall(await save()).rally,dest);
  // A second town has one completed wall across the stroke, plus a wall
- // in the foreground to convert using only the normal building panel.
+ // in the foreground for worker-built gate placement.
  const town=new Settlement();town.age=2;
  town.add('wall',-23,17,3,1,true);
  const foreground=town.add('palisade',-26,30,3,1,true);
@@ -91,22 +91,33 @@ try{
  const partial=await save();
  assert.deepEqual(partial.sites.filter(s=>s.kind==='palisade'&&s.z===17).map(s=>s.x),[-26,-20,-17]);
  assert.equal(partial.stock[1],216);
- await mouse.click(510,419);await shot('convert');
- assert(await page.isVisible('[data-cmd=convertGate]'));
- await page.click('[data-cmd=convertGate]');
- assert((await save()).sites.find(s=>s.id===foreground.id).upgrade.toGate);
+ await mouse.click(510,419);
+ assert.equal(await page.locator('[data-cmd=convertGate]').count(),0);
+ await key('v');await page.click('[data-cmd=tab][data-i="2"]');
+ await page.click('[data-kind=gate]');await mouse.move(680,550);await page.waitForTimeout(260);
+ assert.match(await page.innerText('#cursorInfo'),/木墙或石墙/);
+ await mouse.click(680,550);assert.equal((await save()).stock[1],216);
+ await mouse.move(510,419);await key('r');await shot('gate-preview');
+ assert.match(await page.innerText('#cursorInfo'),/已对齐木墙/);
+ await mouse.click(510,419);
+ const stage=await save(),site=stage.sites.find(s=>s.gateBase?.id===foreground.id);
+ assert(site&&site.kind==='gate'&&!site.progress&&!site.upgrade&&site.id!==foreground.id);
+ assert.equal(stage.stock[1],191);assert.equal(stage.stock[3],110);
+ assert(stage.units.some(u=>u.job==='build'&&u.target===site.id));
+ await mouse.click(510,419);await shot('gate-work');
+ assert(await page.isVisible('[data-cmd=cancel]'));
  await key('t');await key('Space');
  const lock=page.locator('[data-cmd=toggleGate]');
  await lock.waitFor({timeout:26000});await key('Space');
  assert.equal(await lock.innerText(),'锁死城门');await shot('open');
  await lock.click();await shot('locked');
  assert.equal(await lock.innerText(),'允许友方通行');
- const gate=data=>data.sites.find(s=>s.id===foreground.id);
+ const gate=data=>data.sites.find(s=>s.id===site.id);
  assert(gate(await save()).locked);
  await page.reload();await loaded();await mouse.click(510,419);
  assert.equal(await lock.innerText(),'允许友方通行');
  await lock.click();assert.equal(gate(await save()).locked,false);
- console.log('Skipped middle segment, converted wall and toggled saved gate in Chrome OK');
+ console.log('Skipped middle segment, built a gate only on a finished wall and toggled it after reload in Chrome OK');
  // Forest edges 10 units apart used to leave two cells open at the end.
  // Drag from trunk to trunk in the actual camera, then load the real save.
  const pass=new Settlement();

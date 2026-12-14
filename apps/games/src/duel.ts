@@ -14,7 +14,7 @@ export function maximum(t:Target){
  return buildingHealth(t)
 }
 export function health(t:Target){
- const base=maximum(t)*('role'in t?1:t.progress);
+ const base=maximum(t)*('role'in t||t.gateBase?1:t.progress);
  return Math.max(0,Math.ceil(base-(t.damage||0)))
 }
 export const difficulties=['简单','普通','困难'];

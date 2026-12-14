@@ -10,7 +10,10 @@ for(const s of a.sites)if(!s.building&&s.x<-4&&s.x>-40&&s.z>8&&s.z<38&&s.kind!==
 
 add(a,'barracks',-37,37);add(a,'smith',-35,22);
 for(const [k,x,z] of [['castle',-12,16],['monastery',-29,21],['range',-28,35],['stable',-12,24],['workshop',-21,35],['wall',-15,34],['gate',-12,34],['wall',-9,34],['watch',-34,32],['monument',-22,13],['house',-36.5,28],['house',-31,15]]){
- assert.equal(a.placement(k,x,z,0).reason,'',k);add(a,k,x,z);
+ const base=k==='gate'?add(a,'wall',x,z):undefined;
+ assert.equal(a.placement(k,x,z,0).reason,'',k);
+ if(base)base.removed=true;
+ add(a,k,x,z);
 }
 add(a,'market',-10,37);add(a,'house',-8,9);add(a,'house',-15,8);
 let j=0;for(const k of Object.keys(roles))if(roles[k].family!=='navy'&&k!=='worker'&&k!=='scout'){a.spawn(k,-28+(j%11)*1.55,28.9+Math.floor(j/11)*2);j++}

@@ -1,4 +1,4 @@
-import {barrier,isWall,planned} from './walls';
+import {isWall,planned} from './walls';
 import {snap} from './plots';
 import {catalogue,resources,roster,isSource,label,dist,slots} from './settlement';
 import type {Kind,Site,Source,Person,Point,Settlement,Mode} from './settlement';
@@ -41,7 +41,7 @@ export class TableOrders {
  get party(){return this.sim.units.filter(u=>!u.shelter&&this.selected.has(u.id))}
  get aiming(){return !!(this.mode||this.project)}
  get building(){return this.project}
- get groundOnly(){return !!this.project||this.mode==='move'||this.mode==='advance'||this.mode==='patrol'}
+ get groundOnly(){return !!this.project&&this.project!=='gate'||this.mode==='move'||this.mode==='advance'||this.mode==='patrol'}
  get mapHint(){
    if(this.ended||this.paused?.()||performance.now()<this.until)return this.hint();
    if(this.project||this.mode==='enter')return '小地图 · 右扳机定位，请在沙盘上确认目标';
@@ -96,11 +96,6 @@ export class TableOrders {
    this.box(list,false);
    if(center)this.locate(list[0])
  }
- private placement(p:Point){
-   const {x,z,plot,reason}=this.sim.placement(this.project!,p.x,p.z,this.rotation);
-   const error=this.w.duel&&!this.w.duel.visible({x,z})?'需在己方视野内建造':reason;
-   return {x,z,plot,error}
- }
  hover(target?:Target,start?:Point){
    this.lineHint='';
    this.w.hover=this.project?undefined:target?.entity;
@@ -111,9 +106,9 @@ export class TableOrders {
      this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':plan.fitted?' · 贴合林缘':''):plan.reason;
      return
    }
-   const {x,z,error,plot}=this.placement(target.point);
-   this.problem=error;
-   this.w.preview(this.project,{x,z},this.rotation,!error,plot)
+   const plan=this.w.placement(this.project,target.point,this.rotation,target.entity);
+   this.problem=plan.reason;
+   this.w.preview(this.project,plan)
  }
  direct({point:p,entity:e}:Target,start?:Point){
    if(this.ended)return;
@@ -126,9 +121,9 @@ export class TableOrders {
        if(built){this.reset();this.note(catalogue[k].title+'已规划 · '+built.length+' 段')}
        return
      }
-     const {x,z,error}=this.placement(p),k=this.project;
-     if(error){this.note(error);return}
-     if(sim.build(k,x,z,this.rotation,this.party)){this.reset();this.note(catalogue[k].title+(barrier(k)?'已规划':'已开工'))}
+     const k=this.project,{x,z,rotation,reason}=this.w.placement(k,p,this.rotation,e);
+     if(reason){this.note(reason);return}
+     if(sim.build(k,x,z,rotation,this.party)){this.reset();this.note(catalogue[k].title+(isWall(k)?'已规划':'已开工'))}
      return
    }
    if(focus?.building&&!focus.removed&&focus.progress===1&&!focus.enemy&&roster(focus.kind)){
@@ -205,6 +200,7 @@ export class TableOrders {
    if(performance.now()<this.until)return this.feedback;
    if(this.lineHint)return this.lineHint;
    if(isWall(this.project))return catalogue[this.project].title+' · 按住右扳机拖动建墙，按 A 建一段';
+   if(this.project==='gate')return '城门 · '+(target?(this.problem||'按 A 在墙上建造'):'指向己方已建成的城墙');
    if(this.project)return catalogue[this.project].title+' · '+(target?(this.problem||'按 A 确认建造'):'指向建造位置');
    if(this.mode)return modes[this.mode]+' · 指向目标后按 A';
    if(this.section==='build')return '右扳机选择建筑，指向空地按 A 开工';
@@ -225,7 +221,7 @@ export class TableOrders {
    if(this.ended){add('返回网页',this.leave);return choices}
    if(this.paused?.()){add('继续',this.pause!);add('退出 VR',this.leave);return choices}
    if(this.aiming){
-     if(this.project)add('旋转建筑',()=>{this.rotation=(this.rotation+1)%4});
+     if(this.project&&this.project!=='gate')add('旋转建筑',()=>{this.rotation=(this.rotation+1)%4});
      add('取消',back);return choices
    }
    if(this.section==='build'){
@@ -258,10 +254,10 @@ export class TableOrders {
        const u=sim.active.filter(u=>u.role==='worker'&&u.job==='idle').sort((a,b)=>dist(a,s)-dist(b,s))[0];
        if(!u)this.note('没有空闲农民');else if(sim.orders([u],s,s))this.note('已指派农民')
      });
+     if(s.gateBase)add('撤销建门',()=>{sim.cancel(s);this.w.focus=undefined},'恢复原墙并退款');
      if(planned(s))add('撤销规划',()=>{sim.cancel(s);this.w.focus=undefined},'退回材料');
      if(s.building&&s.progress===1){
        if(s.kind==='gate')add(s.locked?'允许友方通行':'锁死城门',()=>sim.toggleGate(s),s.locked?'当前已锁死':'当前仅友方');
-       if(isWall(s.kind)&&!s.upgrade)add('改建城门',()=>sim.convertGate(s),sim.buildingBlocker('gate')||cost(catalogue.gate.cost));
        const list=available(s.kind,sim.age);
        for(const r of list)add(roleTitle(r,sim.rank(r)),()=>{if(sim.recruit(s,r))this.note('已加入训练队列 · '+roleTitle(r,sim.rank(r)))},cost(sim.fee(r)));
        if(s.upgrade){

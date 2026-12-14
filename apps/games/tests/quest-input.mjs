@@ -5,7 +5,7 @@ async function match(gate=false){
  const {Settlement,Duel}=await import('data:text/javascript;base64,'+Buffer.from(src.contents).toString('base64'));
  const sim=new Settlement();
  if(gate){
-   sim.age=2;sim.add('gate',-26,30,3,1,true);
+   sim.age=2;sim.add('gate',-26,30,3,1,true);sim.add('wall',-21,33,3,1,true);
    for(const x of [-26,-16])sim.add('tree',x,18.5,.68,.68);
    return sim.save()
  }
@@ -176,8 +176,15 @@ export async function checkOrders(page,path,snap){
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',1));await wait(260);
  await point(-16,18.5);await wait(300);await check(/松开建造 3 段.*贴合林缘/);
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(460);
- await check(/木墙已规划/);await end();
+ await check(/木墙已规划/);
+ await panel(0);await panel(7);await panel(7);await panel(3);await check(/城门/);
+ await point(-24,34);await wait(320);await check(/木墙或石墙/);
+ await point(-21,33);await wait(350);await check(/按 A 在墙上建造/);await snap('order-gate-preview');
+ await press('right','a-button');await check(/城门已开工/);await end();
  const restored=await save();
+ const site=restored.sites.find(s=>s.gateBase);
+ assert(site&&site.kind==='gate'&&site.x===-21&&site.z===33&&site.gateBase.kind==='wall');
+ assert.equal(restored.stock[1],191);assert.equal(restored.stock[3],110);
  assert.equal(restored.sites.find(s=>s.kind==='gate').locked,false);
  assert.deepEqual(restored.sites.filter(s=>s.kind==='palisade').map(s=>s.span),[2.5,2.5,2.5]);
  await page.goto(path,{timeout:20000});

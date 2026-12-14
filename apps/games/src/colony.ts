@@ -122,7 +122,7 @@ export function colony(){
  <p>伐木场和采矿场建成后，参与施工的农民就近开工。羊、鹿、浆果和鱼群都有限，农田可持续供应食物。</p>
  <p>在岸线上建船坞，渔船自动捕鱼并回港。运输船靠岸后选中陆军，右击船身登船，再选船右击另一处岸边登陆。贸易船需要两座水路相通的己方船坞。箭船自动迎敌，可右击指定目标。船只不能穿过低桥。</p>
  <p>修士和颂歌使可右击友军跟随。按 U 查看兵种进阶，点击卡片可查看各自的训练条件、能力和研究费用。多座同类建筑可以同时研究不同兵种。商队在集市和城镇中心之间往返赚取黄金，营造师负责建造和维修，驮运工专采木材和矿石。</p>
- <p>木墙、石墙可按住左键拖出一排。从一侧树林拖到另一侧可自动贴合林缘。松开后只为绿色段扣费，红色段跳过。金色地标可穿行，动工后挡路。右键或 Esc 取消预览。集结旗跟随选中的生产建筑显示。按住 Shift 连续右击安排路线或连续放置建筑。农民右击受损建筑可用木材维修。封建时代可选中墙段改建城门。选中城门可锁死或允许友方通行。驻军可增加守军火力。编队占用的数字键可用 Alt 加数字建造。多人可合作建造，右击工地继续施工。磨坊收食物，伐木场收木材，采矿场收金石。城镇中心接收所有物资。右击地面为训练建筑设置集结点。</p>
+ <p>木墙、石墙可按住左键拖出一排。从一侧树林拖到另一侧可自动贴合林缘。松开后只为绿色段扣费，红色段跳过。金色地标可穿行，动工后挡路。右键或 Esc 取消预览。集结旗跟随选中的生产建筑显示。按住 Shift 连续右击安排路线或连续放置建筑。农民右击受损建筑可用木材维修。封建时代选中农民，在「城防」里选城门，点击己方建好的木墙或石墙。选中城门可锁死或允许友方通行。驻军可增加守军火力。编队占用的数字键可用 Alt 加数字建造。多人可合作建造，右击工地继续施工。磨坊收食物，伐木场收木材，采矿场收金石。城镇中心接收所有物资。右击地面为训练建筑设置集结点。</p>
  <button class="primary">返回领地</button>`;
  let backup:string|null=null,saveEnabled=true;
  let sim:Settlement,duel:Duel|undefined;
@@ -235,6 +235,7 @@ export function colony(){
  }
  function buildingInfo(s:Site){
    if(planned(s))return '已规划 · 已扣材料，可通行';
+   if(s.gateBase)return '建门中 · '+Math.floor(s.progress*100)+'% · 暂不通行';
    if(s.progress<1)return '施工中 · '+Math.floor(s.progress*100)+'%';
    if(s.upgrade?.toGate)return '改建城门中 · 暂不可通行';
    if(s.kind==='gate')return s.locked?'已锁死 · 禁止所有单位通行':'仅允许友方通行';
@@ -297,9 +298,8 @@ export function colony(){
    const links=studies+(training?'<button class="unitGuide" data-cmd="units">'+(s.kind==='dock'?'船只图鉴':'兵种进阶')+' U</button>':'')+(slots(s)?'<button data-cmd="release" title="点击让驻军出城">驻军 '+sim.garrison(s).length+'/'+slots(s)+' · 出城</button>':'')+'<button data-cmd="all">全选农民</button>'+(s.kind==='hall'?'':'<button data-cmd="base">城镇中心 B</button>');
    const heading='<h3>'+(s.kind==='hall'?'训练与时代':s.kind==='dock'?'造船与研究':training?'训练与研究':s.kind==='market'?'贸易与研究':s.kind==='gate'?'城门管理':isWall(s.kind)?'城墙管理':'科技研究 · 全城共享')+'<div>'+links+'</div></h3>';
    const trade=s.kind==='market'?'<div class="trade">'+[0,1,3].map(i=>'<div>'+icon(i)+'<button data-cmd="sell" data-i="'+i+'" title="出售 50 '+names[i]+'换 '+exchangeRate(s.level)+' 黄金">售 50</button><button data-cmd="buy" data-i="'+i+'" title="支付 50 黄金买入 '+exchangeRate(s.level)+' '+names[i]+'">买 '+exchangeRate(s.level)+'</button></div>').join('')+'</div>':'';
-   const gateCost=catalogue.gate;
    const activity=s.kind==='gate'?'<p>'+(s.locked?'目前已锁死':'仅友方通行')+'<br><small>敌方始终无法通过</small></p><button class="go" data-cmd="toggleGate">'+(s.locked?'允许友方通行':'锁死城门')+'</button>':
-     isWall(s.kind)&&!s.upgrade?'<p>'+(sim.buildingBlocker('gate')||textCost(gateCost.cost))+'<br><small>原地改建 · '+gateCost.time+' 秒</small></p><button class="go" data-cmd="convertGate">改建城门</button>':
+     isWall(s.kind)?'<p>在此建门<br><small>选农民 → 城防 → 城门</small></p>':
      training?trade+list.map(r=>card(r,roleTitle(r,sim.rank(r)),sim.fee(r),'train','',sim.duration(s,r))).join('')+
      '<div class="queueInfo"><p id="workStatus"></p><button class="go" data-cmd="undo">'+(s.kind==='dock'?'撤回一艘':'撤回一名')+'</button></div>':
      field?'<p id="workStatus"></p><button class="go" data-cmd="gather">派空闲农民</button>':
@@ -393,7 +393,7 @@ export function colony(){
      unlock.textContent=reason||(s.kind==='hall'?unlocks[s.level+1]:benefit(s.kind,s.level+1));
      unlock.closest('button')!.classList.toggle('locked',!!reason);
    }
-   tip.textContent=isWall(active)?'左键拖墙 · 拖到树下自动贴合 · 只为绿色段扣费 · 右键取消':active==='dock'?'船坞中心对准岸线 · R 旋转 · 左键建造':s?.kind==='dock'?'右击水面设置集结点 · 无集结点时渔船自动捕鱼':u&&vessel(u.role)?u.role==='transport'?'右击水面航行 · 右击岸边登陆':u.role==='trader'?'右击另一座己方船坞开始贸易':u.role==='fishing'?'右击鱼群捕鱼 · 满载后自动回港':'右击水面航行 · 右击敌军进攻':aim?commands[aim]+' · 左击目标，Esc 取消':active?catalogue[active].title+' · 左键建造，Shift 连建，R 旋转':paused?'已暂停 · 空格继续':project?.toGate?'改建中 · 取消可退回全部物资':project?'研究中 · 取消可退回全部物资':s?.kind==='gate'?'锁死后，双方都无法通行':isWall(s?.kind)?'封建时代可选中墙段改建城门':s?.kind==='hall'&&sim.age<maxAge?'下个时代 · '+unlocks[sim.age+1]:s?.building?'每项科技只需研究一次 · 同类建筑共享':workers().length?'右键采集、移动或维修 · 按 1–9 建造':group.length?'Ctrl / ⌘ + 数字编队 · Shift 追加路线 · 双击选同类':s?'按 V 选择全部农民  ·  句号选择空闲农民':'左键选择  ·  右键移动  ·  H 操作说明';
+   tip.textContent=active==='gate'?'左键点击己方已建成的木墙或石墙 · 自动对齐 · 右键取消':isWall(active)?'左键拖墙 · 拖到树下自动贴合 · 只为绿色段扣费 · 右键取消':active==='dock'?'船坞中心对准岸线 · R 旋转 · 左键建造':s?.kind==='dock'?'右击水面设置集结点 · 无集结点时渔船自动捕鱼':u&&vessel(u.role)?u.role==='transport'?'右击水面航行 · 右击岸边登陆':u.role==='trader'?'右击另一座己方船坞开始贸易':u.role==='fishing'?'右击鱼群捕鱼 · 满载后自动回港':'右击水面航行 · 右击敌军进攻':aim?commands[aim]+' · 左击目标，Esc 取消':active?catalogue[active].title+' · 左键建造，Shift 连建，R 旋转':paused?'已暂停 · 空格继续':project?.toGate?'改建中 · 取消可退回全部物资':project?'研究中 · 取消可退回全部物资':s?.gateBase?'完工前原墙挡路 · 撤销工地可恢复原墙并退回城门材料':s?.kind==='gate'?'锁死后，双方都无法通行':isWall(s?.kind)?'封建时代选中农民，在「城防」选择城门后点击这段墙':s?.kind==='hall'&&sim.age<maxAge?'下个时代 · '+unlocks[sim.age+1]:s?.building?'每项科技只需研究一次 · 同类建筑共享':workers().length?'右键采集、移动或维修 · 按 1–9 建造':group.length?'Ctrl / ⌘ + 数字编队 · Shift 追加路线 · 双击选同类':s?'按 V 选择全部农民  ·  句号选择空闲农民':'左键选择  ·  右键移动  ·  H 操作说明';
    const got=sim.delivered.reduce((n,m)=>n+m,0)>0,house=sim.buildings.some(b=>b.kind==='house'&&b.progress===1),trained=sim.units.filter(a=>a.role==='worker').length>3;
    const hall=freeHall(),job=sim.advancing?.upgrade,age=sim.age;
    const percent=job?Math.floor(100*job.elapsed/job.time):0;
@@ -610,7 +610,6 @@ export function colony(){
    }
    if(s){
      if(cmd==='topics'&&isSchool(s.kind))showSchool(s.kind);
-     if(cmd==='convertGate')sim.convertGate(s);
      if(cmd==='toggleGate')sim.toggleGate(s);
      if(cmd==='upgrade')sim.startUpgrade(s);
      if(cmd==='refund')sim.cancelUpgrade(s.upgrade?s:sim.researchAt(s.kind)||s);
@@ -701,10 +700,10 @@ export function colony(){
  function action(x:number,z:number,shift:boolean,touch:boolean){
    if(v.wide&&!aim){v.inspect(v.ground(x,z));return}
    if(active){
-     const p=snap(v.ground(x,z)),{x:a,z:b}=p;
-     if(duel&&!duel.visible(p))return notice('需在己方视野内建造');
-     const k=active,placed=sim.build(k,a,b,rot,workers(),shift);
-     if(placed){if(!shift)cancel();notice(label(placed)+(planned(placed)?'已规划':'已开工'));refresh()}
+     const k=active,plan=land.placement(k,v.ground(x,z),rot,k==='gate'?land.hit(x,z):undefined);
+     if(plan.reason)return notice(plan.reason);
+     const placed=sim.build(k,plan.x,plan.z,plan.rotation,workers(),shift);
+     if(placed){if(!shift)cancel();notice(label(placed)+(placed.gateBase?'已开工 · 完工前仍挡路':planned(placed)?'已规划':'已开工'));refresh()}
      return
    }
    const item=land.hit(x,z);
@@ -824,7 +823,7 @@ export function colony(){
    KeyM:toggleAtlas,
    KeyG:selectArmy,KeyY:showTech,KeyU:()=>showUnits(party().find(u=>u.role!=='worker')?.role||(land.focus&&roster(land.focus.kind))||'guard'),KeyF:()=>tactic('advance'),KeyP:()=>tactic('patrol'),KeyX:()=>tactic('hold'),KeyJ:()=>tactic('enter'),
    KeyV:pickAll,Period:idle,KeyB:selectHall,Space:pause,KeyT:speed,Home:()=>land.home(),KeyH:()=>menu(help),
-   KeyC:follow,Tab:()=>hud.hidden=!hud.hidden,KeyR:()=>{if(active)rot=(rot+1)%4},
+   KeyC:follow,Tab:()=>hud.hidden=!hud.hidden,KeyR:()=>{if(active&&active!=='gate')rot=(rot+1)%4},
    Escape:()=>{if(active||aim)cancel();else if(v.wide||v.tracking>=0)land.home();else if(land.focus||sel.size)clear();else menu(prefs);refresh()}
  };
  let recalled=-1,recallTime=0;
@@ -901,7 +900,7 @@ export function colony(){
    cursor.style.left=Math.max(3,x>innerWidth-272?x-263:x+19)+'px';
    cursor.style.top=Math.max(3,z<92?z+20:z-82)+'px';
    if(active){
-     const position=snap(v.ground(x,z));
+     const position=v.ground(x,z);
      if(isWall(active)&&stroke){
        const plan=sim.wallPlan(active,stroke,position,rot,visibleSite);
        land.hover=undefined;land.previewWall(plan);cursor.hidden=false;
@@ -910,10 +909,10 @@ export function colony(){
          (plan.reason?(count?' · 跳过 '+(plan.points.length-count)+' 段，':'')+plan.reason:plan.fitted?' · 贴合林缘':'');
        cursor.style.color=plan.reason?'#ffb090':'#b9e7b6';return
      }
-     const {plot,reason:issue}=sim.placement(active,position.x,position.z,rot);
-     const reason=duel&&!duel.visible(position)?'需在己方视野内建造':issue;
-     land.hover=undefined;land.preview(active,position,rot,!reason,plot);cursor.hidden=false;
-     const size=(plot.right-plot.left+1)+'×'+(plot.bottom-plot.top+1)+' 格';
+     const plan=land.placement(active,position,rot,active==='gate'?land.hit(x,z):undefined);
+     const {plot,reason}=plan;
+     land.hover=undefined;land.preview(active,plan);cursor.hidden=false;
+     const size=plan.wall?'已对齐'+label(plan.wall):(plot.right-plot.left+1)+'×'+(plot.bottom-plot.top+1)+' 格';
      cursor.textContent=reason||catalogue[active].title+' · '+size+' · '+textCost(catalogue[active].cost);
      cursor.style.color=reason?'#ffb090':'#b9e7b6'
    }else{

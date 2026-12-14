@@ -67,6 +67,10 @@ for(const [kind,spec] of Object.entries(catalogue)){
    assert.match(sim.placement(kind,-23,33,0).reason,/需先建成/);
    sim.add(needed,26,24,4,4,true)
  }
+ if(kind==='gate'){
+   const wall=sim.add('wall',-22,33,1,3,true);wall.rotation=1;
+   sim.paths.reset(sim.sites)
+ }
  const b=foundation(sim,kind);
  assert.equal(b.w,spec.d);
  assert.equal(b.d,spec.w);
@@ -373,46 +377,72 @@ console.log('Continuous walls, clipped costs, queued construction, old mineral d
  assert.equal(path(-23).length,8);assert.equal(path(-23,true).length,8)
 }
 
-// Keep the wall solid during conversion. Separate local jobs survive reload
-// without merging into the faction's shared wall upgrade.
+// The worker places a separate gate site on a finished friendly panel.
 {
- const sim=new Settlement();
+ const sim=new Settlement(),crew=farmers(sim);
  const wall=(x)=>sim.add('wall',x,35,3,1,true);
  const left=wall(-26),center=wall(-23),right=wall(-20);
  sim.paths.reset(sim.sites);
- assert(!sim.convertGate(center));sim.age=2;
- const before=sim.stock.slice();
- assert(sim.convertGate(left));assert(!sim.convertGate(left));
- assert(sim.cancelUpgrade(left));assert.deepEqual(sim.stock,before);
- center.damage=catalogue.wall.hp/2;
- assert(sim.convertGate(center));assert(sim.convertGate(right));
- assert.equal(sim.researchAt('wall'),undefined);
  const route=(game,enemy=false)=>game.paths.path({x:-23,z:33,enemy},{x:-23,z:37});
- const detour=route(sim);
- assert(detour.length>8);sim.tick(.05);
- const restored=new Settlement(sim.save()),gate=restored.site(center.id);
- assert(restored.site(right.id).upgrade.toGate);assert(gate.upgrade.toGate);
+ const detour=route(sim);assert(detour.length>8);
+ const before=sim.stock.slice();
+ assert(!sim.build('gate',-23,35,0,crew));sim.age=2;
+ assert(!sim.build('gate',-23,30,0,crew));
+ assert(!sim.buildWall('gate',{x:-23,z:30},{x:-20,z:30},0,crew));
+ assert(!sim.build('gate',-23,35,0,[]));
+ left.progress=0;assert(!sim.build('gate',-26,35,0,crew));
+ left.progress=.7;assert(!sim.build('gate',-26,35,0,crew));left.progress=1;
+ assert(sim.startUpgrade(left));assert(!sim.build('gate',-26,35,0,crew));sim.cancelUpgrade(left);
+ assert.deepEqual(sim.stock,before);
+ const base=sim.build('gate',-26,35,1,crew);assert(base&&base.id!==left.id);
+ assert(left.removed&&base.kind==='gate'&&!base.upgrade&&base.gateBase.id===left.id);
+ assert(!sim.build('gate',-26,35,0,crew));
+ until(sim,()=>base.progress>0);
+ const resumed=new Settlement(sim.save()),paused=resumed.site(base.id);
+ assert.equal(paused.gateBase.id,left.id);paused.damage=50;resumed.cancel(paused);
+ assert.equal(resumed.site(left.id).damage,50);
+ assert.equal(resumed.site(left.id).kind,'wall');assert.deepEqual(resumed.stock,before);
+ sim.cancel(base);assert.deepEqual(sim.stock,before);
+ center.damage=catalogue.wall.hp/2;
+ const one=sim.build('gate',-22.5,35,1,[crew[0]]),two=sim.build('gate',-20,35,0,[crew[1]]);
+ assert.equal(one.rotation,0);assert.equal(one.x,-23);
+ assert.equal(sim.researchAt('wall'),undefined);
+ assert.equal(sim.researchAt('gate'),undefined);
+ assert(!sim.toggleGate(one)&&!sim.startUpgrade(one));
+ assert.deepEqual(route(sim),detour);assert.deepEqual(route(sim,true),detour);
+ until(sim,()=>one.progress>0&&two.progress>0);
+ const restored=new Settlement(sim.save()),gate=restored.site(one.id);
  assert.deepEqual(restored.stock,before.map((n,i)=>n-2*catalogue.gate.cost[i]));
- until(restored,()=>gate.kind==='gate');
- assert.equal(restored.site(right.id).kind,'gate');
+ assert(!restored.site(center.id));assert.deepEqual(route(restored),detour);
+ until(restored,()=>gate.progress===1&&restored.site(two.id).progress===1);
+ assert.equal(gate.kind,'gate');assert(!gate.gateBase);
  assert.equal(gate.damage,catalogue.gate.hp/2);
  assert.equal(route(restored).length,8);assert.deepEqual(route(restored,true),detour);
  const visitor=restored.units[0];visitor.x=-23;visitor.z=33;
  assert(restored.task(visitor,'move',{x:-23,z:37}));
  assert(restored.toggleGate(gate));assert(!restored.paths.clearRoute(visitor));
  assert(route(restored).length>8&&route(restored).length<detour.length,'friendly unit takes other open gate');
- assert(restored.toggleGate(restored.site(right.id)));
+ assert(restored.toggleGate(restored.site(two.id)));
  assert.deepEqual(route(restored),detour);assert.deepEqual(route(restored,true),detour);
- const locked=new Settlement(restored.save()),saved=locked.site(center.id);
+ const locked=new Settlement(restored.save()),saved=locked.site(one.id);
  assert(saved.locked);assert.deepEqual(route(locked),detour);
  assert(locked.toggleGate(saved));assert.equal(route(locked).length,8);
  const red=new Settlement(undefined,locked);
- assert(!red.toggleGate(saved));assert(!red.convertGate(locked.site(left.id)));
+ red.age=2;red.spawn('worker',-26,32);
+ assert(!red.toggleGate(saved));assert(!red.build('gate',left.x,left.z,0,red.units));
  saved.enemy=true;locked.paths.reset(locked.sites);
  assert.equal(route(locked,true).length,8);assert.deepEqual(route(locked),detour);
  assert(red.toggleGate(saved));assert.deepEqual(route(locked,true),detour)
 }
-console.log('Independent panels, passable plans, tree seams, local gate conversion, locks and reload OK');
+// Previously paid wall upgrade jobs retain their elapsed time and cost.
+{
+ const sim=new Settlement();sim.age=2;
+ const old=sim.add('palisade',-23,35,3,1,true);
+ old.upgrade={cost:[...catalogue.gate.cost],time:10,elapsed:9,toGate:true};
+ const copy=new Settlement(sim.save()),stock=copy.stock.slice();
+ until(copy,()=>copy.site(old.id).kind==='gate',2);assert.deepEqual(copy.stock,stock)
+}
+console.log('Independent worker-built gates, cancellation, construction, legacy saves, locks and routing OK');
 
 // The two actual groves northwest of the starting hall form a diagonal pass.
 {
@@ -442,6 +472,19 @@ function clearing(width,degrees=0){
  const open=(game,enemy=false)=>game.paths.path(enemy?{...outside,enemy}:inside,enemy?inside:outside);
  assert(open(t));assert(open(t,true));
  return {t,a,b,inside,outside,open}
+}
+// Short, diagonal sections must not shift or widen when building a gate.
+{
+ const {t,a,b,open}=clearing(10,33);t.age=2;
+ const parts=t.buildWall('palisade',a,b,0,t.units);
+ until(t,()=>parts.every(s=>s.progress===1));
+ const wall=parts[1],gate=t.build('gate',wall.x,wall.z,0,t.units);
+ assert(gate&&gate.span===wall.span&&gate.rotation===wall.rotation);
+ assert.deepEqual(footprint(gate),footprint(wall));
+ assert(!open(t)&&!open(t,true));
+ until(t,()=>gate.progress===1);
+ assert(open(t)&&!open(t,true));
+ t.toggleGate(gate);assert(!open(t)&&!open(t,true))
 }
 for(const angle of [0,17,45,71,90,123,180,233,269,317]){
  for(const width of [8,8.5,9.5,10,11,12,13.5]){
