@@ -29,6 +29,7 @@ export function hitValue(side:Settlement,u:Person,t:Target){
  return base+(t.moving&&shoots(u.role)&&side.learned.has('aim1')?2:0)
 }
 const distance=(u:Point,t:Target)=>'kind'in t?gap(u,t):dist(u,t);
+const canAttack=(u:Person)=>roles[u.role].power>0&&!u.shelter&&!u.enemy;
 const hasFallen=(t:Target)=>('kind'in t&&t.removed)||health(t)<=0;
 
 export class Duel{
@@ -99,11 +100,15 @@ export class Duel{
    }
    this.revision++
  }
+ attackBlocker(group:Person[],target:Target){
+   if(!target.enemy||!this.visible(target)||hasFallen(target))return '目标不可攻击';
+   if('role' in target&&target.voyage)return '渡船靠岸后才可交战';
+   return group.some(canAttack)?'':'请选择可作战的部队'
+ }
  attack(group:Person[],target:Target){
-   if(!target.enemy||!this.visible(target)||hasFallen(target))return false;
-   if('role' in target&&target.voyage){this.blue.tell('渡船靠岸后才可交战');return false}
-   const force=group.filter(u=>roles[u.role].power>0&&!u.shelter&&!u.enemy);
-   if(!force.length){this.blue.tell('请选择可作战的部队');return false}
+   const reason=this.attackBlocker(group,target);
+   if(reason){this.blue.tell(reason);return false}
+   const force=group.filter(canAttack);
    for(const u of force){this.blue.resetOrders(u);u.command=target.id}
    this.blue.escort(group,force[0])
    return true

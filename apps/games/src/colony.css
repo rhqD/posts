@@ -564,3 +564,7 @@
 /* The XR canvas may rejoin the document after the normal controls. */
 body.colony #hud{z-index:1}
 body.colony #splash{z-index:5}
+
+/* Centre the crossed blades on the same point used for target picking. */
+#world.attackTarget{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Cg stroke='%23331812' stroke-width='1.5' stroke-linejoin='round'%3E%3Cpath fill='%23ff7359' d='M3 3L9 5 25 21 21 25 5 9Z'/%3E%3Cpath fill='%23fff3cb' d='M29 3L27 9 11 25 7 21 23 5Z'/%3E%3Cpath fill='%23ffbd51' d='M3 19L5 17 15 27 13 29 9 26 5 30 2 27 6 23ZM29 19L27 17 17 27 19 29 23 26 27 30 30 27 26 23Z'/%3E%3C/g%3E%3C/svg%3E") 16 16,crosshair}
+#cursorInfo.attackTarget{border-color:#ef8b63;background:#321915f5;box-shadow:0 2px 12px #190504b0,inset 3px 0 #cb5034}

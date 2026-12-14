@@ -10,7 +10,7 @@ import {TablePanel} from './table-panel';
 import type {Valley,Entity} from './valley';
 
 type Hit=Target & {flat:T.Vector3};
-type Gesture={start:T.Vector3,append:boolean,entity?:Entity,drag:boolean,origin:T.Vector3}|{button:number,title:string}|{chart:true};
+type Gesture={start:T.Vector3,point:Point,append:boolean,entity?:Entity,drag:boolean,origin:T.Vector3}|{button:number,title:string}|{chart:true};
 const chest=(u:Person)=>vessel(u.role)?1.1:mounted(u.role)||wheeled(u.role)?1.55:.94;
 const floor=(x:number,z:number)=>Math.max(0,surface(x,z));
 const roofs:Record<string,number>={hall:8.1,castle:8.6,watch:6.3,mill:6,field:.24,dock:2.7,wall:2,palisade:2,gate:3};
@@ -225,7 +225,7 @@ export class TablePointer{
      if(r&&!this.rightDown&&!this.cancelUntilRelease){
        if(chartPoint)this.gesture={chart:true};
        else if(hover>=0)this.gesture={button:hover,title:this.panel.button(hover)};
-       else if(hit)this.gesture={start:hit.flat.clone(),origin:this.ray.origin.clone(),entity:hit.entity,append:l,drag:false}
+       else if(hit)this.gesture={start:hit.flat.clone(),point:hit.point,origin:this.ray.origin.clone(),entity:hit.entity,append:l,drag:false}
      }
      const g=this.gesture;
      if(g&&'chart'in g&&chartPoint)this.panel.chart.locate(chartPoint);
@@ -238,7 +238,7 @@ export class TablePointer{
        if('button'in g){
          if(hover===g.button)this.panel.activate(hover,g.title)
        }else if('start'in g&&!g.drag&&hit){
-         if(this.orders.aiming)this.orders.direct(hit);
+         if(this.orders.aiming)this.orders.direct(hit,g.point);
          else this.orders.select(g.entity,g.append)
        }
        this.panel.invalidate()
@@ -253,7 +253,7 @@ export class TablePointer{
    }else this.gesture=undefined;
    if(!r){this.gesture=undefined;this.cancelUntilRelease=false}
    this.rightDown=r;
-   this.orders.hover(hit);
+   this.orders.hover(hit,this.gesture&&'start'in this.gesture?this.gesture.point:undefined);
    this.cursor.show(hit&&!this.rect.visible?this.orders.cursor(hit):'',this.right.dot.position);
    this.panel.draw(t,hover,this.rect.visible?'松开右扳机完成框选':chartPoint&&!command?this.orders.mapHint:this.orders.hint(hit))
  }
