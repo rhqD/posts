@@ -414,6 +414,101 @@ console.log('Continuous walls, clipped costs, queued construction, old mineral d
 }
 console.log('Independent panels, passable plans, tree seams, local gate conversion, locks and reload OK');
 
+// The two actual groves northwest of the starting hall form a diagonal pass.
+{
+ const town=new Settlement(),a={x:-29.5,z:23.5},b={x:-23.5,z:15};
+ const across=(t,enemy=false)=>t.paths.path({x:-25,z:20,enemy},{x:-30,z:16});
+ assert(across(town)&&across(town,true));
+ const line=town.buildWall('palisade',a,b,0,farmers(town));
+ assert.equal(line.length,3);assert(across(town));
+ until(town,()=>line.every(s=>s.progress===1));
+ for(const t of [town,new Settlement(town.save())]){
+   assert.equal(across(t),null);assert.equal(across(t,true),null);
+   assert.equal(t.wallPlan('palisade',b,a,0).sites.length,0)
+ }
+}
+// Close a U-shaped grove by *dragging*, then ask both sides to cross.
+// Manually placing a panel on each edge hides the fixed-length rounding bug.
+function clearing(width,degrees=0){
+ const t=new Settlement(),angle=degrees*Math.PI/180,c=Math.cos(angle),s=Math.sin(angle);
+ const at=(x,z)=>({x:-23+x*c-z*s,z:30+x*s+z*c});
+ t.sites=[];t.units=t.units.slice(0,1);
+ const inside=at(0,-3),outside=at(0,3),a=at(-width/2,0),b=at(width/2,0);
+ Object.assign(t.units[0],inside);
+ const plant=p=>t.add('tree',p.x,p.z,.72,.72);
+ for(const j of [-width/2,width/2])for(let k=0;k<=6;k+=2)plant(at(j,-k));
+ for(let j=2;j<width;j+=2)plant(at(j-width/2,-6));
+ t.paths.reset(t.sites);
+ const open=(game,enemy=false)=>game.paths.path(enemy?{...outside,enemy}:inside,enemy?inside:outside);
+ assert(open(t));assert(open(t,true));
+ return {t,a,b,inside,outside,open}
+}
+for(const angle of [0,17,45,71,90,123,180,233,269,317]){
+ for(const width of [8,8.5,9.5,10,11,12,13.5]){
+   const {t,a,b,open}=clearing(width,angle);
+   const team=farmers(t),kind=angle%2?'palisade':'wall';t.age=2;
+   const plan=t.wallPlan(kind,a,b,0);
+   assert(plan.fitted&&!plan.reason&&plan.sites.length);
+   const stock=t.stock.slice();
+   const built=t.buildWall(kind,a,b,0,team);
+   assert.equal(built.length,plan.sites.length);
+   assert.deepEqual(t.stock,stock.map((n,i)=>n-plan.cost[i]));
+   assert.deepEqual(built.map(footprint),plan.plots);
+   assert(open(t)&&open(t,true),'plans remain passable');
+   until(t,()=>built.every(s=>s.progress===1));
+   assert.equal(open(t),null);assert.equal(open(t,true),null);
+   assert.equal(t.wallPlan(kind,b,a,0).sites.length,0,'no charge on reverse retrace')
+ }
+}
+{
+ const {t,a,b,open}=clearing(10);
+ // The former drag from x=-28 to -18 put two full panels on the left
+ // and omitted the rightmost two free cells.
+ // The next trunk sits one cell back so it cannot seal the end by
+ // diagonal corner contact after the first one is chopped.
+ t.sites.find(s=>s.x===b.x&&s.z===28).z=27.5;
+ for(const x of [-25,-22])t.add('palisade',x,30,3,1,true);
+ t.paths.reset(t.sites);
+ const legacy=new Settlement(t.save());assert(open(legacy));
+ const stock=legacy.stock[1],patch=legacy.buildWall('palisade',b,a,0,farmers(legacy));
+ assert.equal(patch.length,1);assert.equal(patch[0].span,1);
+ assert.equal(legacy.stock[1],stock-8);
+ const copy=new Settlement(legacy.save()),wall=copy.site(patch[0].id);
+ assert.equal(wall.span,1);assert(open(copy));
+ until(copy,()=>wall.progress===1);
+ const restored=new Settlement(copy.save());
+ assert.equal(open(restored),null);assert.equal(open(restored,true),null);
+ assert(!restored.wallPlan('palisade',a,b,0).sites.length);
+ const tree=restored.sites.find(s=>s.kind==='tree'&&s.x===b.x&&s.z===b.z);
+ tree.removed=true;restored.paths.reset(restored.sites,tree);
+ assert(open(restored)&&open(restored,true),'cutting the end tree reopens the line')
+}
+{
+ const {t,a,b,open}=clearing(3);
+ const plan=t.wallPlan('palisade',a,b,0);assert.equal(plan.sites.length,1);
+ assert.equal(plan.sites[0].span,.5);
+ const stock=t.stock[1];
+ const first=t.buildWall('palisade',a,b,0,t.units)[0];
+ t.cancel(first);assert.equal(t.stock[1],stock);assert(open(t));
+ const sole=t.buildWall('palisade',a,b,0,t.units)[0];
+ until(t,()=>sole.progress===1);
+ assert.equal(open(t),null);assert.equal(open(t,true),null)
+}
+{
+ const {t,a,b,open}=clearing(11);
+ t.stock[1]=16;
+ const plan=t.wallPlan('palisade',a,b,0);
+ assert.equal(plan.sites.length,2);assert.match(plan.reason,/木材不足/);
+ const built=t.buildWall('palisade',a,b,0,t.units);
+ until(t,()=>built.every(s=>s.progress===1));
+ assert(open(t)&&open(t,true),'unpaid sections must stay open');
+ t.stock[1]=8;
+ const last=t.buildWall('palisade',a,b,0,t.units);
+ assert.equal(last.length,1);
+ until(t,()=>last[0].progress===1);assert.equal(open(t),null)
+}
+console.log('Forest-to-forest drags, one-cell plugs, budgets, repair, reopening and reload OK');
+
 // A fully enclosed courtyard catches even a one-cell diagonal shortcut.
 // Only the owner's open gate or removal of the trunk should break the seal.
 for(const rot of [0,.25,.5,1,2.75]){

@@ -108,7 +108,7 @@ export class TableOrders {
    if(start&&isWall(this.project)){
      const plan=this.sim.wallPlan(this.project,snap(start),snap(target.point),this.rotation,this.visibleSite);
      this.w.previewWall(plan);
-     this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':''):plan.reason;
+     this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':plan.fitted?' · 贴合林缘':''):plan.reason;
      return
    }
    const {x,z,error,plot}=this.placement(target.point);

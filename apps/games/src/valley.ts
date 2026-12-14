@@ -7,7 +7,8 @@ import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale,gap} 
 import {vessel,mounted,wheeled,rankNames,Role} from './roster';
 import {maxAge} from './progression';
 import {Duel,span} from './duel';
-import {barrier,planned} from './walls';
+import {barrier,panelSize,planned} from './walls';
+import type {Panel} from './walls';
 import {PlotGuide} from './plot-guide';
 import type {Plot} from './plots';
 import {WallMarks} from './wall-mark';
@@ -262,7 +263,7 @@ export class Valley{
    }
    return hit
  }
- private previewPanels(points:Point[],rot:number,valid:boolean[]){
+ private previewPanels(points:Panel[],rot:number,valid:boolean[]){
    if(this.ghostKey!=='stroke'){
      this.ghost.clear();this.ghost.add(this.stroke.mesh);this.ghostKey='stroke';
      this.ghost.position.set(0,0,0);this.ghost.rotation.y=0
@@ -273,6 +274,7 @@ export class Valley{
    this.stroke.end()
  }
  previewWall(plan:ReturnType<Settlement['wallPlan']>){
+   if(!plan.points.length){this.ghost.visible=false;this.guide.mesh.visible=false;return}
    this.guide.show(this.sim,this.duel,plan.points[plan.points.length-1],plan.plots,plan.valid);
    this.previewPanels(plan.points,plan.rot,plan.valid)
  }
@@ -402,6 +404,7 @@ export class Valley{
      if(!g){
        g=factionModel(s.kind,era,s.enemy);g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
        g.rotation.y=s.building?s.rotation*Math.PI*.5:s.id*4.32;
+       if(s.span!==undefined)g.scale.x=s.span/panelSize.w;
        if(s.building&&s.progress<1){
          const frame=siteFrame(s.kind as Kind);frame.name='works';g.add(frame)
        }

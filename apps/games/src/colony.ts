@@ -122,7 +122,7 @@ export function colony(){
  <p>伐木场和采矿场建成后，参与施工的农民就近开工。羊、鹿、浆果和鱼群都有限，农田可持续供应食物。</p>
  <p>在岸线上建船坞，渔船自动捕鱼并回港。运输船靠岸后选中陆军，右击船身登船，再选船右击另一处岸边登陆。贸易船需要两座水路相通的己方船坞。箭船自动迎敌，可右击指定目标。船只不能穿过低桥。</p>
  <p>修士和颂歌使可右击友军跟随。按 U 查看兵种进阶，点击卡片可查看各自的训练条件、能力和研究费用。多座同类建筑可以同时研究不同兵种。商队在集市和城镇中心之间往返赚取黄金，营造师负责建造和维修，驮运工专采木材和矿石。</p>
- <p>木墙、石墙可按住左键拖出一排。松开后只为绿色段扣费，红色段跳过。金色地标可穿行，动工后挡路。右键或 Esc 取消预览。集结旗跟随选中的生产建筑显示。按住 Shift 连续右击安排路线或连续放置建筑。农民右击受损建筑可用木材维修。封建时代可选中墙段改建城门。选中城门可锁死或允许友方通行。驻军可增加守军火力。编队占用的数字键可用 Alt 加数字建造。多人可合作建造，右击工地继续施工。磨坊收食物，伐木场收木材，采矿场收金石。城镇中心接收所有物资。右击地面为训练建筑设置集结点。</p>
+ <p>木墙、石墙可按住左键拖出一排。从一侧树林拖到另一侧可自动贴合林缘。松开后只为绿色段扣费，红色段跳过。金色地标可穿行，动工后挡路。右键或 Esc 取消预览。集结旗跟随选中的生产建筑显示。按住 Shift 连续右击安排路线或连续放置建筑。农民右击受损建筑可用木材维修。封建时代可选中墙段改建城门。选中城门可锁死或允许友方通行。驻军可增加守军火力。编队占用的数字键可用 Alt 加数字建造。多人可合作建造，右击工地继续施工。磨坊收食物，伐木场收木材，采矿场收金石。城镇中心接收所有物资。右击地面为训练建筑设置集结点。</p>
  <button class="primary">返回领地</button>`;
  let backup:string|null=null,saveEnabled=true;
  let sim:Settlement,duel:Duel|undefined;
@@ -393,7 +393,7 @@ export function colony(){
      unlock.textContent=reason||(s.kind==='hall'?unlocks[s.level+1]:benefit(s.kind,s.level+1));
      unlock.closest('button')!.classList.toggle('locked',!!reason);
    }
-   tip.textContent=isWall(active)?'按住左键拖动建墙 · 松开只为绿色段扣费 · 右键取消':active==='dock'?'船坞中心对准岸线 · R 旋转 · 左键建造':s?.kind==='dock'?'右击水面设置集结点 · 无集结点时渔船自动捕鱼':u&&vessel(u.role)?u.role==='transport'?'右击水面航行 · 右击岸边登陆':u.role==='trader'?'右击另一座己方船坞开始贸易':u.role==='fishing'?'右击鱼群捕鱼 · 满载后自动回港':'右击水面航行 · 右击敌军进攻':aim?commands[aim]+' · 左击目标，Esc 取消':active?catalogue[active].title+' · 左键建造，Shift 连建，R 旋转':paused?'已暂停 · 空格继续':project?.toGate?'改建中 · 取消可退回全部物资':project?'研究中 · 取消可退回全部物资':s?.kind==='gate'?'锁死后，双方都无法通行':isWall(s?.kind)?'封建时代可选中墙段改建城门':s?.kind==='hall'&&sim.age<maxAge?'下个时代 · '+unlocks[sim.age+1]:s?.building?'每项科技只需研究一次 · 同类建筑共享':workers().length?'右键采集、移动或维修 · 按 1–9 建造':group.length?'Ctrl / ⌘ + 数字编队 · Shift 追加路线 · 双击选同类':s?'按 V 选择全部农民  ·  句号选择空闲农民':'左键选择  ·  右键移动  ·  H 操作说明';
+   tip.textContent=isWall(active)?'左键拖墙 · 拖到树下自动贴合 · 只为绿色段扣费 · 右键取消':active==='dock'?'船坞中心对准岸线 · R 旋转 · 左键建造':s?.kind==='dock'?'右击水面设置集结点 · 无集结点时渔船自动捕鱼':u&&vessel(u.role)?u.role==='transport'?'右击水面航行 · 右击岸边登陆':u.role==='trader'?'右击另一座己方船坞开始贸易':u.role==='fishing'?'右击鱼群捕鱼 · 满载后自动回港':'右击水面航行 · 右击敌军进攻':aim?commands[aim]+' · 左击目标，Esc 取消':active?catalogue[active].title+' · 左键建造，Shift 连建，R 旋转':paused?'已暂停 · 空格继续':project?.toGate?'改建中 · 取消可退回全部物资':project?'研究中 · 取消可退回全部物资':s?.kind==='gate'?'锁死后，双方都无法通行':isWall(s?.kind)?'封建时代可选中墙段改建城门':s?.kind==='hall'&&sim.age<maxAge?'下个时代 · '+unlocks[sim.age+1]:s?.building?'每项科技只需研究一次 · 同类建筑共享':workers().length?'右键采集、移动或维修 · 按 1–9 建造':group.length?'Ctrl / ⌘ + 数字编队 · Shift 追加路线 · 双击选同类':s?'按 V 选择全部农民  ·  句号选择空闲农民':'左键选择  ·  右键移动  ·  H 操作说明';
    const got=sim.delivered.reduce((n,m)=>n+m,0)>0,house=sim.buildings.some(b=>b.kind==='house'&&b.progress===1),trained=sim.units.filter(a=>a.role==='worker').length>3;
    const hall=freeHall(),job=sim.advancing?.upgrade,age=sim.age;
    const percent=job?Math.floor(100*job.elapsed/job.time):0;
@@ -907,7 +907,7 @@ export function colony(){
        land.hover=undefined;land.previewWall(plan);cursor.hidden=false;
        const count=plan.sites.length;
        cursor.textContent=(count?catalogue[active].title+' × '+count+' · '+textCost(plan.cost):'')+
-         (plan.reason?(count?' · 跳过 '+(plan.points.length-count)+' 段，':'')+plan.reason:'');
+         (plan.reason?(count?' · 跳过 '+(plan.points.length-count)+' 段，':'')+plan.reason:plan.fitted?' · 贴合林缘':'');
        cursor.style.color=plan.reason?'#ffb090':'#b9e7b6';return
      }
      const {plot,reason:issue}=sim.placement(active,position.x,position.z,rot);

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {surface} from './map';
 import {panelSize,wallAxes} from './walls';
-import type {Point} from './settlement';
+import type {Panel} from './walls';
 
 // The entire stroke shares one mesh and one texture. Subdivide each tile to
 // follow uneven ground, keeping the footprint clear under passing units.
@@ -25,7 +25,7 @@ export class WallMarks{
  readonly mesh:T.Mesh<T.BufferGeometry,T.MeshBasicMaterial>;
  private capacity=0;
  private used=0;
- private slots:{x:number,z:number,rot:number,color:number}[]=[];
+ private slots:{x:number,z:number,rot:number,color:number,span:number}[]=[];
  private changed=false;
  constructor(material=chalk()){
    this.mesh=new T.Mesh(new T.BufferGeometry(),material);
@@ -45,14 +45,15 @@ export class WallMarks{
    for(let i=0;i<this.capacity;i++)for(const k of tile.index!.array)index.push(i*count+k);
    geom.setIndex(index);this.mesh.geometry=geom;old.dispose()
  }
- draw(p:Point,rot:number,color:number){
-   const i=this.used++,last=this.slots[i];
-   if(last&&last.x===p.x&&last.z===p.z&&last.rot===rot&&last.color===color)return;
+ draw(p:Panel,rot:number,color:number){
+   const i=this.used++,last=this.slots[i],span=p.span??panelSize.w;
+   if(last&&last.x===p.x&&last.z===p.z&&last.rot===rot&&last.color===color&&last.span===span)return;
    if(i===this.capacity)this.grow();
-   this.changed=true;this.slots[i]={x:p.x,z:p.z,rot,color};
+   this.changed=true;this.slots[i]={x:p.x,z:p.z,rot,color,span};
    const a=wallAxes(rot),tint=new T.Color(color),v=tile.attributes.position;
    for(let j=0;j<count;j++){
-     const x=p.x+a.x*v.getX(j)-a.z*v.getZ(j),z=p.z+a.z*v.getX(j)+a.x*v.getZ(j);
+     const along=v.getX(j)*span/panelSize.w;
+     const x=p.x+a.x*along-a.z*v.getZ(j),z=p.z+a.z*along+a.x*v.getZ(j);
      this.mesh.geometry.attributes.position.setXYZ(i*count+j,x,Math.max(0,surface(x,z))+.085,z);
      this.mesh.geometry.attributes.color.setXYZ(i*count+j,tint.r,tint.g,tint.b)
    }

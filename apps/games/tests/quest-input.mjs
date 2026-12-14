@@ -6,6 +6,7 @@ async function match(gate=false){
  const sim=new Settlement();
  if(gate){
    sim.age=2;sim.add('gate',-26,30,3,1,true);
+   for(const x of [-26,-16])sim.add('tree',x,18.5,.68,.68);
    return sim.save()
  }
  const d=new Duel(sim);
@@ -168,8 +169,17 @@ export async function checkOrders(page,path,snap){
  await start('#visitVR');center=[-19,26,36,-.38];
  await point(-26,30);await press();await check(/仅友方通行/);
  await panel(0);await check(/已锁死/);await snap('order-gate');
- await panel(0);await check(/仅友方通行/);await end();
- assert.equal((await save()).sites.find(s=>s.kind==='gate').locked,false);
+ await panel(0);await check(/仅友方通行/);
+ await point(-22.6,27.65);await press();await check(/农民 · 待命/);
+ await panel(0);await panel(7);await panel(3);await check(/木墙/);
+ await point(-26,18.5);
+ await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',1));await wait(260);
+ await point(-16,18.5);await wait(300);await check(/松开建造 3 段.*贴合林缘/);
+ await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(460);
+ await check(/木墙已规划/);await end();
+ const restored=await save();
+ assert.equal(restored.sites.find(s=>s.kind==='gate').locked,false);
+ assert.deepEqual(restored.sites.filter(s=>s.kind==='palisade').map(s=>s.span),[2.5,2.5,2.5]);
  await page.goto(path,{timeout:20000});
  // Isolate the next scenario in this fresh test context.
  await page.evaluate(()=>localStorage.removeItem('river-crown.town.2'));
