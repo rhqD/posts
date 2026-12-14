@@ -107,6 +107,31 @@ try{
  assert.equal(await lock.innerText(),'允许友方通行');
  await lock.click();assert.equal(gate(await save()).locked,false);
  console.log('Skipped middle segment, converted wall and toggled saved gate in Chrome OK');
+ // Forest edges 10 units apart used to leave two cells open at the end.
+ // Drag from trunk to trunk in the actual camera, then load the real save.
+ const pass=new Settlement();
+ pass.sites=pass.sites.filter(s=>s.building||s.x< -32||s.x> -14||s.z<26);
+ for(const x of [-28,-18])for(const z of [32,34,36,38])pass.add('tree',x,z,.68,.68);
+ for(const x of [-26,-24,-22,-20])pass.add('tree',x,38,.68,.68);
+ await page.evaluate(data=>sessionStorage.setItem('townFixture',data),pass.save());
+ await page.reload();await loaded();await key('v');
+ await page.click('[data-cmd=tab][data-i="2"]');await page.click('[data-kind=palisade]');
+ await mouse.move(427,453);await mouse.down();await mouse.move(635,550,{steps:10});
+ await shot('woodline');
+ assert.match(await page.innerText('#cursorInfo'),/木墙 × 3 · 24 木材 · 贴合林缘/);
+ await mouse.up();
+ const plans=await save(),sections=plans.sites.filter(s=>s.kind==='palisade');
+ assert.equal(plans.stock[1],216);assert.equal(sections.length,3);
+ assert(sections.every(s=>s.span===2.5&&s.progress===0));
+ const crossing=(sim,enemy)=>sim.paths.path({x:-23,z:35,enemy},{x:-23,z:29});
+ assert(crossing(new Settlement(JSON.stringify(plans)),false));
+ await key('t');await key('Space');
+ await page.waitForFunction(()=>document.querySelector('#clock').textContent>='00:20');
+ await key('Space');await shot('sealed');
+ const finished=new Settlement(JSON.stringify(await save()));
+ assert(sections.every(s=>finished.site(s.id).progress===1));
+ assert.equal(crossing(finished,true),null);assert.equal(crossing(finished,false),null);
+ console.log('Trunk-to-trunk mouse drag closed both directions in the saved game OK');
  // Send one villager across the home woodline with a real minimap click.
  const grove=new Settlement(),villager=grove.units[0];
  grove.units=[villager];villager.x=-27.5;villager.z=25;

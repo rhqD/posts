@@ -1,5 +1,6 @@
-import {barrier,planned,isWall,Wall,wallLine,wallAxes,oblique,panelsIntersect,wallGapSquared,panelSize} from './walls';
+import {barrier,planned,isWall,Wall,Panel,wallLine,wallAxes,oblique,panelsIntersect,wallGapSquared,panelSize} from './walls';
 import {address,index,gx,gz,snap,tile,world,treeHalf,resourceHalf,footprint,oriented,overlaps,covers,eachCell,stampPlot} from './plots';
+import {fitWoodlines} from './wall-fit';
 import {channels,dockShore,shoals,water} from './water';
 import {byId,durability,grade,gathering,smithFamilies,Topic} from './technology';
 import {ferries,landing} from './geography';
@@ -56,7 +57,7 @@ export type Mode='move'|'advance'|'patrol'|'enter';
 export type Order=Point & {mode:Mode;site?:number};
 export interface Site extends Point{
  paid?:Goods[];struck?:number;pulse?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
- locked?:boolean;durability?:number;level:number;upgrade?:Project & {role?:Role;topic?:string;toGate?:boolean};bonus?:Goods;
+ span?:number;locked?:boolean;durability?:number;level:number;upgrade?:Project & {role?:Role;topic?:string;toGate?:boolean};bonus?:Goods;
  id:number;kind:Source|Kind;building:boolean;w:number;d:number;amount:number;max:number;progress:number;rotation:number;
  queue:number;training:number;ready:number;fallen:number;treeIndex:number;removed:boolean; rally?:Point
 }
@@ -75,7 +76,7 @@ export function buildingHealth(s:Site){
 export function dist(a:Point,b:Point){return Math.hypot(a.x-b.x,a.z-b.z)}
 export function gap(a:Point,b:Site){
  const axis=oblique(b);
- if(axis)return Math.sqrt(wallGapSquared(axis,a.x-b.x,a.z-b.z));
+ if(axis)return Math.sqrt(wallGapSquared(axis,a.x-b.x,a.z-b.z,b.span));
  return Math.hypot(Math.max(0,Math.abs(a.x-b.x)-b.w/2),Math.max(0,Math.abs(a.z-b.z)-b.d/2))
 }
 export const isSource=(s:Site)=>!s.removed&&s.progress>=1&&s.kind in resources&&s.amount>0;
@@ -400,7 +401,7 @@ class Paths{
    while(head<tail&&head<stopAfter){
      const k=queue[head++];
      const dx=gx(k)-p.x,dz=gz(k)-p.z;
-     const gap2=axis?wallGapSquared(axis,dx,dz):
+     const gap2=axis?wallGapSquared(axis,dx,dz,site.span):
        sq(Math.max(0,Math.abs(dx)-site.w*.5))+sq(Math.max(0,Math.abs(dz)-site.d*.5));
      if(!this.base[k]&&(!plan||gap2>.34*.34)&&(edge?exposed(edge,grid,center,k):site.kind==='field'
         ?Math.abs(dx)<=site.w*.31&&Math.abs(dz)<=site.d*.31:gap2<=radius*radius)){
@@ -866,9 +867,9 @@ export class Settlement{
  placement(k:Kind,x:number,z:number,rot:number){
    return this.checkPlot(k,snap({x,z}),rot)
  }
- private checkPlot(k:Kind,{x,z}:Point,rot:number){
-   const spec=catalogue[k],{w,d}=oriented(spec.w,spec.d,rot);
-   const plot=footprint({kind:k,x,z,w,d,rotation:rot});
+ private checkPlot(k:Kind,{x,z,span}:Panel,rot:number){
+   const spec=catalogue[k],{w,d}=oriented(span??spec.w,spec.d,rot);
+   const plot=footprint({kind:k,x,z,w,d,rotation:rot,span});
    let reason=this.buildingBlocker(k)||this.short(spec.cost);
    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(rot)||
      Math.abs(x)+w/2>buildEdge||Math.abs(z)+d/2>buildEdge)
@@ -886,14 +887,16 @@ export class Settlement{
    }
    if(!reason&&this.nearby({x,z},14).some(s=>{
      if(s.removed||Math.abs(x-s.x)>14||Math.abs(z-s.z)>14||!overlaps(plot,footprint(s)))return false;
-     return !(barrier(k)&&barrier(s.kind))||panelsIntersect(x-s.x,z-s.z,rot,s.rotation)
+     return !(barrier(k)&&barrier(s.kind))||panelsIntersect(x-s.x,z-s.z,rot,s.rotation,span,s.span)
    }))reason='与建筑或资源重叠';
    const inside=(u:Person)=>covers(plot,tile(u.x),tile(u.z));
    if(!reason&&!barrier(k)&&(this.units.some(inside)||this.rival?.units.some(inside)))reason='请先移开这里的单位';
    return {x,z,w,d,plot,reason}
  }
  wallPlan(k:Wall,start:Point,end:Point,rotation:number,visible?:(p:Point)=>boolean){
-   const spec=catalogue[k],{points,rot}=wallLine(snap(start),snap(end),rotation);
+   const spec=catalogue[k],a=snap(start),b=snap(end),line=wallLine(a,b,rotation);
+   const fit=fitWoodlines(a,b,line,this,visible);
+   const {points,rot}=fit??line;
    let reason='';
    const sites=[],plots=[],valid:boolean[]=[];
    for(const p of points){
@@ -903,7 +906,8 @@ export class Settlement{
      if(error){reason||=error;continue}
      sites.push({...p,w:test.w,d:test.d})
    }
-   return {points,rot,sites,plots,valid,reason,cost:spec.cost.map(n=>n*sites.length)}
+   if(fit&&!points.length)reason='墙线已被树林或城墙占满';
+   return {points,rot,sites,plots,valid,reason,fitted:!!fit,cost:spec.cost.map(n=>n*sites.length)}
  }
  build(k:Kind,x:number,z:number,rot:number,party:Person[],append=false){
    const plan=this.placement(k,x,z,rot);
@@ -915,13 +919,14 @@ export class Settlement{
    if(!plan.sites.length){this.tell(plan.reason);return}
    return this.construct(k,plan.sites,plan.rot,party,append)
  }
- private construct(k:Kind,sites:(Point & {w:number,d:number})[],rot:number,party:Person[],append:boolean){
+ private construct(k:Kind,sites:(Panel & {w:number,d:number})[],rot:number,party:Person[],append:boolean){
    const workers=party.filter(u=>builder(u.role)&&!u.shelter&&!!u.enemy===this.enemy);
    if(!workers.length){this.tell('请先选择农民或营造师');return}
    // Reserve each footprint and price independently. Plans leave both grids open.
    const batch:Site[]=[];
-   for(const {x,z,w,d} of sites){
+   for(const {x,z,w,d,span} of sites){
      const b=this.add(k,x,z,w,d,true);
+     if(span!==undefined)b.span=span;
      b.rotation=rot;b.progress=0;
      if(!planned(b))this.paths.buildings(this.structures);
      if(workers.some(u=>this.paths.path(u,b,b))){batch.push(b);continue}

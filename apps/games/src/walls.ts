@@ -2,8 +2,9 @@ import {buildEdge} from './scale';
 import type {Point,Site} from './settlement';
 
 export const panelSize={w:3,d:1} as const;
-const half=panelSize.w/2,depth=panelSize.d/2;
+const depth=panelSize.d/2;
 export type Wall='palisade'|'wall';
+export type Panel=Point & {span?:number};
 export const isWall=(k?:string):k is Wall=>k==='wall'||k==='palisade';
 export const barrier=(k:string)=>isWall(k)||k==='gate';
 export const planned=(s:Site)=>s.progress===0&&barrier(s.kind);
@@ -33,15 +34,16 @@ export function oblique(s:Site){
 }
 // Two panels may share a post or an edge cell. Reject only an intersection
 // of their interiors, projected on both panels' local axes.
-export function panelsIntersect(dx:number,dz:number,rotation:number,other:number){
+export function panelsIntersect(dx:number,dz:number,rotation:number,other:number,span?:number,otherSpan?:number){
  const a=wallAxes(rotation),b=wallAxes(other);
+ const u=(span??panelSize.w)/2,v=(otherSpan??panelSize.w)/2;
  const x=Math.abs(a.x*b.x+a.z*b.z),z=Math.abs(a.x*b.z-a.z*b.x);
- const overlaps=(axis:Point)=>
-   Math.abs(dx*axis.x+dz*axis.z)<half+x*half+z*depth-1e-7&&
-   Math.abs(dz*axis.x-dx*axis.z)<depth+z*half+x*depth-1e-7;
- return overlaps(a)&&overlaps(b)
+ const overlaps=(axis:Point,h:number,k:number)=>
+   Math.abs(dx*axis.x+dz*axis.z)<h+x*k+z*depth-1e-7&&
+   Math.abs(dz*axis.x-dx*axis.z)<depth+z*k+x*depth-1e-7;
+ return overlaps(a,u,v)&&overlaps(b,v,u)
 }
-export function wallGapSquared(axis:Point,dx:number,dz:number){
- return Math.max(0,Math.abs(dx*axis.x+dz*axis.z)-half)**2+
+export function wallGapSquared(axis:Point,dx:number,dz:number,span?:number){
+ return Math.max(0,Math.abs(dx*axis.x+dz*axis.z)-(span??panelSize.w)/2)**2+
         Math.max(0,Math.abs(dz*axis.x-dx*axis.z)-depth)**2
 }

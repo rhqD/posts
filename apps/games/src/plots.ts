@@ -17,8 +17,8 @@ export const index=(x:number,z:number)=>address(tile(x),tile(z));
 export const gx=(k:number)=>world(k%gridWidth-half);
 export const gz=(k:number)=>world(Math.floor(k/gridWidth)-half);
 
-export type Shape=Pick<Site,'kind'|'x'|'z'|'w'|'d'|'rotation'>;
-export type Plot={left:number,right:number,top:number,bottom:number,axis?:Point,x:number,z:number};
+export type Shape=Pick<Site,'kind'|'x'|'z'|'w'|'d'|'rotation'|'span'>;
+export type Plot={left:number,right:number,top:number,bottom:number,axis?:Point,span?:number,x:number,z:number};
 export function oriented(w:number,d:number,rotation:number){
  if(Number.isInteger(rotation))return rotation%2?{w:d,d:w}:{w,d};
  const a=wallAxes(rotation);
@@ -31,13 +31,13 @@ export function footprint(s:Shape):Plot{
  const x=tile(s.x),z=tile(s.z);
  const fixed=resourceHalf(s.kind);
  const hw=fixed??Math.ceil(s.w-.5),hd=fixed??Math.ceil(s.d-.5);
- if(barrier(s.kind)&&!Number.isInteger(s.rotation)){
+ if(barrier(s.kind)&&(s.span!==undefined||!Number.isInteger(s.rotation))){
    // Preserve a straight visual rampart at any angle. Sample the same
    // integer cells for its preview, construction and completed gate.
    const axis=wallAxes(s.rotation),cx=s.x/step,cz=s.z/step;
    const pad=.5*(Math.abs(axis.x)+Math.abs(axis.z));
    return {left:Math.ceil(cx-s.w-pad),right:Math.floor(cx+s.w+pad),
-     top:Math.ceil(cz-s.d-pad),bottom:Math.floor(cz+s.d+pad),axis,x:cx,z:cz}
+     top:Math.ceil(cz-s.d-pad),bottom:Math.floor(cz+s.d+pad),axis,span:s.span,x:cx,z:cz}
  }
  return {left:x-hw,right:x+hw,top:z-hd,bottom:z+hd,x,z}
 }
@@ -45,7 +45,7 @@ export function covers(b:Plot,i:number,j:number){
  if(i<b.left||i>b.right||j<b.top||j>b.bottom)return false;
  if(!b.axis)return true;
  const a=b.axis,dx=i-b.x,dz=j-b.z;
- return Math.abs(dx*a.x+dz*a.z)<panelSize.w+.5&&Math.abs(dz*a.x-dx*a.z)<panelSize.d+.5
+ return Math.abs(dx*a.x+dz*a.z)<(b.span??panelSize.w)+.5-1e-7&&Math.abs(dz*a.x-dx*a.z)<panelSize.d+.5-1e-7
 }
 export function eachCell(b:Plot,visit:(i:number,j:number)=>void){
  for(let j=b.top;j<=b.bottom;j++)for(let i=b.left;i<=b.right;i++)
