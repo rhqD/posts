@@ -107,6 +107,14 @@ const stepX=(k:number)=>k%N;
 const cell=(p:Point)=>index(clamp(p.x,-limit,limit),clamp(p.z,-limit,limit));
 const bounds=(x:number,z:number)=>Math.abs(x)<limit&&Math.abs(z)<limit;
 const trunkWidth=.68;
+// A standing tree covers a square of 5 x 5 half-unit navigation cells.
+// Adjacent squares share an edge or corner regardless of the rendered scale.
+const treeHalf=2;
+const woodOffsets=new Set<number>();
+for(let j=-treeHalf;j<=treeHalf;j++)for(const sign of [-1,1]){
+  woodOffsets.add(j*N+sign*(treeHalf+1));
+  woodOffsets.add(j+sign*N*(treeHalf+1))
+}
 const depositWidth=(k:string)=>k==='rock'?2.08:k==='gold'?1.86:k==='berry'?1.4:1.2;
 export const treeScale=(s:Site)=>Number.isFinite(s.w)&&s.w>0?s.w/trunkWidth:1;
 
@@ -157,18 +165,52 @@ class Paths{
       if(!bounds(x,z)||bank(x,z)<.65&&!bridges.some(b=>Math.abs(z-b)<1.57&&(!grand||Math.abs(x-river(b))<=6.25)))this.base[i]=1;
    }
  }
- reset(sites:Site[]){
-   this.corridors.length=0;
-   this.rev++;this.blocked.set(this.base);this.redGrid.set(this.base);
-   // The sea remains blocked in base. Only the search grids connect paired
-   // landings. Travel consumes each entire crossing as a single boat trip.
-   for(const {left,right,z} of ferries){
-     const start=index(left,z)+1,end=index(right,z);
-     this.blocked.fill(0,start,end);this.redGrid.fill(0,start,end)
-   }
+ // Natural obstacles are shared by both factions. Exclude sealed pockets
+ // from suggested destinations, but keep buildings out of this flood: a
+ // courtyard closed with player walls must stay usable from the inside.
+ private terrain=new Uint8Array(K);
+ reset(sites:Site[],cleared?:Site){
+   const grid=this.blocked;
+   grid.set(this.base);
+   for(const {left,right,z} of ferries)grid.fill(0,index(left,z)+1,index(right,z));
    for(const s of sites){
-     if(s.removed||planned(s)||s.kind==='field'||s.kind==='fish'||s.kind==='sheep'||s.kind==='deer')continue;
-     this.raster(s)
+     if(s.building||s.removed||s.kind==='fish'||s.kind==='sheep'||s.kind==='deer')continue;
+     if(s.kind==='tree')this.tree(s);
+     else this.raster(s)
+   }
+   const land=this.terrain,queue=this.fifo;
+   let tail=0;
+   const visit=(k:number)=>{
+     if(!grid[k]&&land[k]){land[k]=0;queue[tail++]=k}
+   };
+   if(!cleared){
+     land.fill(1);
+     const root=grid[cell(home)]?this.free(home):cell(home);
+     if(root>=0)visit(root)
+   }else{
+     // Resources only disappear. Start at the newly freed footprint and
+     // expand into any space it opens, leaving all other regions alone.
+     const center=cell(cleared),radius=cleared.kind==='tree'?treeHalf:Math.ceil(Math.max(cleared.w,cleared.d)+1);
+     for(let j=-radius;j<=radius;j++)for(let i=-radius;i<=radius;i++){
+       const k=center+i+j*N;
+       if(!land[k-1]||!land[k+1]||!land[k-N]||!land[k+N])visit(k)
+     }
+   }
+   for(let i=0;i<tail;i++){
+     const k=queue[i];visit(k-1);visit(k+1);visit(k-N);visit(k+N)
+   }
+   this.buildings(sites)
+ }
+ buildings(sites:Site[]){
+   this.corridors.length=0;this.rev++;
+   this.blocked.set(this.terrain);this.redGrid.set(this.terrain);
+   for(const s of sites)if(s.building&&!s.removed&&!planned(s)&&s.kind!=='field')this.raster(s)
+ }
+ private tree(s:Site){
+   const k=cell(s);
+   for(let j=-treeHalf;j<=treeHalf;j++){
+     const start=k+j*N;
+     for(let i=start-treeHalf;i<=start+treeHalf;i++)this.blocked[i]=1
    }
  }
  // New wall sections only add obstacles. Do not rebuild the entire forest grid per section.
@@ -306,6 +348,43 @@ class Paths{
    }
    return route
  }
+ // Selecting a buried trunk starts work on an exposed edge of the same
+ // connected grove. Only a tree touching the previous row can be considered.
+ woodline(u:Person,tree:Site){
+   const red=!!u.enemy;
+   if(this.woodSpot(tree,red)>=0)return tree;
+   const seen=new Set([tree.id]),queue=[tree],span=2*treeHalf+1;
+   let next:Site|undefined,best=Infinity;
+   for(let head=0;head<queue.length&&!next;){
+     const end=queue.length;
+     while(head<end){
+       const t=queue[head++],center=cell(t);
+       for(const s of this.nearby(t,(span+1)*.5)){
+         if(s.kind!=='tree'||s.removed||seen.has(s.id))continue;
+         const k=cell(s);
+         if(Math.abs(stepX(k)-stepX(center))>span||Math.abs(gz(k)-gz(center))*2>span)continue;
+         seen.add(s.id);
+         if(this.woodSpot(s,red)<0){queue.push(s);continue}
+         const d=dist(u,s)+.5*dist(s,tree);
+         if(d<best){best=d;next=s}
+       }
+     }
+   }
+   return next
+ }
+ private woodSpot(site:Site,red:boolean,from?:Point){
+   const center=cell(site),grid=red?this.redGrid:this.blocked;
+   let best=Infinity,spot=-1;
+   for(const delta of woodOffsets){
+     const k=center+delta;
+     if(grid[k]||this.base[k])continue;
+     const d=from?sq(gx(k)-from.x)+sq(gz(k)-from.z):0;
+     if(d>=best)continue;
+     if(!from)return k;
+     best=d;spot=k
+   }
+   return spot
+ }
  // Exit at the first traversable work spot. A ring of blocked terrain cannot be jumped.
  path(u:Person,p:Point,site?:Site,people:Person[]=[]){
    const start=this.free(u.voyage?{x:u.voyage.to,z:u.voyage.z}:u,!!u.enemy),goal=site?-1:this.free(p,!!u.enemy);
@@ -313,13 +392,18 @@ class Paths{
    let found=-1,head=0,tail=1;
    const prev=this.prev,queue=this.fifo,grid=u.enemy?this.redGrid:this.blocked;
    if(!site)return this.journey(u,start,goal,grid);
-   const plan=planned(site);
-   if(grand&&dist(u,p)>36){
+   const plan=planned(site),wood=site.kind==='tree',center=cell(site);
+   if((site.kind==='sheep'||site.kind==='deer')&&this.terrain[center])return null;
+   // An inner tree has no accessible work face. Do not BFS the whole map.
+   const distant=grand&&dist(u,p)>36;
+   const work=wood?this.woodSpot(site,!!u.enemy,distant?u:undefined):-1;
+   if(wood&&work<0)return null;
+   if(distant){
      // A worker must reach the outside of the future wall, even on a long march.
      const a=wallAxes(site.rotation),side=((u.z-p.z)*a.x-(u.x-p.x)*a.z)<0?-1:1;
-     const target=this.free(plan?{x:p.x-side*a.z,z:p.z+side*a.x}:p,!!u.enemy);
-     const distance=target<0?Infinity:gap({x:gx(target),z:gz(target)},site);
-     if(distance<=.93&&(!plan||distance>.34)){
+     const target=wood?work:this.free(plan?{x:p.x-side*a.z,z:p.z+side*a.x}:p,!!u.enemy);
+     const distance=gap({x:gx(target),z:gz(target)},site);
+     if(target>=0&&(wood||distance<=.93&&(!plan||distance>.34))){
        const route=this.journey(u,start,target,grid);
        if(route)return route
      }
@@ -341,7 +425,7 @@ class Paths{
      const dx=gx(k)-p.x,dz=gz(k)-p.z;
      const gap2=axis?wallGapSquared(axis,dx,dz):
        sq(Math.max(0,Math.abs(dx)-site.w*.5))+sq(Math.max(0,Math.abs(dz)-site.d*.5));
-     if(!this.base[k]&&(!plan||gap2>.34*.34)&&(site.kind==='field'
+     if(!this.base[k]&&(!plan||gap2>.34*.34)&&(wood?woodOffsets.has(k-center):site.kind==='field'
         ?Math.abs(dx)<=site.w*.31&&Math.abs(dz)<=site.d*.31:gap2<=radius*radius)){
        if(!reserved.some(a=>sq(gx(a)-gx(k))+sq(gz(a)-gz(k))<.77)){found=k;break}
        if(fallback<0){fallback=k;stopAfter=head+320}
@@ -428,7 +512,7 @@ export class Settlement{
        this.units=d.units;this.stock=d.stock;this.delivered=d.delivered;
        this.age=d.age;this.nextId=d.nextId;
        this.promotions=d.promotions||{};this.restoreResearch(d.research,d.learned);
-       for(const u of this.units)u.rev=0;
+       this.restoreRoutes()
      }
      return
    }
@@ -488,7 +572,7 @@ export class Settlement{
      if(!huge)this.treeLayout=restoreForest(this.sites);
      if(!this.objects.some(s=>s.kind==='fish'))this.addFish();
      this.paths.reset(this.sites);
-     for(const u of this.units)u.rev=0;
+     this.restoreRoutes();
      return
    }
    this.add('hall',home.x,home.z,7.7,6.4,true);
@@ -515,6 +599,16 @@ export class Settlement{
    });
    this.addFish();
    this.paths.reset(this.sites)
+ }
+ private restoreRoutes(){
+   for(const u of this.units){
+     u.rev=0;
+     if(u.shelter||u.voyage||vessel(u.role))continue;
+     // A pre-update save may put a villager between trunks. Do not walk
+     // a straight, unchecked first segment from the old blocked position.
+     const k=this.paths.free(u,this.enemy);
+     if(k>=0&&cell(u)!==k){u.x=gx(k);u.z=gz(k);u.route=[]}
+   }
  }
  private addFish(){for(const {x,z} of shoals())this.add('fish',x,z,1.6,1.6)}
  // Paths are recomputed against current obstacles on the first simulation tick
@@ -696,7 +790,7 @@ export class Settlement{
  toggleGate(s:Site){
    if(s.kind!=='gate'||s.removed||s.progress!==1||!!s.enemy!==this.enemy)return false;
    s.locked=!s.locked;
-   this.paths.reset(this.sites);
+   this.paths.buildings(this.structures);
    if(s.locked)this.clearFootprint(s);
    this.tell(s.locked?'城门已锁死 · 禁止所有单位通行':'城门已开放 · 仅允许友方通行');
    return true
@@ -723,7 +817,7 @@ export class Settlement{
      const loss=(s.damage||0)/buildingHealth(s);
      s.kind='gate';s.locked=false;this.applyResearch(s);
      if(loss)s.damage=Math.floor(loss*buildingHealth(s));
-     this.paths.reset(this.sites);this.tell('城门已建成 · 允许友方通行');return
+     this.paths.buildings(this.structures);this.tell('城门已建成 · 允许友方通行');return
    }
    if(job.topic){
      const t=byId.get(job.topic)!;
@@ -851,10 +945,10 @@ export class Settlement{
    for(const {x,z,w,d} of sites){
      const b=this.add(k,x,z,w,d,true);
      b.rotation=rot;b.progress=0;
-     if(!planned(b))this.paths.reset(this.sites);
+     if(!planned(b))this.paths.buildings(this.structures);
      if(workers.some(u=>this.paths.path(u,b,b))){batch.push(b);continue}
      this.sites.pop();this.index?.undoBuilding(b);this.nextId--;
-     if(!planned(b))this.paths.reset(this.sites)
+     if(!planned(b))this.paths.buildings(this.structures)
    }
    if(!batch.length){this.tell('农民走不到这块地');return}
    this.pay(catalogue[k].cost,batch.length);
@@ -871,7 +965,7 @@ export class Settlement{
  cancel(b:Site){
    if(!b.building||!!b.enemy!==this.enemy||b.removed||b.progress===1)return;
    this.pay(catalogue[b.kind as Kind].cost,-1);
-   b.removed=true;if(!planned(b))this.paths.reset(this.sites);
+   b.removed=true;if(!planned(b))this.paths.buildings(this.structures);
    for(const u of this.units){
      if(u.target===b.id)this.stop(u);
      if(u.orders)u.orders=u.orders.filter(o=>o.site!==b.id)
@@ -1014,7 +1108,8 @@ export class Settlement{
    if((u.role!=='worker'&&(u.role!=='porter'||!['tree','gold','rock'].includes(s.kind)))||!isSource(s)||s.building&&!!s.enemy!==this.enemy)return false;
    const good=resources[s.kind as Source].good;
    if(u.load&&(u.good!==good||u.load>=this.capacityOf(u)))return this.deposit(u,s.id);
-   return this.task(u,'collect',s)
+   const target=s.kind==='tree'?this.paths.woodline(u,s):s;
+   return !!target&&this.task(u,'collect',target)
  }
  capacityOf(u:Person){return u.role==='fishing'?15+grade(this.learned,'fish')*5:u.role==='porter'?Math.floor(this.carry*(2+.25*(u.rank||0))):this.carry}
  private tradeRoute(u:Person,endpoint:Site){
@@ -1212,7 +1307,10 @@ export class Settlement{
      if(u.rev!==this.paths.rev&&this.paths.clearRoute(u))u.rev=this.paths.rev;
      if(u.rev!==this.paths.rev){
        const route=this.paths.path(u,u.destination!,s,this.units);
-       if(!route){this.stop(u);this.tell('通路被阻挡，请重新指派');continue}
+       if(!route){
+         if(u.job==='collect'&&s?.kind==='tree'&&this.collect(u,s))continue;
+         this.stop(u);this.tell('通路被阻挡，请重新指派');continue
+       }
        u.rev=this.paths.rev;u.route=route;
      }
      u.moving=u.route.length>0;
@@ -1295,7 +1393,7 @@ export class Settlement{
        const start=planned(s);
        s.progress=Math.min(1,s.progress+dt*(this.learned.has('works1')?1.25:1)*(u.role==='artisan'?1.75+.25*(u.rank||0):1)/catalogue[s.kind as Kind].time);
        if(start&&s.progress>0){this.paths.startWall(s);this.clearFootprint(s)}
-       if(s.progress===1){if(s.kind==='gate')this.paths.reset(this.sites);this.finishBuilding(s);this.tell(label(s)+'已建成')}
+       if(s.progress===1){if(s.kind==='gate')this.paths.buildings(this.structures);this.finishBuilding(s);this.tell(label(s)+'已建成')}
      }else if(u.job==='collect'&&s.amount){
        u.work+=dt*gathering(this.learned,s.kind)*(s.kind==='field'?1.55:s.kind==='tree'?1.93:1.72);
        if(u.work<1)continue;
@@ -1308,7 +1406,7 @@ export class Settlement{
            s.removed=true;s.fallen=this.time;
            if(s.kind==='tree')this.index?.falling.add(s);
            // Livestock never obstructs walking cells.
-           if(s.kind!=='sheep'&&s.kind!=='deer')this.paths.reset(this.sites)
+           if(s.kind!=='sheep'&&s.kind!=='deer')this.paths.reset(this.sites,s)
          }
        }
        if(u.load>=this.capacityOf(u)||!s.amount)this.deposit(u,s.id)

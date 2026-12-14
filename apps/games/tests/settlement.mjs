@@ -265,6 +265,8 @@ console.log('Continuous walls, clipped costs, queued construction, old mineral d
 // is walkable, then the worker's first stroke closes only that panel.
 {
  const sim=new Settlement(),a={x:-26,z:17},b={x:-17,z:17};
+ // Keep both ends of the test crossing clear of the natural grove to the north.
+ sim.sites=sim.sites.filter(t=>t.kind!=='tree'||dist(t,{x:-23,z:15})>5);
  const trunk=sim.add('tree',-23,17,.68,.68);
  sim.paths.reset(sim.sites);
  const team=farmers(sim),worker=team[0];
@@ -359,3 +361,66 @@ for(const rot of [0,.25,.5,1,2.75]){
  assert(exit(true));assert(exit(false))
 }
 console.log('Enclosed straight and diagonal courtyards, gates and felled trees OK');
+
+// Real opening woodline west of the town. The old 24-step route ran down
+// its centre even with all trunks alive. Exercise movement as well as A*.
+{
+ const a={x:-27.5,z:25},b={x:-38.5,z:25};
+ let town=new Settlement(),u=town.units[0];
+ Object.assign(u,a);
+ const trees=town.sites.filter(t=>t.kind==='tree'&&dist(t,{x:-33,z:24})<8);
+ const outside=q=>trees.every(t=>Math.abs(q.x-t.x)>1||Math.abs(q.z-t.z)>1);
+ assert(town.orders([u],b));
+ let around=false;
+ for(let i=0;i<250&&u.job!=='idle';i++){
+   town.tick(.05);assert(outside(u),'no physical step inside a standing tree');
+   around||=u.z<=20.5||u.z>=28;
+   if(i===20){town=new Settlement(town.save());u=town.units[0]}
+ }
+ assert(around&&dist(u,b)<1&&u.job==='idle');
+ const legacy=JSON.parse(town.save());
+ Object.assign(legacy.units[0],{x:-33,z:24,job:'move',destination:a,route:[0,1,2]});
+ const loaded=new Settlement(JSON.stringify(legacy)),old=loaded.units[0];
+ assert(outside(old));assert.deepEqual(old.route,[]);
+ until(loaded,()=>old.job==='idle');
+ assert(dist(old,a)<1)
+}
+
+// A continuous row must block even at corner contact, for both factions.
+// A gap made by chopping the middle tree must be usable immediately.
+for(const diagonal of [false,true]){
+ const town=new Settlement(),u=town.units[0];
+ town.sites=town.sites.slice(0,1);town.units=[u];
+ const trees=[];
+ for(let i=-2;i<=2;i++)trees.push(town.add('tree',-23+i*2.5,34+(diagonal?i*2.5:0),.5,.5));
+ town.paths.reset(town.sites);
+ const a={x:-23,z:30},b={x:-23,z:38};
+ const route=enemy=>town.paths.path({...a,enemy},b);
+ for(const enemy of [true,false])assert(route(enemy).length>16);
+ Object.assign(u,a);
+ const tree=trees[2];tree.amount=1;
+ assert(town.collect(u,tree));until(town,()=>tree.removed);
+ for(const enemy of [true,false])assert.equal(route(enemy).length,16);
+ const incremental=town.paths.blocked.slice();
+ town.paths.reset(town.sites);
+ assert.deepEqual(incremental,town.paths.blocked)
+}
+
+// A click inside a dense grove must not make the worker enter the interior
+// or harvest a hidden tree through an outer one.
+{
+ const town=new Settlement(),u=town.units[0];
+ town.sites=town.sites.slice(0,1);town.units=[u];
+ u.x=-23;u.z=29;
+ const trees=[];
+ for(let z=-1;z<=1;z++)for(let x=-1;x<=1;x++)trees.push(town.add('tree',-23+2*x,34+2*z,.8,.8));
+ town.paths.reset(town.sites);
+ assert(town.orders([u],trees[4],trees[4]));
+ assert.equal(u.target,trees[1].id);
+ until(town,()=>u.load>0);
+ assert(u.z<=30.5);assert.equal(trees[4].amount,trees[4].max);
+ until(town,()=>town.delivered[1]>0);
+ const reloaded=new Settlement(town.save());
+ assert.deepEqual(reloaded.paths.blocked,town.paths.blocked)
+}
+console.log('Natural woodline detour, old routes, diagonal tree seals, felling, edge logging and delivery OK');
