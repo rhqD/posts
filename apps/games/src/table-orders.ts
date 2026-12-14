@@ -1,3 +1,4 @@
+import {isWall,snap} from './walls';
 import {catalogue,resources,roster,isSource,label,dist,slots} from './settlement';
 import type {Kind,Site,Source,Person,Point,Settlement,Mode} from './settlement';
 import {available,builder,civilian,vessel,primary,nextTier,roleTitle,roles} from './roster';
@@ -28,6 +29,8 @@ export class TableOrders {
  private until=0;
  private feedback='';
  private problem='';
+ private lineHint='';
+ private visibleSite=(p:Point)=>!this.w.duel||this.w.duel.visible(p);
  private previousTell?:Settlement['tell'];
  constructor(private w:Valley,private locate:(p:Point)=>void,private next:()=>void,
   private leave:()=>void,private ping:(p:Point)=>void,private pause?:()=>void,private paused?:()=>boolean){
@@ -93,22 +96,35 @@ export class TableOrders {
    if(center)this.locate(list[0])
  }
  private placement(p:Point){
-   const x=Math.round(p.x*2)/2,z=Math.round(p.z*2)/2,k=this.project!;
+   const {x,z}=snap(p),k=this.project!;
    const error=this.w.duel&&!this.w.duel.visible({x,z})?'需在己方视野内建造':this.sim.placement(k,x,z,this.rotation).reason;
    return {x,z,error}
  }
- hover(target?:Target){
+ hover(target?:Target,start?:Point){
+   this.lineHint='';
    this.w.hover=this.project?undefined:target?.entity;
    if(!this.project||!target){this.w.ghost.visible=false;return}
+   if(start&&isWall(this.project)){
+     const plan=this.sim.wallPlan(this.project,snap(start),snap(target.point),this.rotation,this.visibleSite);
+     this.w.previewWall(this.project,plan);
+     this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost):plan.reason;
+     return
+   }
    const {x,z,error}=this.placement(target.point);
    this.problem=error;
    this.w.preview(this.project,{x,z},this.rotation,!error)
  }
- direct({point:p,entity:e}:Target){
+ direct({point:p,entity:e}:Target,start?:Point){
    if(this.ended)return;
    if(this.paused?.()){this.note('请先继续游戏');return}
    const sim=this.sim,s=e&&'kind'in e?e:undefined,focus=this.w.focus;
    if(this.project){
+     if(start&&isWall(this.project)){
+       const k=this.project;
+       const built=sim.buildWall(k,snap(start),snap(p),this.rotation,this.party,false,this.visibleSite);
+       if(built){this.reset();this.note(catalogue[k].title+'已开工 · '+built.length+' 段')}
+       return
+     }
      const {x,z,error}=this.placement(p),k=this.project;
      if(error){this.note(error);return}
      if(sim.build(k,x,z,this.rotation,this.party)){this.reset();this.note(catalogue[k].title+'已开工')}
@@ -171,6 +187,7 @@ export class TableOrders {
  cursor(target:Target){
    const e=target.entity;
    if(this.paused?.()||this.ended)return '';
+   if(this.lineHint)return this.lineHint;
    if(this.project)return this.problem?'此处不可建':'A 建造'+catalogue[this.project].title;
    if(this.mode)return 'A '+modes[this.mode];
    if(!e)return this.selected.size?'A 移动':this.w.focus&&roster(this.w.focus.kind)?'A 集结点':'';
@@ -183,6 +200,8 @@ export class TableOrders {
    if(this.ended)return (this.w.duel!.winner==='blue'?'胜利 · 敌方主城已陷落':'战败 · 主城失守')+'　长按 B 返回网页';
    if(this.paused?.())return '已暂停 · 点击面板上的继续';
    if(performance.now()<this.until)return this.feedback;
+   if(this.lineHint)return this.lineHint;
+   if(isWall(this.project))return catalogue[this.project].title+' · 按住右扳机拖动建墙，按 A 建一段';
    if(this.project)return catalogue[this.project].title+' · '+(target?(this.problem||'按 A 确认建造'):'指向建造位置');
    if(this.mode)return modes[this.mode]+' · 指向目标后按 A';
    if(this.section==='build')return '右扳机选择建筑，指向空地按 A 开工';

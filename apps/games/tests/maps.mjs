@@ -30,6 +30,13 @@ for(const id of ['forest','islands']){
  mine.amount=59;sheep.amount=0;sheep.ready=38;
  const restored=new Settlement(game.save());
  assert.equal(restored.site(mine.id).amount,59);assert.equal(restored.site(sheep.id),undefined);
+ const legacy=JSON.parse(game.save());delete legacy.mineStock;
+ const migrated=new Settlement(JSON.stringify(legacy));
+ assert.equal(migrated.site(mine.id).amount,559);
+ assert.equal(new Settlement(migrated.save()).site(mine.id).amount,559);
+ const empty=legacy.harvest.find(row=>row[0]===mine.id-(legacy.firstTree-legacy.depositCount));
+ empty[1]=0;empty[4]=1;
+ assert.equal(new Settlement(JSON.stringify(legacy)).site(mine.id),undefined);
  if(id==='forest'){
    assert(sim.index.trees.length>38000);
    const grid=p.blocked.slice();

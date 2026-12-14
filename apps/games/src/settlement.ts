@@ -1,3 +1,4 @@
+import {isWall,Wall,wallLine,wallAxes,oblique,outside,wallGapSquared,panelSize} from './walls';
 import {channels,dockShore,shoals,water} from './water';
 import {byId,durability,grade,gathering,smithFamilies,Topic} from './technology';
 import {ferries,landing} from './geography';
@@ -21,12 +22,12 @@ export const catalogue={
  hall:{title:'城镇中心',desc:'训练农民、存放所有物资，人口上限 +8',cost:[0,180,0,120],w:7.7,d:6.4,time:27,hp:1400},
  market:{title:'集市',desc:'出售物资或用黄金购买资源',cost:[0,85,0,0],w:5.2,d:4.3,time:15,hp:630},
  academy:{title:'大学',desc:'研究建筑、营造、城防、远程与攻城科技',cost:[0,105,0,45],w:5.4,d:4.6,time:20,hp:780},
- palisade:{title:'木墙',desc:'低成本阻挡通行',cost:[0,8,0,0],w:3,d:1,time:3,hp:240},
+ palisade:{title:'木墙',desc:'低成本阻挡通行',cost:[0,8,0,0],...panelSize,time:3,hp:240},
  watch:{title:'哨站',desc:'提供视野与警戒',cost:[0,65,0,25],w:2.6,d:2.6,time:14,hp:470},
  range:{title:'射手营',desc:'训练游弓手',cost:[0,95,0,0],w:5.6,d:4.3,time:18,hp:710},
  stable:{title:'马厩',desc:'训练骑兵',cost:[0,110,0,0],w:5.8,d:4.6,time:19,hp:810},
  smith:{title:'铁匠铺',desc:'分兵种研究攻击与防护',cost:[0,75,0,30],w:4.4,d:4,time:16,hp:660},
- wall:{title:'石墙',desc:'阻挡通行',cost:[0,0,0,12],w:3,d:1,time:5,hp:680},
+ wall:{title:'石墙',desc:'阻挡通行',cost:[0,0,0,12],...panelSize,time:5,hp:680},
  gate:{title:'城门',desc:'我方单位可以穿过',cost:[0,25,0,40],w:3,d:1,time:10,hp:610},
  castle:{title:'城堡',desc:'自动防御、驻军与训练亲卫',cost:[0,100,0,260],w:7,d:6.6,time:45,hp:2300},
  monastery:{title:'修道院',desc:'训练修士',cost:[0,130,30,0],w:5.1,d:4.8,time:22,hp:780},
@@ -35,10 +36,11 @@ export const catalogue={
  monument:{title:'帝国纪念堂',desc:'获得持续的黄金收入',cost:[0,280,220,250],w:7.6,d:7.4,time:60,hp:2100}
 } as const;
 export type Kind=keyof typeof catalogue;
+const mineStock=750;
 export const resources={
  tree:{title:'树木',act:'伐木',good:1,stock:40},berry:{title:'浆果丛',act:'采摘',good:0,stock:90},
  sheep:{title:'绵羊',act:'采肉',good:0,stock:60},deer:{title:'野鹿',act:'狩猎',good:0,stock:95},
- gold:{title:'金矿',act:'采金',good:2,stock:250},rock:{title:'石矿',act:'采石',good:3,stock:250},
+ gold:{title:'金矿',act:'采金',good:2,stock:mineStock},rock:{title:'石矿',act:'采石',good:3,stock:mineStock},
  fish:{title:'鱼群',act:'捕鱼',good:0,stock:240},
  field:{title:'农田',act:'耕种',good:0,stock:150}
 } as const;
@@ -68,6 +70,8 @@ export interface Person extends Point{
 export function label(t:Site){return t.building?catalogue[t.kind as Kind].title:resources[t.kind as Source].title}
 export function dist(a:Point,b:Point){return Math.hypot(a.x-b.x,a.z-b.z)}
 export function gap(a:Point,b:Site){
+ const axis=oblique(b);
+ if(axis)return Math.sqrt(wallGapSquared(axis,a.x-b.x,a.z-b.z));
  return Math.hypot(Math.max(0,Math.abs(a.x-b.x)-b.w/2),Math.max(0,Math.abs(a.z-b.z)-b.d/2))
 }
 export const isSource=(s:Site)=>!s.removed&&s.progress>=1&&s.kind in resources&&s.amount>0;
@@ -161,9 +165,10 @@ class Paths{
    }
    for(const s of sites){
      if(s.removed||s.kind==='field'||s.kind==='fish'||s.kind==='sheep'||s.kind==='deer')continue;
-     const w=s.w/2+.23,d=s.d/2+.23;
+     const w=s.w/2+.23,d=s.d/2+.23,axis=oblique(s);
      for(let x=Math.max(-limit-1,Math.ceil((s.x-w)*2)*.5);x<=Math.min(limit+1,s.x+w);x+=.5)
       for(let z=Math.max(-limit-1,Math.ceil((s.z-d)*2)*.5);z<=Math.min(limit+1,s.z+d);z+=.5){
+        if(axis&&outside(axis,x-s.x,z-s.z,0,0,.23))continue;
         const k=index(x,z),gate=s.kind==='gate'&&s.progress===1;
         if(!gate||s.enemy)this.blocked[k]=1;
         if(!gate||!s.enemy)this.redGrid[k]=1;
@@ -292,7 +297,7 @@ class Paths{
      seen[start]=this.generation
    }else prev.fill(-1);
    prev[start]=start;queue[0]=start;
-   const radius=.93;
+   const radius=.93,axis=oblique(site);
    // Workers on the same job prefer separate, adjacent work spots.
    const reserved=people.filter(a=>a!==u&&a.target===site.id).map(a=>a.route.length?a.route[0]:cell(a));
    let fallback=-1,stopAfter=K;
@@ -300,6 +305,7 @@ class Paths{
      const k=queue[head++];
      const dx=gx(k)-p.x,dz=gz(k)-p.z;
      if(!this.base[k]&&(
+        axis?wallGapSquared(axis,dx,dz)<=radius*radius:
         site.kind==='field'?Math.abs(dx)<=site.w*.31&&Math.abs(dz)<=site.d*.31:
         sq(Math.max(0,Math.abs(dx)-site.w*.5))+sq(Math.max(0,Math.abs(dz)-site.d*.5))<=radius*radius)){
        if(!reserved.some(a=>sq(gx(a)-gx(k))+sq(gz(a)-gz(k))<.77)){found=k;break}
@@ -403,7 +409,9 @@ export class Settlement{
          if(d.depositCount!==deposits.length)throw new Error('incompatible resources');
          const harvest=new Map<number,number[]>(d.harvest.map((v:number[])=>[v[0],v]));
          deposits.forEach(([kind,x,z],i)=>{
-           const w=depositWidth(kind),max=resources[kind].stock,c=harvest.get(i);
+           const w=depositWidth(kind),c=harvest.get(i);
+           // Compressed saves store remaining ore but omit each deposit's old capacity.
+           const max=c&&(kind==='gold'||kind==='rock')?(d.mineStock??250):resources[kind].stock;
            d.sites.push({id:id-deposits.length+i,x,z,w,d:w*.94,kind,amount:c?c[1]:max,max,
              ready:c?.[2]||0,fallen:c?.[3]||0,removed:!!c?.[4],...(c?.[5]?{struck:c[5]}:{}),building:false,level:1,
              progress:1,rotation:0,queue:0,training:0,treeIndex:-1})
@@ -427,6 +435,10 @@ export class Settlement{
      this.stock=d.stock;this.delivered=d.delivered;this.time=d.time;this.units=d.units;this.sites=d.sites;this.nextId=d.nextId;
      this.age=Number.isInteger(d.age)?clamp(d.age,1,maxAge):1;
      for(const s of this.sites){
+       if((s.kind==='gold'||s.kind==='rock')&&s.max<mineStock){
+         if(s.amount>0&&!s.removed)s.amount+=mineStock-s.max;
+         s.max=mineStock
+       }
        // Old flocks used a regrowth timer. A depleted animal stays depleted.
        if(s.kind==='sheep'||s.kind==='deer'||s.kind==='berry'){
          s.ready=0;
@@ -492,7 +504,7 @@ export class Settlement{
        return false
      })
    }
-   return JSON.stringify({format:2,world:worldId,firstTree,forestSize:huge?trees.length:undefined,grove,
+   return JSON.stringify({format:2,mineStock,world:worldId,firstTree,forestSize:huge?trees.length:undefined,grove,
      harvest,depositCount:harvest?deposits.length:undefined,stock,delivered,time,units,sites:savedSites,
      nextId,age,research,learned:[...this.learned],promotions:this.promotions,duel,groups:this.groups,formation:this.formation})
  }
@@ -710,42 +722,81 @@ export class Settlement{
    return ''
  }
  placement(k:Kind,x:number,z:number,rot:number){
-   const spec=catalogue[k],w=(rot%2?spec.d:spec.w),d=(rot%2?spec.w:spec.d);
+   const spec=catalogue[k],axis=isWall(k)&&!Number.isInteger(rot)?wallAxes(rot):undefined;
+   const w=axis?Math.abs(axis.x)*spec.w+Math.abs(axis.z)*spec.d:rot%2?spec.d:spec.w;
+   const d=axis?Math.abs(axis.z)*spec.w+Math.abs(axis.x)*spec.d:rot%2?spec.w:spec.d;
    let reason=this.buildingBlocker(k)||this.short(spec.cost);
    if(!reason&&k==='dock'&&(!dockShore(x,z)||landing(x,z,8)||bridges.some(m=>Math.abs(z-m)<5&&Math.abs(x-river(m))<10)))reason='请将船坞中心放在岸线上，避开桥梁和渡口';
    if(!reason&&(Math.abs(x)+w/2>buildEdge||Math.abs(z)+d/2>buildEdge))reason='超出可建设范围';
+   if(!Number.isFinite(x)||!Number.isFinite(z))return {w,d,reason:'超出可建设范围'};
    const y=land(x,z);
    if(!reason&&k!=='dock')for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
-     const a=x+i*w/2,b=z+j*d/2;
+     const a=x+(axis?i*axis.x*spec.w-j*axis.z*spec.d:i*w)/2;
+     const b=z+(axis?i*axis.z*spec.w+j*axis.x*spec.d:j*d)/2;
      if(islands&&(bank(a,b)<1.16||landing(a,b)))reason='海面和渡口处不可建设';
      else if(bank(a,b)<1.16||bridges.some(m=>Math.abs(b-m)<2.1&&Math.abs(a-river(m))<6.8))reason='河道和桥梁上不可建设';
      else if(Math.abs(land(a,b)-y)>.82&&!reason)reason='地面起伏太大'
    }
    if(!reason&&this.nearby({x,z},14).some(s=>{
      const pad=barrier(k)&&barrier(s.kind)?0:s.building?.86:.38;
-     return !s.removed&&Math.abs(x-s.x)<(w+s.w)/2+pad&&Math.abs(z-s.z)<(d+s.d)/2+pad
+     const dx=x-s.x,dz=z-s.z;
+     if(s.removed||Math.abs(dx)>=(w+s.w)/2+pad||Math.abs(dz)>=(d+s.d)/2+pad)return false;
+     const other=oblique(s);
+     if(axis&&outside(axis,dx,dz,s.w/2,s.d/2,pad,other))return false;
+     return !other||!outside(other,dx,dz,w/2,d/2,pad,axis)
    }))reason='与建筑或资源重叠';
-   const inside=(u:Person)=>Math.abs(u.x-x)<w/2+.3&&Math.abs(u.z-z)<d/2+.3;
+   const inside=(u:Person)=>axis?!outside(axis,u.x-x,u.z-z,0,0,.3):Math.abs(u.x-x)<w/2+.3&&Math.abs(u.z-z)<d/2+.3;
    if(!reason&&(this.units.some(inside)||this.rival?.units.some(inside)))reason='请先移开这里的单位';
    return {w,d,reason}
  }
+ wallPlan(k:Wall,start:Point,end:Point,rotation:number,visible?:(p:Point)=>boolean){
+   const spec=catalogue[k],{points,rot}=wallLine(start,end,rotation);
+   let reason='';
+   const sites=[];
+   for(const p of points){
+     if(visible&&!visible(p)){reason='需在己方视野内建造';break}
+     const test=this.placement(k,p.x,p.z,rot);
+     reason=test.reason||this.short(spec.cost.map(n=>n*(sites.length+1)));
+     if(reason)break;
+     sites.push({...p,w:test.w,d:test.d})
+   }
+   return {points,rot,sites,reason,cost:spec.cost.map(n=>n*sites.length)}
+ }
  build(k:Kind,x:number,z:number,rot:number,party:Person[],append=false){
-   const workers=party.filter(u=>builder(u.role)&&!u.shelter&&!!u.enemy===this.enemy);
-   if(!workers.length){this.tell('请先选择农民或营造师');return}
    const {w,d,reason}=this.placement(k,x,z,rot);
    if(reason){this.tell(reason);return}
-   const b=this.add(k,x,z,w,d,true);
-   b.rotation=rot;b.progress=0;
+   return this.construct(k,[{x,z,w,d}],rot,party,append)?.[0]
+ }
+ buildWall(k:Wall,start:Point,end:Point,rot:number,party:Person[],append=false,visible?:(p:Point)=>boolean){
+   const plan=this.wallPlan(k,start,end,rot,visible);
+   if(!plan.sites.length){this.tell(plan.reason);return}
+   return this.construct(k,plan.sites,plan.rot,party,append)
+ }
+ private construct(k:Kind,sites:(Point & {w:number,d:number})[],rot:number,party:Person[],append:boolean){
+   const workers=party.filter(u=>builder(u.role)&&!u.shelter&&!!u.enemy===this.enemy);
+   if(!workers.length){this.tell('请先选择农民或营造师');return}
+   // Rebuild the large path grids once per stroke. Validate the final
+   // footprint before charging or replacing any worker's current orders.
+   const batch=sites.map(({x,z,w,d})=>{
+     const b=this.add(k,x,z,w,d,true);
+     b.rotation=rot;b.progress=0;return b
+   });
    this.paths.reset(this.sites);
-   if(!workers.some(u=>this.paths.path(u,b,b))){
-     this.sites.pop();this.index?.undoBuilding(b);this.paths.reset(this.sites);this.tell('农民走不到这块地');return
+   if(batch.some(b=>!workers.some(u=>this.paths.path(u,b,b)))){
+     for(const b of batch.reverse()){this.sites.pop();this.index?.undoBuilding(b)}
+     this.nextId-=batch.length;
+     this.paths.reset(this.sites);this.tell('农民走不到这块地');return
    }
-   this.pay(catalogue[k].cost);
+   this.pay(catalogue[k].cost,batch.length);
    for(const u of workers){
-     if(append&&u.job==='build')(u.orders??=[]).push({x,z,mode:'move',site:b.id});
-     else{this.resetOrders(u);this.task(u,'build',b)}
+     const queue=append&&u.job==='build';
+     if(!queue){this.resetOrders(u);this.task(u,'build',batch[0])}
+     for(let i=queue?0:1;i<batch.length;i++){
+       const b=batch[i];
+       (u.orders??=[]).push({x:b.x,z:b.z,mode:'move',site:b.id})
+     }
    }
-   return b
+   return batch
  }
  cancel(b:Site){
    if(!b.building||!!b.enemy!==this.enemy||b.removed||b.progress===1)return;

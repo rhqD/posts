@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {drawRally} from './rally';
 import {boundary,grand,gridWidth,mapWidth,visionWidth} from './scale';
 import {clamp,surface} from './map';
 import {halfDepth,halfWidth} from './table-frame';
@@ -128,6 +129,8 @@ export class TableChart{
    c.save();c.translate(x,z);c.rotate(Math.atan2(inverse.elements[2],inverse.elements[0]));
    c.beginPath();c.moveTo(0,-22);c.lineTo(8,-8);c.lineTo(0,-12);c.lineTo(-8,-8);c.closePath();
    c.fillStyle='#fff9df';c.strokeStyle='#132634';c.lineWidth=2;c.fill();c.stroke();c.restore();
+   const rally=this.w.rally;
+   if(rally)drawRally(c,pixel(rally.x),pixel(rally.z));
    if(this.destination&&performance.now()<this.until){
      const p=this.destination;
      c.beginPath();c.arc(pixel(p.x),pixel(p.z),12,0,Math.PI*2);

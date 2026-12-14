@@ -62,7 +62,7 @@ function crates(b:Mason,x:number,z:number){
    b.box(oak,u,y,z+.36,.84,.079,.063,0,0,.68)
  }
 }
-function streamers(g:T.Group,x:number,y:number,z:number,s=1){
+export function streamers(g:T.Group,x:number,y:number,z:number,s=1){
  const b=new Builder();
  b.cyl(oak,x,y+s*.86,z,.032,.052,s*2,7);b.rock(gold,x,y+1.903*s,z,.079,.12,.079);
  b.mesh(g);

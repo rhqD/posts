@@ -7,7 +7,9 @@ import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale} from
 import {vessel,mounted,wheeled,rankNames,Role} from './roster';
 import {maxAge} from './progression';
 import {Duel,span} from './duel';
-import {estate,siteFrame} from './estates';
+import type {Wall} from './walls';
+import {drawRally} from './rally';
+import {estate,siteFrame,streamers} from './estates';
 import {depositModel} from './people';
 import {FieldEffects} from './effects';
 import {Crowd} from './crowd';
@@ -115,6 +117,9 @@ export class Valley{
  stems=new Map<number,Stem>();objects=new Map<number,T.Group>();quality=2;
  cleared=new Set<number>();mappedTrees=0;
  rings:T.InstancedMesh;shadow:T.InstancedMesh;projection=new T.Vector3();ghost=new T.Group();ghostKey='';
+ private readonly flag=new T.Group();
+ get rally(){const s=this.focus;return s?.building&&!s.removed&&!s.enemy&&s.progress===1?s.rally:undefined}
+ private readonly blockedColor=new T.MeshBasicMaterial({transparent:true,opacity:.48,depthWrite:false,color:0xfa5447});
  ghostColor=new T.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false});
  tempM=new T.Matrix4();selected=new Set<number>();focus?:Site;hover?:Entity;
  mist?:T.CanvasTexture;fogRevision=-1;
@@ -145,7 +150,9 @@ export class Valley{
   ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64);
   this.shadow=batch(scene,new T.CircleGeometry(.67,15).rotateX(-Math.PI*.5),huge?4100:670,new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,color:0x100d06,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),false);
   this.shadow.frustumCulled=false;
-  scene.add(this.ghost);this.ghost.visible=false;
+  scene.add(this.ghost,this.flag);this.ghost.visible=this.flag.visible=false;
+  streamers(this.flag,0,0,0);
+  this.flag.name='rally';this.flag.traverse(o=>{o.castShadow=false});
   this.resize();
   if(grand&&!duel&&sim.time===0)this.view.overview(true)
  }
@@ -234,7 +241,10 @@ export class Valley{
      else check(s,s.kind==='deer'?1.55:.96,Math.max(.77,s.w*.64),.08)
    }
    for(const u of this.sim.active)check(u,mounted(u.role)?2.71:wheeled(u.role)?2.53:1.84,mounted(u.role)||wheeled(u.role)?.88:.53,-.21);
-   if(this.duel)for(const u of this.duel.red.active)if(this.duel.visible(u))check(u,mounted(u.role)?2.71:wheeled(u.role)?2.53:1.84,.68,-.21);
+   if(this.duel)for(const u of this.duel.red.active)if(this.duel.visible(u)){
+     const radius=mounted(u.role)||wheeled(u.role)?1:.74;
+     check(u,mounted(u.role)?2.71:wheeled(u.role)?2.53:1.84,radius,this.selected.size?-.38:-.21)
+   }
    if(facade){
      if(!hit||'kind' in hit&&hit.building)return facade;
      // Preserve clicks on workers, livestock and trunks in front of the wall.
@@ -242,6 +252,25 @@ export class Valley{
      if(center.distanceTo(ray.ray.origin)>ray.far+.7)return facade
    }
    return hit
+ }
+ previewWall(k:Wall,plan:ReturnType<Settlement['wallPlan']>){
+   const key='line-'+k+this.sim.age;
+   if(this.ghostKey!==key){this.ghost.clear();this.ghostKey=key}
+   const group=this.ghost;
+   group.visible=true;group.position.set(0,0,0);group.rotation.y=0;
+   this.ghostColor.color.set(0x7ae8a0);
+   // Reuse both the panel meshes and the two materials as the stroke changes.
+   while(group.children.length<plan.points.length)group.add(model(k,this.sim.age));
+   for(const [i,panel] of group.children.entries()){
+     const p=plan.points[i];
+     panel.visible=!!p;if(!p)continue;
+     panel.position.set(p.x,ground(p)+.14,p.z);panel.rotation.y=plan.rot*Math.PI*.5;
+     const material=i<plan.sites.length?this.ghostColor:this.blockedColor;
+     if(panel.userData.preview!==material){
+       panel.traverse(o=>{if(o instanceof T.Mesh){o.material=material;o.castShadow=false}});
+       panel.userData.preview=material
+     }
+   }
  }
  preview(k:Kind|undefined,p:Point,rot:number,valid:boolean){
    this.ghost.visible=!!k;if(!k)return;
@@ -317,6 +346,15 @@ export class Valley{
      if(this.cleared.has(s.treeIndex))sim.index.falling.delete(s)
    }
    this.shadow.count=this.rings.count=0;
+   const rally=this.rally;
+   this.flag.visible=!!rally&&(!table||table.contains(rally.x,rally.z));
+   if(rally&&this.flag.visible){
+     const scale=clamp(distance*.032,1.32,table?3:12);
+     this.flag.position.set(rally.x,ground(rally)+.09,rally.z);
+     this.flag.rotation.y=table?0:v.az;
+     this.flag.scale.setScalar(scale);
+     this.ring(rally,.58*scale,0xffd55e)
+   }
    for(const s of sim.objects){
      if(s.kind==='tree'){if(s.removed)this.fall(s);continue}
      let g=this.objects.get(s.id);
@@ -479,6 +517,7 @@ export class Valley{
    c.closePath();
    c.fillStyle='#fff1b31c';c.fill();c.strokeStyle='#19241cba';c.lineWidth=v.fixed?7:5;c.stroke();
    c.strokeStyle='#fff7da';c.lineWidth=v.fixed?4:2.6;c.stroke();
+   if(this.rally)drawRally(c,px(this.rally.x),px(this.rally.z),v.fixed);
    if(v.fixed){c.strokeStyle='#dabb78';c.lineWidth=4;c.strokeRect(0,0,M,M)}
    c.restore();
  }

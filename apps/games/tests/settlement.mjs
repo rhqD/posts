@@ -39,7 +39,8 @@ for(const [kind,source] of Object.entries(resources)){
  assert.ok(team.some(u=>u.load===10));
  until(sim,()=>sim.delivered[i]>0);
  assert.equal(sim.stock[i],before+sim.delivered[i]);
- until(sim,()=>!s.amount,250);
+ if(kind==='gold'||kind==='rock')assert.equal(source.stock,750);
+ until(sim,()=>!s.amount,Math.max(250,source.stock));
  if(field){
    assert.ok(s.ready>sim.time);
    until(sim,()=>!s.ready);
@@ -187,3 +188,74 @@ for(const [kind,resource] of [['mill','berry'],['lumber','tree'],['quarry','rock
  assert.equal(new Settlement().save(),pristine);
  console.log('Restore stale tree indices, retain woodcutting jobs and cleared trees, reload without drift');
 }
+
+// One drag must behave like one construction order even after saving mid-stroke.
+for(const [kind,a,b] of [
+ ['palisade',{x:-26,z:17},{x:-17,z:17}],
+ ['wall',{x:-27,z:22},{x:-27,z:13}],
+ ['wall',{x:-28,z:26},{x:-22,z:32}],
+ ['palisade',{x:-29,z:14},{x:-20,z:18}]
+]){
+ const sim=new Settlement();sim.age=2;
+ const before=sim.stock.slice(),rev=sim.paths.rev;
+ const plan=sim.wallPlan(kind,a,b,0);
+ assert.equal(plan.reason,'');assert.equal(plan.sites.length,4);
+ const built=sim.buildWall(kind,a,b,0,farmers(sim));
+ assert.equal(built.length,4);
+ assert.equal(sim.paths.rev,rev+1);
+ assert.deepEqual(sim.stock,before.map((n,i)=>n-4*catalogue[kind].cost[i]));
+ for(const u of farmers(sim)){
+   assert.equal(u.target,built[0].id);
+   assert.deepEqual(u.orders.map(o=>o.site),built.slice(1).map(s=>s.id))
+ }
+ assert.equal(sim.wallPlan(kind,a,b,0).sites.length,0);
+ const loaded=new Settlement(sim.save());
+ until(loaded,()=>built.every(s=>loaded.site(s.id).progress===1),65);
+ for(const site of built)assert.equal(loaded.site(site.id).rotation,site.rotation);
+ for(let i=1;i<built.length;i++)assert(Math.abs(dist(built[i-1],built[i])-3)<1e-6)
+}
+{
+ const sim=new Settlement(),a={x:-26,z:17},b={x:-17,z:17};
+ const team=farmers(sim);
+ assert.equal(sim.wallPlan('wall',a,b,0).sites.length,0);
+ assert.equal(sim.wallPlan('palisade',a,b,0,p=>p.x<-21).sites.length,2);
+ sim.stock[1]=17;
+ const limited=sim.wallPlan('palisade',a,b,0);
+ assert.match(limited.reason,/木材不足/);
+ assert.equal(limited.sites.length,2);
+ const built=sim.buildWall('palisade',a,b,0,team);
+ assert.equal(sim.stock[1],1);assert.equal(built.length,2);
+ sim.cancel(built[0]);assert.equal(sim.stock[1],9);
+ until(sim,()=>built[1].progress===1);
+ sim.stock[1]=100;
+ const blocked=sim.wallPlan('palisade',a,b,0);
+ assert.match(blocked.reason,/重叠/);assert.equal(blocked.sites.length,1);
+ assert.equal(sim.buildWall('palisade',a,b,0,[sim.units[3]]),undefined);
+ assert.equal(sim.stock[1],100)
+}
+{
+ const sim=new Settlement(),a={x:-26,z:17},b={x:-20,z:17};
+ const crew=farmers(sim),first=sim.build('palisade',-17,17,0,crew);
+ const chain=sim.buildWall('palisade',a,b,0,crew,true);
+ assert.equal(crew[0].target,first.id);
+ assert.equal(crew[0].orders.length,3);
+ until(sim,()=>chain.every(s=>s.progress===1));
+ const snapshot=JSON.parse(sim.save());delete snapshot.mineStock;
+ for(const k of ['gold','rock']){
+   const deposits=snapshot.sites.filter(s=>s.kind===k);
+   for(const s of deposits)s.max=s.amount=250;
+   deposits[1].amount=73;
+   deposits[2].amount=0;deposits[2].removed=true
+ }
+ let save=JSON.stringify(snapshot);
+ for(let n=0;n<2;n++){
+   const restored=new Settlement(save);
+   for(const k of ['gold','rock']){
+     const [fresh,partial,empty]=restored.sites.filter(s=>s.kind===k);
+     assert.equal(fresh.amount,750);assert.equal(partial.amount,573);
+     assert.equal(empty.amount,0);assert(empty.removed)
+   }
+   save=restored.save()
+ }
+}
+console.log('Continuous walls, clipped costs, queued construction, old mineral deposits and reload OK');

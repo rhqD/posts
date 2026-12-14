@@ -1,0 +1,81 @@
+import {buildSync} from 'esbuild';
+import {createRequire} from 'node:module';
+import {mkdirSync} from 'node:fs';
+import assert from 'node:assert/strict';
+const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright');
+const file=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
+const {Settlement,Duel}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
+const start=new Settlement(),match=new Duel(start),target=match.red.spawn('guard',-13,29);
+mkdirSync('.test',{recursive:true});
+const browser=await chromium.launch({channel:'chrome',args:['--enable-gpu']});
+try{
+ const page=await browser.newPage({viewport:{width:1440,height:900}});
+ const errors=[];
+ page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack?.slice(0,280))});
+ await page.addInitScript(save=>{
+   if(!sessionStorage.getItem('seeded')){
+     localStorage.setItem('river-crown.duel.1',save);
+     sessionStorage.setItem('seeded','1')
+   }
+ },start.save(match.snapshot()));
+ const key=k=>page.keyboard.press(k),mouse=page.mouse;
+ const loaded=async()=>{await page.waitForSelector('#splash',{state:'hidden'});await key('Space');await page.waitForTimeout(500)};
+ const shot=async name=>{await page.waitForTimeout(350);await page.screenshot({path:'.test/cmd-'+name+'.png'})};
+ const save=async(k='river-crown.town.2')=>{
+   await page.click('#settings');await page.click('#save');
+   return page.evaluate(key=>JSON.parse(localStorage.getItem(key)),k)
+ };
+ const url=new URL('../群雄之地.html',import.meta.url).href;
+ await page.goto(url);await loaded();
+ await page.click('[data-cmd=tab][data-i="2"]');
+ await page.click('[data-kind=palisade]');
+ const drag=async()=>{
+   await mouse.move(781,304);await mouse.down();await mouse.move(968,398,{steps:10});
+   await page.waitForTimeout(240);
+   assert.match(await page.innerText('#cursorInfo'),/木墙 × 4 · 32 木材/);
+ };
+ await drag();await shot('wall');
+ await key('Escape');await mouse.up();
+ assert.equal((await save()).stock[1],240);
+ await page.click('[data-kind=palisade]');
+ await drag();await mouse.up();
+ await shot('sites');
+ const data=await save();
+ const walls=data.sites.filter(s=>s.kind==='palisade');
+ console.log('built',walls.map(s=>[s.x,s.z]));
+ assert.equal(walls.length,4);assert.equal(data.stock[1],208);
+ assert.equal(data.units[0].orders.length,3);
+ await key('b');await page.waitForTimeout(650);
+ await mouse.click(540,520,{button:'right'});await mouse.move(1160,170);
+ await shot('rally');
+ const hall=s=>s.sites.find(b=>b.kind==='hall');
+ // Verify the marker is actually drawn and hidden, not just present in the save.
+ const hasFlag=()=>page.locator('#mini').evaluate(canvas=>{
+   const a=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+   let n=0;
+   for(let i=0;i<a.length;i+=4)if(a[i]===255&&a[i+1]===206&&a[i+2]===75)n++;
+   return n>15
+ });
+ const dest=hall(await save()).rally;assert(dest);assert(await hasFlag());
+ await key('v');await page.waitForTimeout(360);assert(!await hasFlag());
+ await key('b');await shot('again');assert(await hasFlag());
+ assert.deepEqual(hall(await save()).rally,dest);
+ await page.reload();await loaded();await key('b');await shot('restored');assert(await hasFlag());
+ assert.deepEqual(hall(await save()).rally,dest);
+ await page.goto(url+'#duel');await page.reload();await loaded();
+ await key('g');
+ const enemy=await page.locator('.healthBar.hostile:not(.site)').first().boundingBox();
+ assert(enemy);
+ const point=[enemy.x+enemy.width/2,enemy.y+32];
+ await mouse.move(...point);await shot('attack');
+ console.log('hover',await page.textContent('#cursorInfo'));
+ assert.match(await page.innerText('#cursorInfo'),/右键攻击/);
+ assert(await page.locator('#world').evaluate(e=>getComputedStyle(e).cursor.includes('svg')));
+ await mouse.click(...point,{button:'right'});
+ const battle=await save('river-crown.duel.1');
+ assert(battle.units.some(u=>u.command===target.id));
+ await key('v');await mouse.move(...point);await page.waitForTimeout(340);
+ assert.match(await page.innerText('#cursorInfo'),/作战的部队/);
+ assert.deepEqual(errors,[]);
+ console.log('Wall drag, cancel, rally reselection, save, enemy cursor and attack OK');
+}finally{await browser.close()}
