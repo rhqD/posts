@@ -58,14 +58,22 @@ export function highlands(x:number,z:number){
  return Math.max(1-smooth(1,19,ridge),1-smooth(0,14,spur))*
     (.24+.76*smooth(-.65,1.76,fold))*smooth(30,66,Math.abs(x))
 }
+// The browser loads one match per document. Flatten the multiplayer
+// starts before creating terrain meshes and running any building checks.
+let startPads:{x:number,z:number}[]=[]
+export function setCamps(points:typeof startPads){startPads=points}
 function longLand(x:number,z:number){
  const edge=Math.max(Math.abs(x),Math.abs(z));
  const rough=2*Math.cos(x*.21+z*.14)+1.2*Math.sin(x*.47-z*.25)+2.25*Math.cos(z*.259+x*.09);
  const d=bank(x,z),rim=smooth(boundary-7,boundary+8,edge+rough);
  let h=1.58+.46*Math.sin(x*.143+z*.101)+.39*Math.cos(x*.163-z*.138)+.17*Math.sin(z*.574+x*.222)
    +highlands(x,z)*(10+rough)+rim*(9+rough);
- const town=Math.min(Math.max(Math.abs(x-west.x),Math.abs(z-west.z)),Math.max(Math.abs(x-eastern.x),Math.abs(z-eastern.z)));
- h=mix(1.48+.13*Math.cos(x*.34-z*.23),h,smooth(7,16,town));
+ let town=Math.min(Math.max(Math.abs(x-west.x),Math.abs(z-west.z)),Math.max(Math.abs(x-eastern.x),Math.abs(z-eastern.z)));
+ if(startPads.length){
+   town=50
+   for(const p of startPads)town=Math.min(town,Math.max(Math.abs(p.x-x),Math.abs(p.z-z)))
+ }
+ h=mix(1.48+.13*Math.cos(x*.34-z*.23),h,startPads.length?smooth(15,23,town):smooth(7,16,town));
  h=mix(.99,h,smooth(1.5,8,d));
  return mix(-1.6,mix(-.88,h,smooth(-1.4,1.5,d+.19*Math.sin(x*1.6+z*2.25))),1-smooth(boundary+6,boundary+15,edge+rough))
 }

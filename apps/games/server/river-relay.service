@@ -1,0 +1,36 @@
+[Unit]
+Description=River Crown lockstep room relay
+After=network.target
+
+[Service]
+DynamicUser=yes
+WorkingDirectory=/opt/river-relay
+Environment=PYTHONPATH=/opt/river-relay/websockets.whl
+Environment=ORIGIN=https://games.renhanquan.com
+ExecStart=/usr/bin/python3 -B -s -u /opt/river-relay/relay.py
+Restart=on-failure
+RestartSec=3
+UMask=0077
+CPUQuota=40%
+MemoryHigh=96M
+MemoryMax=144M
+TasksMax=16
+LimitNOFILE=192
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+CapabilityBoundingSet=
+InaccessiblePaths=-/etc/renhanquan-control.env -/var/lib/renhanquan-control -/etc/ssl/renhanquan
+
+[Install]
+WantedBy=multi-user.target

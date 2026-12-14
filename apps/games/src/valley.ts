@@ -1,3 +1,4 @@
+import {colors} from './match';
 import * as T from 'three';
 import {boat,FerryFleet} from './ferry';
 import {grand,huge,islands,mapWidth,west} from './scale';
@@ -83,16 +84,17 @@ function portraits(renderer:T.WebGLRenderer){
  people.dispose();return result
 }
 type Stem={m:T.InstancedMesh,trunk:T.InstancedMesh,i:number,done:boolean};
-function factionModel(key:string,variant:number,enemy?:boolean){
- if(!enemy)return model(key,variant);
- const id='red-'+key+variant;
+function factionModel(key:string,variant:number,enemy?:boolean,owner?:number){
+ if(owner===undefined&&!enemy)return model(key,variant);
+ const dye=new T.Color(owner===undefined?'#c13126':colors[owner])
+ const id='faction-'+owner+key+variant;
  if(!cache.has(id)){
    const group=model(key,variant);
    group.traverse(mesh=>{
      if(!(mesh instanceof T.Mesh)||!mesh.geometry.attributes.color)return;
      const c=(mesh.geometry=mesh.geometry.clone()).attributes.color;
      for(let i=0;i<c.count;i++){
-       if(c.getZ(i)>c.getX(i)*1.8&&c.getZ(i)>c.getY(i)*1.38)c.setXYZ(i,.53,.034,.024);
+       if(c.getZ(i)>c.getX(i)*1.8&&c.getZ(i)>c.getY(i)*1.38)c.setXYZ(i,dye.r,dye.g,dye.b);
      }
    });
    cache.set(id,group)
@@ -153,7 +155,7 @@ export class Valley{
   const ctx=shade.getContext('2d')!,gradient=ctx.createRadialGradient(32,32,0,32,32,32);
   gradient.addColorStop(0,'#fff');gradient.addColorStop(.54,'#ffffffad');gradient.addColorStop(1,'#ffffff00');
   ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64);
-  this.shadow=batch(scene,new T.CircleGeometry(.67,15).rotateX(-Math.PI*.5),huge?4100:670,new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,color:0x100d06,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),false);
+  this.shadow=batch(scene,new T.CircleGeometry(.67,15).rotateX(-Math.PI*.5),huge||sim.players?4100:670,new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,color:0x100d06,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),false);
   this.shadow.frustumCulled=false;
   scene.add(this.ghost,this.flag,this.plans.mesh,this.guide.mesh);this.ghost.visible=this.flag.visible=false;
   streamers(this.flag,0,0,0);
@@ -165,7 +167,8 @@ export class Valley{
   const v=this.view;v.tracking=-1;
   v.yaw=.344;v.angle=.72;v.townScale=townZoom;
   v.zoom=v.classic?townZoom:this.sim.age>1?44:38.65;
-  v.center(west.x+(v.classic?1.6:.52),west.z+3.51);
+  const start=this.sim.capital??west
+  v.center(start.x+(v.classic?1.6:.52),start.z+3.51);
   if(snap){v.target.copy(v.focus);v.distance=v.zoom;v.az=v.yaw;v.pitch=v.angle}
  }
  private renderScale=1;
@@ -243,14 +246,14 @@ export class Valley{
          })
        }
        if(Math.abs(g.x-s.x)<s.w/2&&Math.abs(g.z-s.z)<s.d/2){hit=s;best=.47}
-       const tall=(s.enemy?this.duel!.red.age:this.sim.age)>1;
+       const tall=(s.enemy?this.duel!.sideFor(s).age:this.sim.age)>1;
        const h=s.progress<1?1.55:({hall:8.7,dock:4.6,house:tall?4.77:3.4,mill:5.8,barracks:tall?4.86:3.56,market:3.6,academy:5.7,field:.48,lumber:tall?3.54:2.2,quarry:tall?3.54:2.1,palisade:2.1,watch:6.6,wall:3,gate:4,range:3.4,stable:3.4,smith:4.1,castle:8.2,workshop:4.1,monastery:5.3,monument:8.2} as any)[s.kind];
        check(s,h,s.w*.53,.19)
      }else if(s.kind==='tree')check(s,3.65*treeScale(s),1.1,.15);
      else check(s,s.kind==='deer'?1.55:.96,Math.max(.77,s.w*.64),.08)
    }
    for(const u of this.sim.active)check(u,mounted(u.role)?2.71:wheeled(u.role)?2.53:1.84,mounted(u.role)||wheeled(u.role)?.88:.53,-.21);
-   if(this.duel)for(const u of this.duel.red.active)if(this.duel.visible(u)){
+   if(this.duel)for(const u of this.duel.otherUnits.filter(u=>!u.shelter))if(this.duel.visible(u)){
      const radius=mounted(u.role)||wheeled(u.role)?1:.74;
      check(u,mounted(u.role)?2.71:wheeled(u.role)?2.53:1.84,radius,this.selected.size?-.38:-.21)
    }
@@ -330,7 +333,7 @@ export class Valley{
  }
  beforeStep(){
    for(const u of this.sim.units)this.saveMotion(u);
-   if(this.duel)for(const u of this.duel.red.units)this.saveMotion(u)
+   if(this.duel)for(const u of this.duel.otherUnits)this.saveMotion(u)
  }
  frame(t:number,dt:number,alpha=1,table?:TableViewport){
    const {view:v,sim,scene,sun}=this;
@@ -342,7 +345,7 @@ export class Valley{
      const mask=this.duel.sight;
      for(let i=0;i<mask.length;i++)im.data[4*i+3]=mask[i]===2?0:mask[i]===1?168:255;
      ctx.putImageData(im,0,0);this.mist.needsUpdate=true;this.fogRevision=this.duel.revision;
-     const live=new Set([...sim.units,...this.duel.red.units].map(u=>u.id));
+     const live=new Set([...sim.units,...this.duel.otherUnits].map(u=>u.id));
      for(const id of this.selected)if(!live.has(id))this.selected.delete(id);
      if(!live.has(v.tracking))v.tracking=-1;
    }
@@ -406,17 +409,17 @@ export class Valley{
        continue
      }
      if(g&&!table&&(!grand||s.building))g.visible=true;
-     const era=s.building?(s.enemy?this.duel!.red.age:sim.age):0;
+     const era=s.building?(s.enemy?this.duel!.sideFor(s).age:sim.age):0;
      if(s.building&&g&&(g.userData.level!==era||g.userData.kind!==s.kind)){
        scene.remove(g);g=undefined
      }
      if(!g){
-       g=factionModel(s.kind,era,s.enemy);g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
+       g=factionModel(s.kind,era,s.enemy,s.owner);g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
        g.rotation.y=s.building?s.rotation*Math.PI*.5:s.id*4.32;
        if(s.span!==undefined)g.scale.x=s.span/panelSize.w;
        if(s.building&&s.progress<1){
          const frame=siteFrame(s.kind as Kind);frame.name='works';
-         if(s.gateBase)frame.add(factionModel(s.gateBase.kind,era,s.enemy));
+         if(s.gateBase)frame.add(factionModel(s.gateBase.kind,era,s.enemy,s.owner));
          g.add(frame)
        }
        scene.add(g);this.objects.set(s.id,g);
@@ -433,7 +436,7 @@ export class Valley{
      }
      if(s.kind==='gate')g.getObjectByName('gateDoor')!.visible=!!s.locked&&s.progress===1;
      if(s.kind==='mill')g.getObjectByName('rotor')!.rotation.z=-sim.time*.56+.6;
-     if(s.kind==='field'&&s.progress===1)g.getObjectByName('crop')!.scale.y=s.ready?clamp(1-(s.ready-sim.time)/(s.enemy&&this.duel?this.duel.red:sim).fallow,.036,1):.61+.39*s.amount/s.max;
+     if(s.kind==='field'&&s.progress===1)g.getObjectByName('crop')!.scale.y=s.ready?clamp(1-(s.ready-sim.time)/(s.enemy&&this.duel?this.duel.sideFor(s):sim).fallow,.036,1):.61+.39*s.amount/s.max;
      if(s.kind==='fish'){
        g.position.y=.05+.055*Math.sin(sim.time*3.5+s.id);
        g.rotation.y=s.id+sim.time*.34;
@@ -460,7 +463,7 @@ export class Valley{
      if(dots.instanceColor)dots.instanceColor.needsUpdate=true
    }
    for(const s of [this.focus,this.hover])if(s&&'kind'in s&&s.kind==='tree'&&!s.removed)this.ring(s,.88,0xffe092);
-   const units=this.duel?[...sim.units,...this.duel.red.units]:sim.units;
+   const units=this.duel?[...sim.units,...this.duel.otherUnits]:sim.units;
    const uniformDistance=table?distance*.57:v.fixed?v.distance:0;
    this.crowd.begin(units.length,camera,table?2:this.quality,uniformDistance);
    const clock=Math.max(0,sim.time-(1-alpha)*.05),delta=Math.max(0,clock-this.lastTime);this.lastTime=clock;
@@ -499,7 +502,7 @@ export class Valley{
      if(delta>0)this.effects.visit(u,job,x,y,z,yaw,stride);
      const big=mounted(u.role)||wheeled(u.role);
      stamp(this.shadow,this.shadow.count++,x,y+.047,z,yaw,big?1.04:.78,1,big?1.96:.66);
-     if(u.enemy||this.selected.has(u.id)||this.hover===u)this.ring({x,z},big?1.1:.64,u.enemy?0xfa5340:this.selected.has(u.id)?0xffe392:0xe9f6f9)
+     if(u.enemy||this.selected.has(u.id)||this.hover===u)this.ring({x,z},big?1.1:.64,u.owner!==undefined?+colors[u.owner].replace("#","0x"):u.enemy?0xfa5340:this.selected.has(u.id)?0xffe392:0xe9f6f9)
    }
    this.fleet?.end();this.crowd.end();this.effects.end();
    for(const m of [this.rings,this.shadow]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
@@ -527,17 +530,17 @@ export class Valley{
    for(const s of this.sim.objects){
      if(s.removed||s.kind==='tree'||s.enemy&&(planned(s)||!this.duel?.visible(s)))continue;
      const r=s.building?s.w*(huge?.55:grand?.85:1.8):huge?1:grand?1.55:4;
-     c.fillStyle=s.enemy?'#ff5345':s.building?(s.progress<1?'#f5bd75':'#4aabff'):s.kind==='fish'?'#a4ffff':s.kind==='gold'?'#ffe639':s.kind==='rock'?'#ece4cf':'#e38154';
+     c.fillStyle=s.owner!==undefined?colors[s.owner]:s.enemy?'#ff5345':s.building?(s.progress<1?'#f5bd75':'#4aabff'):s.kind==='fish'?'#a4ffff':s.kind==='gold'?'#ffe639':s.kind==='rock'?'#ece4cf':'#e38154';
      c.fillRect(px(s.x)-r,px(s.z)-r,2*r,2*r);
      if(s.building){c.lineWidth=2;c.strokeStyle='#0f2f4b';c.strokeRect(px(s.x)-r,px(s.z)-r,2*r,2*r)}
    }
    if(this.duel&&this.mist){
      c.drawImage(this.mist.image,1,1,mapWidth,mapWidth,0,0,M,M);
      c.fillStyle='#ff6554';
-     for(const u of this.duel.red.active)if(this.duel.visible(u)){c.beginPath();c.arc(px(u.x),px(u.z),4,0,6.29);c.fill()}
+     for(const u of this.duel.otherUnits.filter(u=>!u.shelter))if(this.duel.visible(u)){c.fillStyle=u.owner===undefined?"#ff5345":colors[u.owner];c.beginPath();c.arc(px(u.x),px(u.z),4,0,6.29);c.fill()}
    }
    for(const u of this.sim.active){
-     c.fillStyle=this.selected.has(u.id)?'#fff5c1':'#86d0ff';c.beginPath();c.arc(px(u.x),px(u.z),4,0,6.29);c.fill()
+     c.fillStyle=this.selected.has(u.id)?'#fff5c1':u.owner!==undefined?colors[u.owner]:'#86d0ff';c.beginPath();c.arc(px(u.x),px(u.z),4,0,6.29);c.fill()
    }
    c.beginPath();for(const [x,z] of [[0,0],[1,0],[1,1],[0,1]]){
      const p=v.ground(x*innerWidth,z*innerHeight,true);c.lineTo(px(p.x),px(p.z))

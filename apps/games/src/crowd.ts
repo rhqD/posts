@@ -34,7 +34,11 @@ function fabric(texture:{value:T.DataTexture},detail:boolean){
     .replace('#include <begin_vertex>','vec3 transformed=posed;')
     .replace('#include <color_vertex>',`#include <color_vertex>
       local=position;surfaceType=joint.y;
-      if(actor.y>.5 && (abs(joint.y-4.)<.1 || (color.b>1.65*color.r && color.b>1.33*color.g)))vColor.rgb=vec3(.47,.041,.024);
+      if(actor.y>.5 && (abs(joint.y-4.)<.1 || (color.b>1.65*color.r && color.b>1.33*color.g)))vColor.rgb=actor.y<1.5?vec3(.47,.041,.024):
+       actor.y<2.5?vec3(.05,.28,.78):actor.y<3.5?vec3(.75,.06,.05):
+       actor.y<4.5?vec3(.05,.54,.18):actor.y<5.5?vec3(.86,.58,.08):
+       actor.y<6.5?vec3(.45,.19,.86):actor.y<7.5?vec3(.86,.26,.04):
+       actor.y<8.5?vec3(.03,.62,.68):vec3(.84,.18,.51);
       if(abs(joint.y-4.)<.1 && actor.y<.5)vColor.rgb=vec3(.026,.124,.36);
       vColor.rgb=mix(vColor.rgb,vec3(.96,.47,.15),actor.z*.49);`);
    s.fragmentShader=vary+'uniform sampler2D weather;\n'+s.fragmentShader
@@ -115,9 +119,9 @@ export class Crowd{
    let p=this.book.get(key);
    if(!p){
      const geo=figure(r,rank,tier,variant);
-     const attr=new T.InstancedBufferAttribute(new Float32Array(420*3),3).setUsage(T.DynamicDrawUsage);
+     const attr=new T.InstancedBufferAttribute(new Float32Array(1600*3),3).setUsage(T.DynamicDrawUsage);
      geo.setAttribute('actor',attr);
-     const mesh=batch(this.scene,geo,420,this.paints[+(tier>0)]);
+     const mesh=batch(this.scene,geo,1600,this.paints[+(tier>0)]);
      mesh.frustumCulled=false;mesh.count=0;mesh.customDepthMaterial=this.shadow;
      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
      p={mesh,attr,used:this.serial};this.book.set(key,p)
@@ -140,7 +144,7 @@ export class Crowd{
    const scale=wheeled(u.role)?1:1+.018*Math.sin(4.66*u.id);
    stamp(p.mesh,index,x,y+.016,z,yaw,scale);
    pose(this.texture.value.image.data as Float32Array,this.row,u.role,u.id,t,stride,speed,u,job,tier===2,x,z,yaw);
-   p.attr.setXYZ(index,this.row++,u.enemy?1:0,Math.max(0,1-(t-(u.flash??-1))*5));
+   p.attr.setXYZ(index,this.row++,u.owner!==undefined?u.owner+2:u.enemy?1:0,Math.max(0,1-(t-(u.flash??-1))*5));
    return true
  }
  end(){

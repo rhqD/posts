@@ -1,3 +1,5 @@
+import {RoomLink} from './room';
+declare const SITE_BUILD:boolean;
 import {colony,returnLink} from './colony';
 import * as T from 'three';
 import {terrain,greenery} from './terrain';
@@ -233,4 +235,4 @@ function main(){
  }
  reset('patrol',false);requestAnimationFrame(frame)
 }
-try{if(location.hash==='#drill'){main();returnLink()}else colony()}catch(e){fail('无法初始化 3D 场景。请检查 WebGL 2 与浏览器硬件加速设置。');console.error(e)}
+try{if(SITE_BUILD&&location.hash.startsWith('#online'))new RoomLink(colony);else if(location.hash==='#drill'){main();returnLink()}else colony()}catch(e){fail('无法初始化 3D 场景。请检查 WebGL 2 与浏览器硬件加速设置。');console.error(e)}

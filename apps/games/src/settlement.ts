@@ -56,7 +56,7 @@ export type Formation='square'|'line'|'column';
 export type Mode='move'|'advance'|'patrol'|'enter';
 export type Order=Point & {mode:Mode;site?:number};
 export interface Site extends Point{
- paid?:Goods[];struck?:number;pulse?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
+ paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
  gateBase?:{id:number,kind:Wall,hp:number};
  span?:number;locked?:boolean;durability?:number;level:number;upgrade?:Project & {role?:Role;topic?:string;toGate?:boolean};bonus?:Goods;
  id:number;kind:Source|Kind;building:boolean;w:number;d:number;amount:number;max:number;progress:number;rotation:number;
@@ -66,7 +66,7 @@ export interface Person extends Point{
  hpBonus?:number;boarding?:number;landPassengers?:boolean;leg?:boolean;
  voyage?:{from:number,to:number,z:number,depart:number};
  escort?:number;originMarket?:number;tradeHub?:number;rank?:number;shelter?:number;hold?:boolean;orders?:Order[];march?:Order;origin?:Point;chasing?:boolean;
- enemy?:boolean;damage?:number;command?:number;strike?:number;flash?:number;
+ owner?:number;team?:number;enemy?:boolean;damage?:number;command?:number;strike?:number;flash?:number;
  id:number;role:Role;angle:number;job:Job;target:number;resume:number;good:number;load:number;work:number;
  route:number[];destination:Point|null;moving:boolean;stride:number;rev:number
 }
@@ -158,6 +158,14 @@ function restoreForest(sites:Site[]){
 type Crossing={start:number;goal:number;grid:Uint8Array;segment:number[]};
 class Paths{
  private corridors:Crossing[]=[];
+ // Every team has its own gate permissions, with shared pathfinding buffers.
+ private teams=new Map<number,Uint8Array>();
+ configure(teams:number[]){
+   for(const team of new Set(teams))this.teams.set(team,new Uint8Array(K))
+ }
+ grid(key:boolean|number){
+   return typeof key==='number'?this.teams.get(key)!:key?this.redGrid:this.blocked
+ }
  private stamps=grand?new Uint32Array(K):undefined;
  private generation=0;
  redGrid=new Uint8Array(K);base=new Uint8Array(K);blocked=new Uint8Array(K);prev=new Int32Array(K);fifo=new Int32Array(K);rev=0;
@@ -216,7 +224,8 @@ class Paths{
  }
  buildings(sites:Site[]){
    this.corridors.length=0;this.rev++;
-   this.blocked.set(this.terrain);this.redGrid.set(this.terrain);
+   if(this.teams.size){for(const grid of this.teams.values())grid.set(this.terrain)}
+   else{this.blocked.set(this.terrain);this.redGrid.set(this.terrain)}
    for(const s of sites)if(s.building&&!s.removed&&!planned(s)&&s.kind!=='field')this.raster(s)
  }
  // New wall sections only add obstacles. Do not rebuild the entire forest grid per section.
@@ -225,11 +234,15 @@ class Paths{
  }
  private raster(s:Site){
    const plot=footprint(s),open=s.kind==='gate'&&s.progress===1&&!s.locked;
+   if(this.teams.size){
+     for(const [team,grid] of this.teams)if(!open||team!==s.team)stampPlot(grid,plot);
+     return
+   }
    if(!open||s.enemy)stampPlot(this.blocked,plot);
    if(!open||!s.enemy)stampPlot(this.redGrid,plot)
  }
- free(p:Point,red=false){
-   const grid=red?this.redGrid:this.blocked;
+ free(p:Point,red:boolean|number=false){
+   const grid=this.grid(red);
    const k=cell(p);
    if(!grid[k]&&!this.base[k])return k;
    if(islands&&bank(p.x,p.z)<-18)return -1;
@@ -250,7 +263,7 @@ class Paths{
  // clearance, when a building or tree elsewhere on the map changes.
  clearRoute(u:Person){
    if(!u.rev||!u.route?.length)return false;
-   const grid=u.enemy?this.redGrid:this.blocked;
+   const grid=this.grid(u.team??!!u.enemy);
    let k=cell(u);
    if(grid[k])return false;
    for(let i=u.route.length-1;i>=0;i--){
@@ -331,7 +344,7 @@ class Paths{
  // Selecting a buried trunk starts work on an exposed edge of the same
  // connected grove. Only a tree touching the previous row can be considered.
  woodline(u:Person,tree:Site){
-   const red=!!u.enemy;
+   const red=u.team??!!u.enemy;
    if(this.resourceSpot(tree,red,woodEdge)>=0)return tree;
    const seen=new Set([tree.id]),queue=[tree],span=2*treeHalf+1;
    let next:Site|undefined,best=Infinity;
@@ -352,8 +365,8 @@ class Paths{
    }
    return next
  }
- private resourceSpot(site:Site,red:boolean,edge:WorkEdge,from?:Point){
-   const center=cell(site),grid=red?this.redGrid:this.blocked;
+ private resourceSpot(site:Site,red:boolean|number,edge:WorkEdge,from?:Point){
+   const center=cell(site),grid=this.grid(red);
    let best=Infinity,spot=-1;
    for(const delta of edge.keys()){
      const k=center+delta;
@@ -367,21 +380,21 @@ class Paths{
  }
  // Exit at the first traversable work spot. A ring of blocked terrain cannot be jumped.
  path(u:Person,p:Point,site?:Site,people:Person[]=[]){
-   const start=this.free(u.voyage?{x:u.voyage.to,z:u.voyage.z}:u,!!u.enemy),goal=site?-1:this.free(p,!!u.enemy);
+   const start=this.free(u.voyage?{x:u.voyage.to,z:u.voyage.z}:u,u.team??!!u.enemy),goal=site?-1:this.free(p,u.team??!!u.enemy);
    if(start<0)return null;
    let found=-1,head=0,tail=1;
-   const prev=this.prev,queue=this.fifo,grid=u.enemy?this.redGrid:this.blocked;
+   const prev=this.prev,queue=this.fifo,grid=this.grid(u.team??!!u.enemy);
    if(!site)return this.journey(u,start,goal,grid);
    const plan=planned(site),edge=workEdges.get(site.kind),center=cell(site);
    if((site.kind==='sheep'||site.kind==='deer')&&this.terrain[center])return null;
    // Skip the full search for completely surrounded deposits.
    const distant=grand&&dist(u,p)>36;
-   const work=edge?this.resourceSpot(site,!!u.enemy,edge,distant?u:undefined):-1;
+   const work=edge?this.resourceSpot(site,u.team??!!u.enemy,edge,distant?u:undefined):-1;
    if(edge&&work<0)return null;
    if(distant){
      // A worker must reach the outside of the future wall, even on a long march.
      const a=wallAxes(site.rotation),side=((u.z-p.z)*a.x-(u.x-p.x)*a.z)<0?-1:1;
-     const target=edge?work:this.free(plan?{x:p.x-side*a.z,z:p.z+side*a.x}:p,!!u.enemy);
+     const target=edge?work:this.free(plan?{x:p.x-side*a.z,z:p.z+side*a.x}:p,u.team??!!u.enemy);
      const distance=gap({x:gx(target),z:gz(target)},site);
      if(target>=0&&(edge||distance<=.93&&(!plan||distance>.34))){
        const route=this.journey(u,start,target,grid);
@@ -471,6 +484,21 @@ export class Settlement{
  promotions:Partial<Record<Role,number>>={};
  enemy=false;
  rival?:Settlement;
+ owner?:number;team?:number;players?:Settlement[];capital?:Site;
+ owns(o:{owner?:number,enemy?:boolean}){
+   return this.owner===undefined?!!o.enemy===this.enemy:o.owner===this.owner
+ }
+ // A multiplayer map gets its own layout. Never edit the campaign's tree array.
+ resetStarts(points:Point[]){
+   this.units=[];
+   this.sites=this.sites.filter(s=>!s.building&&s.kind!=='sheep'&&!points.some(p=>Math.abs(p.x-s.x)<17&&Math.abs(p.z-s.z)<17));
+   this.treeLayout=[];
+   this.index=new SiteIndex();
+   for(const s of this.sites){
+     if(s.kind==='tree')s.treeIndex=this.treeLayout.push(trees[s.treeIndex])-1;
+     this.index.add(s)
+   }
+ }
  stock:Goods=[180,240,60,150];delivered:Goods=[0,0,0,0];time=0;
  treeLayout=trees;
  units:Person[]=[];sites:Site[]=[];paths:Paths;nextId=1;
@@ -586,7 +614,7 @@ export class Settlement{
      if(u.shelter||u.voyage||vessel(u.role))continue;
      // A pre-update save may put a villager between trunks. Do not walk
      // a straight, unchecked first segment from the old blocked position.
-     const k=this.paths.free(u,this.enemy);
+     const k=this.paths.free(u,this.team??this.enemy);
      if(k>=0&&cell(u)!==k){u.x=gx(k);u.z=gz(k);u.route=[]}
    }
  }
@@ -621,7 +649,7 @@ export class Settlement{
  get carry(){return capacityPerWorker(2+grade(this.learned,'haul'))}
  get fallow(){return this.learned.has('crop2')?12:20}
  workingOn(id:string){
-   return this.structures.find(b=>b.upgrade?.topic===id&&!b.removed&&!!b.enemy===this.enemy)
+   return this.structures.find(b=>b.upgrade?.topic===id&&!b.removed&&this.owns(b))
  }
  labFor(t:Topic,preferred?:Site){
    const score=(b:Site)=>(b.upgrade?100:0)+(b===preferred?-10:b.queue);
@@ -632,7 +660,7 @@ export class Settlement{
    if(this.workingOn(t.id))return '研究中';
    if(this.age<t.age)return '需进入'+ages[t.age];
    if(t.requires&&!this.learned.has(t.requires))return '先研究'+byId.get(t.requires)!.title;
-   if(!b||b.kind!==t.kind||!b.building||b.removed||!!b.enemy!==this.enemy||b.progress<1)return '需建成'+catalogue[t.kind].title;
+   if(!b||b.kind!==t.kind||!b.building||b.removed||!this.owns(b)||b.progress<1)return '需建成'+catalogue[t.kind].title;
    if(b.upgrade)return '建筑忙碌';
    if(t.kind==='smith'&&t.id.includes('Attack')&&this.researchAt('smith'))return '旧锻造项目研究中';
    return this.short(t.cost)
@@ -667,7 +695,7 @@ export class Settlement{
    return primary(r)?this.researchAt(trainer[r]):this.buildings.find(b=>b.upgrade?.role===r)
  }
  studyBlocker(b:Site,r:Role){
-   if(!b.building||b.kind!==trainer[r]||b.removed||b.progress<1||!!b.enemy!==this.enemy)return '需要对应建筑';
+   if(!b.building||b.kind!==trainer[r]||b.removed||b.progress<1||!this.owns(b))return '需要对应建筑';
    if(primary(r))return this.upgradeBlocker(b);
    const next=nextTier(r,this.rank(r));
    if(!next)return '进阶已完成';
@@ -713,25 +741,26 @@ export class Settlement{
  add(kind:Site['kind'],x:number,z:number,w:number,d:number,building=false){
    const src=resources[kind as Source];
    const s:Site={id:this.nextId++,kind,x,z,w,d,building,level:kind==='hall'?this.age:1,amount:src?.stock||0,max:src?.stock||0,progress:1,rotation:0,queue:0,training:0,ready:0,fallen:0,treeIndex:-1,removed:false};
-   if(building){if(this.enemy)s.enemy=true;this.applyResearch(s)}
+   if(building){if(this.owner!==undefined){s.owner=this.owner;s.team=this.team}if(this.enemy)s.enemy=true;this.applyResearch(s)}
    this.sites.push(s);this.index?.add(s);return s;
  }
  spawn(role:Role,x:number,z:number){
    const u:Person={id:this.nextId++,x,z,role,angle:.47,job:'idle',moving:false,target:0,resume:0,good:-1,load:0,work:0,route:[],destination:null,stride:0,rev:0};
+   if(this.owner!==undefined){u.owner=this.owner;u.team=this.team}
    if(this.enemy)u.enemy=true;
    this.promote(u);this.units.push(u);return u
  }
  private lookup(id:number){return this.index?this.index.byId.get(id):this.sites.find(s=>s.id===id)}
  site(id:number){const s=this.lookup(id);return s?.removed?undefined:s}
- get buildings(){return this.structures.filter(s=>s.building&&!s.removed&&!!s.enemy===this.enemy)}
+ get buildings(){return this.structures.filter(s=>s.building&&!s.removed&&this.owns(s))}
  get capacity(){return Math.min(200,this.buildings.reduce((n,s)=>n+(s.progress<1?0:housing(s.kind,s.level)),0))}
  get reserved(){return this.buildings.reduce((n,b)=>n+b.queue,0)}
  short(c:readonly number[]){const i=c.findIndex((a,i)=>a>this.stock[i]);return i<0?'':names[i]+'不足，还差 '+(c[i]-this.stock[i])}
  pay(c:readonly number[],factor=1){c.forEach((n,i)=>this.stock[i]-=Math.round(n*factor))}
- researchAt(kind:Site['kind']){return this.structures.find(s=>s.kind===kind&&!s.removed&&s.upgrade&&!s.upgrade.toGate&&!s.upgrade.role&&!s.upgrade.topic&&!!s.enemy===this.enemy)}
+ researchAt(kind:Site['kind']){return this.structures.find(s=>s.kind===kind&&!s.removed&&s.upgrade&&!s.upgrade.toGate&&!s.upgrade.role&&!s.upgrade.topic&&this.owns(s))}
  get advancing(){return this.researchAt('hall')}
  upgradeBlocker(s:Site){
-   if(!!s.enemy!==this.enemy||!s.building||s.progress<1||s.removed)return '请先完成建造';
+   if(!this.owns(s)||!s.building||s.progress<1||s.removed)return '请先完成建造';
    if(s.upgrade?.toGate)return '正在改建城门';
    if(s.upgrade?.topic)return '这座建筑正在研究科技';
    if(s.upgrade?.role)return '这座建筑正在研究其他兵种';
@@ -754,13 +783,13 @@ export class Settlement{
    return true
  }
  cancelUpgrade(s:Site){
-   if(!s.upgrade||!!s.enemy!==this.enemy)return false;
+   if(!s.upgrade||!this.owns(s))return false;
    this.pay(s.upgrade.cost,-1);
    delete s.upgrade;this.tell('已取消，物资已退回');
    return true
  }
  toggleGate(s:Site){
-   if(s.kind!=='gate'||s.removed||s.progress!==1||!!s.enemy!==this.enemy)return false;
+   if(s.kind!=='gate'||s.removed||s.progress!==1||!this.owns(s))return false;
    s.locked=!s.locked;
    this.paths.buildings(this.structures);
    if(s.locked)this.clearFootprint(s);
@@ -770,12 +799,12 @@ export class Settlement{
  // A unit can be standing on a plan or in a doorway as it closes. Move
  // occupants to the nearest free cell before revalidating their orders.
  private clearFootprint(s:Site){
-   for(const side of [this,this.rival]){
+   for(const side of this.players??[this,this.rival]){
      if(!side)continue;
-     const grid=side.enemy?this.paths.redGrid:this.paths.blocked;
+     const grid=this.paths.grid(side.team??side.enemy);
      for(const u of side.units){
        if(u.shelter||u.voyage||vessel(u.role)||dist(u,s)>4||!grid[cell(u)])continue;
-       const k=this.paths.free(u,side.enemy);
+       const k=this.paths.free(u,side.team??side.enemy);
        if(k>=0){u.x=gx(k);u.z=gz(k);u.rev=0}
      }
    }
@@ -821,7 +850,7 @@ export class Settlement{
    }
  }
  trade(s:Site,index:number,buy:boolean){
-   if(s.kind!=='market'||s.removed||s.progress<1||!!s.enemy!==this.enemy||![0,1,3].includes(index))return false;
+   if(s.kind!=='market'||s.removed||s.progress<1||!this.owns(s)||![0,1,3].includes(index))return false;
    const from=buy?2:index,to=buy?index:2;
    if(this.stock[from]<50){this.tell(names[from]+'不足 50');return false}
    const gain=exchangeRate(s.level);
@@ -838,7 +867,7 @@ export class Settlement{
    return role==='worker'?trainSeconds(b.kind,b.level):roles[role].time-2*this.rank(role)}
  recruit(b:Site,requested?:Role){
    const kind=requested||roster(b.kind);
-   if(!kind||trainer[kind]!==b.kind||this.age<roles[kind].age||b.progress<1||b.removed||!!b.enemy!==this.enemy)return false;
+   if(!kind||trainer[kind]!==b.kind||this.age<roles[kind].age||b.progress<1||b.removed||!this.owns(b))return false;
    const fee=this.fee(kind);
    const err=this.units.length+this.reserved>=this.capacity?'人口已满，先建住宅':b.queue>=5?'训练队列已满':this.short(fee);
    if(err){this.tell(err);return false}
@@ -846,7 +875,7 @@ export class Settlement{
    this.pay(fee);b.line.push(kind);if(b.kind==='dock')(b.paid??=[]).push(fee);b.queue++;return true
  }
  undoTraining(s:Site){
-   if(!s.queue||!!s.enemy!==this.enemy)return;
+   if(!s.queue||!this.owns(s))return;
    const role=s.line?.pop()||this.troop(s);this.pay(s.paid?.pop()||roles[role].cost,-1);
    if(!--s.queue)s.training=0;
    this.tell(s.kind==='dock'?'已取消一艘船，费用已退回':'已取消一名训练，费用已退回')
@@ -866,7 +895,7 @@ export class Settlement{
    let wall:Site|undefined,best=Infinity;
    if(Number.isFinite(i)&&Number.isFinite(j)&&Math.abs(p.x)<=boundary&&Math.abs(p.z)<=boundary){
      for(const s of this.nearby(p,4)){
-       if(s.removed||!!s.enemy!==this.enemy||!barrier(s.kind)||!s.building||Math.abs(s.x-p.x)>4||Math.abs(s.z-p.z)>4)continue;
+       if(s.removed||!this.owns(s)||!barrier(s.kind)||!s.building||Math.abs(s.x-p.x)>4||Math.abs(s.z-p.z)>4)continue;
        const d=dist(s,p);
        if(d>=best||!covers(footprint(s),i,j))continue;
        best=d;wall=s
@@ -911,7 +940,7 @@ export class Settlement{
      return !(barrier(k)&&barrier(s.kind))||panelsIntersect(x-s.x,z-s.z,rot,s.rotation,span,s.span)
    }))reason='与建筑或资源重叠';
    const inside=(u:Person)=>covers(plot,tile(u.x),tile(u.z));
-   if(!reason&&!barrier(k)&&(this.units.some(inside)||this.rival?.units.some(inside)))reason='请先移开这里的单位';
+   if(!reason&&!barrier(k)&&(this.players?this.players.some(p=>p.units.some(inside)):this.units.some(inside)||this.rival?.units.some(inside)))reason='请先移开这里的单位';
    return {x,z,w,d,plot,reason}
  }
  wallPlan(k:Wall,start:Point,end:Point,rotation:number,visible?:(p:Point)=>boolean){
@@ -942,7 +971,7 @@ export class Settlement{
    return this.construct(k,plan.sites,plan.rot,party,append)
  }
  private construct(k:Kind,sites:(Panel & {w:number,d:number})[],rot:number,party:Person[],append:boolean,wall?:Site){
-   const workers=party.filter(u=>builder(u.role)&&!u.shelter&&!!u.enemy===this.enemy);
+   const workers=party.filter(u=>builder(u.role)&&!u.shelter&&this.owns(u));
    if(!workers.length){this.tell('请先选择农民或营造师');return}
    // Reserve each footprint and price independently. Plans leave both grids open.
    const batch:Site[]=[];
@@ -977,11 +1006,11 @@ export class Settlement{
    return batch
  }
  cancel(b:Site){
-   if(!b.building||!!b.enemy!==this.enemy||b.removed||b.progress===1)return;
+   if(!b.building||!this.owns(b)||b.removed||b.progress===1)return;
    this.pay(catalogue[b.kind as Kind].cost,-1);
    if(b.gateBase){
      const original=this.lookup(b.gateBase.id);
-     if(original&&original.removed&&original.kind===b.gateBase.kind&&!!original.enemy===this.enemy){
+     if(original&&original.removed&&original.kind===b.gateBase.kind&&this.owns(original)){
        original.removed=false;this.applyResearch(original);
        original.damage=Math.floor((b.damage||0)*buildingHealth(original)/b.gateBase.hp)
      }
@@ -1037,7 +1066,7 @@ export class Settlement{
  board(group:Person[],boat:Person){
    if(boat.role!=='transport'||!this.units.includes(boat))return 0;
    if(boat.moving){this.tell('等运输船停靠后再登船');return 0}
-   const k=this.paths.free(boat,this.enemy);
+   const k=this.paths.free(boat,this.team??this.enemy);
    if(k<0||dist(boat,{x:gx(k),z:gz(k)})>4.75){this.tell('先让运输船驶近岸边');return 0}
    let n=0,left=10-this.garrison(boat).length;
    for(const u of group){
@@ -1048,7 +1077,7 @@ export class Settlement{
    this.tell(n?'正在登船 · '+n+' 人':'没有空位或无法登船');return n
  }
  unload(boat:Person){
-   const k=this.paths.free(boat,this.enemy);
+   const k=this.paths.free(boat,this.team??this.enemy);
    if(k<0||dist(boat,{x:gx(k),z:gz(k)})>4.75){this.tell('靠岸后才能卸载');return false}
    for(const u of this.garrison(boat)){
      u.x=gx(k);u.z=gz(k);delete u.shelter
@@ -1126,7 +1155,7 @@ export class Settlement{
  }
  collect(u:Person,s:Site){
    if(s.kind==='fish')return u.role==='fishing'&&this.fish(u,s);
-   if((u.role!=='worker'&&(u.role!=='porter'||!['tree','gold','rock'].includes(s.kind)))||!isSource(s)||s.building&&!!s.enemy!==this.enemy)return false;
+   if((u.role!=='worker'&&(u.role!=='porter'||!['tree','gold','rock'].includes(s.kind)))||!isSource(s)||s.building&&!this.owns(s))return false;
    const good=resources[s.kind as Source].good;
    if(u.load&&(u.good!==good||u.load>=this.capacityOf(u)))return this.deposit(u,s.id);
    const target=s.kind==='tree'?this.paths.woodline(u,s):s;
@@ -1147,7 +1176,7 @@ export class Settlement{
  }
  escort(group:Person[],leader:Person){
    if(!this.units.includes(leader)||leader.shelter||roles[leader.role].family==='support')return false;
-   const followers=group.filter(u=>roles[u.role].family==='support'&&!u.shelter&&!!u.enemy===this.enemy);
+   const followers=group.filter(u=>roles[u.role].family==='support'&&!u.shelter&&this.owns(u));
    for(const u of followers){this.resetOrders(u);u.escort=leader.id}
    return followers.length>0
  }
@@ -1156,7 +1185,7 @@ export class Settlement{
    for(const [i,u] of this.garrison(s).entries()){
      for(let j=0;j<32;j++){
        const a=(i+j)*Math.PI/6,r=1+Math.floor(j/12);
-       const k=this.paths.free({x:s.x+Math.sin(a)*(s.w/2+r),z:s.z+Math.cos(a)*(s.d/2+r)},this.enemy);
+       const k=this.paths.free({x:s.x+Math.sin(a)*(s.w/2+r),z:s.z+Math.cos(a)*(s.d/2+r)},this.team??this.enemy);
        if(k<0||j<31&&this.units.some(t=>!t.shelter&&sq(t.x-gx(k))+sq(t.z-gz(k))<.72))continue;
        u.x=gx(k);u.z=gz(k);delete u.shelter;break
      }
@@ -1185,9 +1214,20 @@ export class Settlement{
    }
    return true
  }
+ groupAction(op:'hold'|'stop'|'deposit'|'unload',g:Person[]){
+   for(const u of g){
+     if(op==='unload'){if(u.role==='transport')this.unload(u);continue}
+     if(op==='deposit'&&!u.load)continue
+     this.resetOrders(u)
+     if(op==='hold')u.hold=true
+     if(op==='deposit')this.deposit(u)
+   }
+ }
+ setRally(b:Site,p:Point){b.rally={x:p.x,z:p.z}}
+ setFormation(shape:Formation){this.formation=shape}
  orders(group:Person[],p:Point,s?:Site,mode:Mode='move',append=false){
-   group=group.filter(u=>!u.shelter&&!!u.enemy===this.enemy);
-   if(!group.length||s?.building&&!!s.enemy!==this.enemy)return 0;
+   group=group.filter(u=>!u.shelter&&this.owns(u));
+   if(!group.length||s?.building&&!this.owns(s))return 0;
    if(islands&&!s&&!group.some(u=>vessel(u.role))&&bank(p.x,p.z)<-3){this.tell('请右击目标岛的陆地，部队会自动乘船');return 0}
    const cols=this.formation==='column'?1:this.formation==='line'?Math.min(10,group.length):Math.ceil(Math.sqrt(group.length));
    const rows=Math.ceil(group.length/cols);
@@ -1210,7 +1250,7 @@ export class Settlement{
  }
  // Yield space at a shared destination without pushing units through a wall.
  private separate(){
-   const buckets=new Map<number,Person[]>(),grid=this.enemy?this.paths.redGrid:this.paths.blocked;
+   const buckets=new Map<number,Person[]>(),grid=this.paths.grid(this.team??this.enemy);
    for(const u of this.units){
      if(u.shelter||u.moving||u.voyage)continue;
      const boat=vessel(u.role),space=boat?3.4:1;
@@ -1275,7 +1315,7 @@ export class Settlement{
    for(let i=0;i<24;i++){
      const a=(i*.25+s.rotation*.5)*Math.PI,r=1.28+.4*Math.floor(i/8);
      const p={x:s.x+Math.sin(a)*(s.w/2+r),z:s.z+Math.cos(a)*(s.d/2+r)};
-     const k=this.paths.free(p,this.enemy);
+     const k=this.paths.free(p,this.team??this.enemy);
      if(k<0||this.units.some(u=>sq(u.x-gx(k))+sq(u.z-gz(k))<.76))continue;
      const u=this.spawn(role,gx(k),gz(k));
      s.queue--;s.line?.shift();s.training=0;
@@ -1287,8 +1327,8 @@ export class Settlement{
  }
  tick(dt:number){
    this.time+=dt;
-   for(const s of this.objects){
-     if(s.removed||!!s.enemy!==this.enemy)continue;
+   for(const s of this.players?this.structures:this.objects){
+     if(s.removed||!this.owns(s))continue;
      if(s.kind==='monument'&&s.progress===1){
        s.pulse=(s.pulse||0)+dt;
        if(s.pulse>=10){s.pulse-=10;const n=s.level===4?35:15;this.stock[2]+=n;this.income(s,2,n)}

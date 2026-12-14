@@ -1,6 +1,6 @@
 # 群雄之地 · 开发交接
 
-线上入口是 [games.renhanquan.com](https://games.renhanquan.com/)。维护版本在 `rhqD/posts` 的 `apps/games/`，与博客、`/home` 院景和家庭设备控制面分别构建、发布。游戏是单机静态站，支持自由建设和人机对战。进度保存在本机浏览器，尚无联机服务和跨设备同步。
+线上入口是 [games.renhanquan.com](https://games.renhanquan.com/)。维护版本在 `rhqD/posts` 的 `apps/games/`，与博客、`/home` 院景和家庭设备控制面分别构建、发布。自由建设和人机对战在本机运行并保存。多人对战使用独立的 WebSocket 服务，部署在现有 ECS 上。联机与单机存档隔离。接手联机任务先读[联机运维](联机运维.md)。
 
 先在仓库根目录运行 `git status -sb` 和 `git worktree list`，核对当前分支与 `origin/main`。有其他任务的未提交改动时保留现场，在基于最新主线的干净工作树里继续。只改游戏时，使用本目录的 npm 锁文件。根目录的 pnpm、Next.js、ESLint 和 `make publish` 都不负责游戏。
 
@@ -34,11 +34,12 @@ npm run preview
 | 兵种、时代、研究 | `roster.ts`、`progression.ts`、`technology.ts`、`ratings.ts`。菜单见 `scholar.ts`、`colony.ts` 与 `table-orders.ts` | 同类研究在同一阵营共享，现有及新建建筑都要生效。改数值后运行 `npm run reference`，检查并提交生成的 `兵种与科技.md` |
 | 地图、镜头和性能 | `scale.ts` 选图，`library.ts` 展示地图，`map.ts`、`geography.ts` 管布局。`view.ts`、`navigation.ts` 管相机，`atlas.ts` 管小地图，`terrain.ts`、`forest.ts`、`crowd.ts` 管绘制 | 保留缩放、斜视与自由视角，鼠标贴边不平移。大地图测相同分辨率、画质、人数下的平均 FPS 和 P95 帧耗时，60 FPS 是优化目标 |
 | Quest 3 | `quest.ts` 创建练习场。正式对局从 `colony.ts` 进入 `table.ts`。`table-pointer.ts` 处理射线，`table-orders.ts` 下令，`table-panel.ts` 和 `table-chart.ts` 绘制面板和小地图 | 练习、正式对局各进出 VR 一次，检查选择、下令、缩放、俯角、退出后继续游玩 |
+| 多人对战 | `game.ts` → `room.ts` → `match.ts`。桌面与 VR 经 `controls` 下令，`server/relay.py` 负责房间和指令排序。 | 保持所有玩家的固定步长与执行顺序一致。禁止按本地视角修改模拟状态。更新指令时检查服务端白名单和客户端归属判定。执行 `npm test`、服务测试和 `npm run test:online` |
 | 演武沙盘 | `/play.html#drill` 走 `game.ts` 的 `main`，由 `worker.ts` 和 `sim.ts` 独立模拟，统计在 `metrics.ts` | 这条路径的 Worker 和性能数字仅代表演武场景 |
 
 ## 地图和存档兼容
 
-- 网站用 `/play.html` 进入自由建设，加 `#duel` 切到人机对战。查询串放在片段之前，例如 [黑森林对战](https://games.renhanquan.com/play.html?map=forest#duel)。`?map=` 可选 `valley`（默认 4×4 区块）、`grand`（16×16）、`highland`、`forest`、`islands`（均为 32×32）。按 N 选图。
+- 单机网站用 `/play.html` 进入自由建设，加 `#duel` 切到人机对战。查询串放在片段之前，例如 [黑森林对战](https://games.renhanquan.com/play.html?map=forest#duel)。`?map=` 可选 `valley`（默认 4×4 区块）、`grand`（16×16）、`highland`、`forest`、`islands`（均为 32×32）。按 N 选图。
 - `scale.ts` 的 `storageKey` 按地图和模式分开保存。默认两份为 `river-crown.town.2` 和 `river-crown.duel.1`。`highland` 沿用 `huge` 前缀。网站、预览端口、局域网和离线文件的存档彼此独立。`/quest.html` 练习不写对局存档，俯角偏好单独保存。
 - `colony.ts` 在运行时约每 15 秒保存，隐藏页面和退出 VR 时也会保存。读取失败会停用保存以保护旧档。排查时在隔离的浏览器上下文重现，保留原始数据，避免清空用户存储或点击「重新开局」。
 - 每格边长为 0.5 个世界单位。树、金矿和石矿各占 5×5 格，浆果丛占 3×3 格。保留原始坐标和树木索引，`footprint` 将资源映射到最近的格心。模型在格内的偏移和缩放不改变占地。地块可部分重合，耗尽时需保留相邻资源仍占用的格子。

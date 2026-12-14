@@ -4,6 +4,8 @@
 
 以下命令从 `apps/games/` 执行。游戏与主站共用 Git 仓库，发布目标各自独立。推送 Git 只更新源码。根目录 `make deploy`、`make publish` 和 `scripts/deploy.sh` 面向主站。游戏发布不需要同步 Notion、院景模型或家庭网关。
 
+以下发布流程只更新游戏前端。多人服务位于 `battle.renhanquan.com`，与家庭网关共用现有 ECS。静态资源发布不会重启对局服务。协议变更、服务自检与回滚见[联机运维](联机运维.md)。
+
 ## 生产配置与已知事项
 
 2026-12-14 首次上线，对应 `main` 提交 [b08999e](https://github.com/rhqD/posts/commit/b08999e4cb6407e0669247a9e54beb1115f65731)。下表记录当时的有效配置，变更前核对线上实际值。
