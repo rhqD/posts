@@ -135,7 +135,7 @@ export class TablePointer{
        capsule(u,floor(u.x,u.z),chest(u)*1.63,Math.max(radius,Math.min(1.05,.025/scale)))
      }
    };
-   units(sim.units);if(duel)units(duel.red.units);
+   units(sim.units);if(duel)units(duel.otherUnits);
    const reach=Math.min(55,14/Math.max(.25,-r.direction.y));
    for(const s of sim.nearby(v,reach)){
      if(s.removed||Math.abs(s.x-v.x)>reach||Math.abs(s.z-v.z)>reach)continue;

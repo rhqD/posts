@@ -1,3 +1,4 @@
+import {colors} from './match';
 import * as T from 'three';
 import {planned} from './walls';
 import {drawRally} from './rally';
@@ -79,12 +80,12 @@ export class TableChart{
      if(u.shelter||u.enemy&&!duel?.visible(u))return;
      const picked=!u.enemy&&selected.has(u.id);
      c.beginPath();c.arc(pixel(u.x),pixel(u.z),picked?7:4.7,0,Math.PI*2);
-     c.fillStyle=u.enemy?'#ff6954':picked?'#ffdd64':'#77e4ff';
+     c.fillStyle=u.owner!==undefined?colors[u.owner]:u.enemy?'#ff6954':picked?'#ffdd64':'#77e4ff';
      c.strokeStyle='#142129';c.lineWidth=2.2;c.fill();c.stroke()
    };
    const scout=sim.units.find(u=>selected.has(u.id)&&!u.shelter&&u.route.length>0);
    if(scout)this.route(scout);
-   if(duel)for(const u of duel.red.units)unit(u);
+   if(duel)for(const u of duel.otherUnits)unit(u);
    for(const u of sim.units)if(!selected.has(u.id))unit(u);
    for(const u of sim.units)if(selected.has(u.id))unit(u);
  }
@@ -111,7 +112,7 @@ export class TableChart{
        c.fillRect(x-dot/2,z-dot/2,dot,dot);continue
      }
      const r=s.kind==='hall'?11:s.kind==='castle'?9:5;
-     c.fillStyle=s.enemy?'#e64e38':'#2689db';c.strokeStyle=s.kind==='hall'?'#ffe4a1':'#102b3a';
+     c.fillStyle=s.owner!==undefined?colors[s.owner]:s.enemy?'#e64e38':'#2689db';c.strokeStyle=s.kind==='hall'?'#ffe4a1':'#102b3a';
      c.lineWidth=s.kind==='hall'?3:1.7;
      c.fillRect(x-r,z-r,2*r,2*r);c.strokeRect(x-r,z-r,2*r,2*r);
      if(s.kind==='hall'){c.fillStyle='#fff4d4';c.fillRect(x-4,z-4,8,8)}

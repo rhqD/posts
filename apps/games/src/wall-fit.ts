@@ -42,7 +42,7 @@ export function fitWoodlines(start:Point,end:Point,line:ReturnType<typeof wallLi
  for(const p of line.points){
    for(const s of town.nearby(p,8)){
      if(s.removed||Math.abs(p.x-s.x)>8||Math.abs(p.z-s.z)>8||seen.has(s.id))continue;
-     if(s.kind!=='tree'&&(!barrier(s.kind)||!!s.enemy!==town.enemy))continue;
+     if(s.kind!=='tree'&&(!barrier(s.kind)||!town.owns(s)))continue;
      seen.add(s.id);
      if(visible&&!visible(s))continue;
      const b=contact(s,start,axis);

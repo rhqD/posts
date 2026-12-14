@@ -1,3 +1,4 @@
+import {colors} from './match';
 import {Valley} from './valley';
 import {ferries,spine} from './geography';
 import {islands,forestMap,west,region,gridWidth,huge,chunks,boundary} from './scale';
@@ -10,7 +11,7 @@ export function atlas(land:Valley,toggle:()=>void){
  el('mapLink').parentElement!.insertAdjacentHTML('afterbegin',`<button id="atlasToggle" class="plate">${region} · 全图　M</button>`);
  el('hud').insertAdjacentHTML('beforeend',`
   <section id="atlas"><canvas id="positions"></canvas>
-    <div class="atlasName"><small>群 雄 之 地　 ◆　 ${land.duel?'人机对战':'自由建设'}</small>
+    <div class="atlasName"><small>群 雄 之 地　 ◆　 ${land.sim.players?'多人对战':land.duel?'人机对战':'自由建设'}</small>
     <h2>${region}</h2><div class="atlasScale">${boundary*2} × ${boundary*2}　<span>${chunks} × ${chunks} 区块</span></div>
       <button class="plate" id="atlasMaps">选择地图　N</button>
       ${islands?'<p>右击目标岛，部队会自动乘船</p>':forestMap?'<p>守住林口，也可伐木开路</p>':''}</div>
@@ -24,10 +25,10 @@ export function atlas(land:Valley,toggle:()=>void){
   </section>`);
  el('atlasToggle').onclick=el('atlasHome').onclick=toggle;
  const places:[number,number,string][]=islands?[
-   [west.x,west.z,'西境主城'],[-225,-83,'白 帆 岬'],[0,-158,'北 礁 岛'],[0,0,'金 潮 岛'],[0,158,'南 礁 岛'],[225,83,'椰 风 湾']
+   [(land.sim.capital??west).x,(land.sim.capital??west).z,'我方主城'],[-225,-83,'白 帆 岬'],[0,-158,'北 礁 岛'],[0,0,'金 潮 岛'],[0,158,'南 礁 岛'],[225,83,'椰 风 湾']
  ]:forestMap?[
-   [west.x,west.z,'西境主城'],[-247,-208,'灰 雁 湖'],[247,208,'苔 镜 湖'],[spine(-202),-202,'北 松 隘'],[0,0,'鹿 鸣 关'],[spine(202),202,'南 杉 口'],[-237,-28,'暮 影 林'],[237,28,'银 枞 林']
- ]:huge?[[west.x,west.z,'西境主城'],[-244,-272,'霜 松 岭'],[-234,-182,'苍镜湖'],[-310,62,'鹭泽'],[-132,284,'绿湾'],[river(-34),-34,'长 川 渡'],[190,-193,'金 风 原'],[232,124,'琥珀湖'],[191,307,'赤 岩 丘 陵'],[146,-292,'雁归湖']]:[[west.x,west.z,'西境主城'],[-122,-136,'霜 松 岭'],[-117,-91,'苍镜湖'],[river(-17),-17,'长 河 渡'],[102,-88,'金 风 原'],[116,62,'琥珀湖'],[-66,142,'绿湾'],[82,140,'赤 岩 丘 陵']];
+   [(land.sim.capital??west).x,(land.sim.capital??west).z,'我方主城'],[-247,-208,'灰 雁 湖'],[247,208,'苔 镜 湖'],[spine(-202),-202,'北 松 隘'],[0,0,'鹿 鸣 关'],[spine(202),202,'南 杉 口'],[-237,-28,'暮 影 林'],[237,28,'银 枞 林']
+ ]:huge?[[(land.sim.capital??west).x,(land.sim.capital??west).z,'我方主城'],[-244,-272,'霜 松 岭'],[-234,-182,'苍镜湖'],[-310,62,'鹭泽'],[-132,284,'绿湾'],[river(-34),-34,'长 川 渡'],[190,-193,'金 风 原'],[232,124,'琥珀湖'],[191,307,'赤 岩 丘 陵'],[146,-292,'雁归湖']]:[[(land.sim.capital??west).x,(land.sim.capital??west).z,'我方主城'],[-122,-136,'霜 松 岭'],[-117,-91,'苍镜湖'],[river(-17),-17,'长 河 渡'],[102,-88,'金 风 原'],[116,62,'琥珀湖'],[-66,142,'绿湾'],[82,140,'赤 岩 丘 陵']];
  const markers=places.map(([x,z,text],i)=>{
    const node=document.createElement('div');node.className=i?'place':'place seat';node.textContent=text;
    el('atlas').append(node);return {x,z,node}
@@ -60,10 +61,10 @@ export function atlas(land:Valley,toggle:()=>void){
      ctx.lineWidth=2;ctx.strokeStyle='#ffebad';ctx.setLineDash([6,5]);ctx.stroke();ctx.setLineDash([])
    }
    ctx.lineWidth=1.5;ctx.strokeStyle='#09233b';
-   for(const u of land.duel?[...land.duel.red.active,...own]:own){
+   for(const u of land.duel?[...land.duel.otherUnits.filter(u=>!u.shelter),...own]:own){
      if(u.enemy&&!land.duel?.visible(u))continue;
      const p=land.point(u),selected=land.selected.has(u.id);
-     ctx.fillStyle=u.enemy?'#ff563f':selected?'#ffeb88':'#7fd6ff';
+     ctx.fillStyle=u.owner!==undefined?colors[u.owner]:u.enemy?'#ff563f':selected?'#ffeb88':'#7fd6ff';
      ctx.beginPath();ctx.arc(p.x,p.z,selected?3.6:2.9,0,Math.PI*2);ctx.fill();ctx.stroke()
    }
  }

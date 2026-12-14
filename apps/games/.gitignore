@@ -4,3 +4,4 @@ node_modules
 /群雄之地*.html
 /dist
 /ossutil_output
+/server/__pycache__/

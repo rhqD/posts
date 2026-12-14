@@ -14,7 +14,8 @@
     "prequest": "npm run build:offline",
     "quest": "node quest-server.mjs",
     "test:quest": "node tests/quest-browser.mjs",
-    "test": "node tests/simulation.mjs && node tests/settlement.mjs && node tests/ages.mjs && node tests/duel.mjs && node tests/military.mjs && node tests/land.mjs && node tests/motion.mjs && node tests/research.mjs && node tests/grand.mjs && node tests/grand.mjs --huge && node tests/maps.mjs && node tests/harbor.mjs",
+    "test": "node tests/simulation.mjs && node tests/settlement.mjs && node tests/ages.mjs && node tests/duel.mjs && node tests/military.mjs && node tests/land.mjs && node tests/motion.mjs && node tests/research.mjs && node tests/grand.mjs && node tests/grand.mjs --huge && node tests/maps.mjs && node tests/harbor.mjs && node tests/match.mjs",
+    "test:online": "node tests/room-browser.mjs && node tests/eight-browser.mjs",
     "test:browser": "node tests/commands-browser.mjs && node tests/navigation-browser.mjs && node tests/restore-camera.mjs && node tests/ages-browser.mjs && node tests/duel-browser.mjs && node tests/military-browser.mjs && node tests/land-browser.mjs && node tests/motion-browser.mjs && node tests/research-browser.mjs && node tests/grand-browser.mjs && node tests/grand-browser.mjs --huge && node tests/huge-battle-browser.mjs && node tests/maps-browser.mjs && node tests/harbor-browser.mjs && node tests/shore-browser.mjs",
     "test:visuals": "node tests/visuals.mjs",
     "reference": "node reference.mjs"

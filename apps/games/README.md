@@ -1,9 +1,10 @@
 # 群雄之地 · River Crown
 
-独立静态应用，域名为 [games.renhanquan.com](https://games.renhanquan.com/)。入口、依赖、存档、打包和发布均在游戏应用内管理。主站的 Next.js 构建与发布不会包含这个目录。
+独立游戏应用，域名为 [games.renhanquan.com](https://games.renhanquan.com/)。入口、依赖、存档、打包和发布均在游戏应用内管理。主站的 Next.js 构建与发布不会包含这个目录。
 
 - `/` 为主菜单，展示游戏实景和操作指南。打开主菜单不会启动 WebGL。
 - `/play.html` 为自由建设，`/play.html#duel` 为人机对战。按 N 换地图，或通过 `?map=forest`、`?map=islands` 等参数直接进入。
+- [多人对战](https://games.renhanquan.com/play.html?map=grand#online)支持 2 至 8 个席位，房主可组队或添加电脑。浏览器运行模拟，现有 ECS 转发指令。环境搭建与部署见[联机运维](联机运维.md)。
 - `/quest.html` 为独立练习场。Quest 浏览器中也可以从正式对局进入 VR。
 
 [玩法说明](玩法说明.md) · [手柄与 WebXR](Quest3使用说明.md) · [兵种与科技](兵种与科技.md)

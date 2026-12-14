@@ -1,0 +1,35 @@
+limit_conn_zone $binary_remote_addr zone=river_clients:1m;
+limit_conn_zone $server_name zone=river_total:1m;
+limit_req_zone $binary_remote_addr zone=river_joins:1m rate=4r/s;
+
+server {
+    listen 443 ssl;
+    server_name battle.renhanquan.com;
+    ssl_certificate /etc/ssl/renhanquan/fullchain.pem;
+    ssl_certificate_key /etc/ssl/renhanquan/key.pem;
+    access_log off;
+
+    location = /play {
+        limit_req zone=river_joins burst=20 nodelay;
+        limit_conn river_clients 24;
+        limit_conn river_total 64;
+        proxy_pass http://127.0.0.1:8791;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Cookie "";
+        proxy_set_header Authorization "";
+        proxy_buffering off;
+        proxy_read_timeout 60s;
+    }
+
+    location = /healthz {
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_pass http://127.0.0.1:8791;
+        proxy_pass_request_headers off;
+    }
+
+    location / { return 404; }
+}

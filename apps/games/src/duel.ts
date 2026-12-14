@@ -44,7 +44,12 @@ export class Duel{
  nextRaid=240;raid=0;nextPlan=0;nextFight=0;lastWarning=-30;
  sight=new Uint8Array(span*span);revision=0;
  private lit:number[]=[];
- constructor(public blue:Settlement,saved?:string,readonly practice=false){
+ get otherUnits(){return this.red.units}
+ get otherBuildings(){return this.red.buildings}
+ sideFor(t:Target){return t.owner!==undefined?this.blue.players![t.owner]:t.enemy?this.red:this.blue}
+ ally(t:Target){return t.team!==undefined&&t.team===this.blue.team&&t.owner!==this.blue.owner}
+ constructor(public blue:Settlement,saved?:string,readonly practice=false,network=false){
+   if(network){this.red=blue;return}
    const red=this.red=new Settlement(saved,blue);
    if(practice){
      this.sight.fill(2);this.nextPlan=Infinity;
@@ -85,24 +90,24 @@ export class Duel{
  }
  visible(p:Point){return this.sight[cell(p.x,p.z)]===2}
  known(p:Point){return !!this.sight[cell(p.x,p.z)]}
- private reveal(){
-   const map=this.sight;
-   for(const i of this.lit)map[i]=1;
-   this.lit.length=0;
-   for(const p of [...this.blue.active,...this.blue.buildings]){
+ protected reveal(sides=[this.blue],map=this.sight,lit=this.lit){
+   for(const i of lit)map[i]=1;
+   lit.length=0;
+   for(const side of sides)for(const p of [...side.active,...side.buildings]){
      if('kind'in p&&planned(p))continue;
-     const extra='kind'in p&&p.progress===1&&(p.kind==='watch'||p.kind==='castle')&&this.blue.learned.has('watch1')?3:0;
-     const r=extra+('kind'in p?grade(this.blue.learned,'sight')*3:0)+('kind'in p?p.kind==='hall'?17:p.kind==='watch'&&p.progress===1?13+2*p.level:p.kind==='castle'?14:8:p.role==='scout'?15:p.role==='tower'?17:p.role==='colossus'?8:9);
+     const extra='kind'in p&&p.progress===1&&(p.kind==='watch'||p.kind==='castle')&&side.learned.has('watch1')?3:0;
+     const r=extra+('kind'in p?grade(side.learned,'sight')*3:0)+('kind'in p?p.kind==='hall'?17:p.kind==='watch'&&p.progress===1?13+2*p.level:p.kind==='castle'?14:8:p.role==='scout'?15:p.role==='tower'?17:p.role==='colossus'?8:9);
      for(let z=Math.max(-span/2,Math.floor(p.z-r));z<=Math.min(span/2-1,p.z+r);z++)
       for(let x=Math.max(-span/2,Math.floor(p.x-r));x<=Math.min(span/2-1,p.x+r);x++)
        if((x+.5-p.x)**2+(z+.5-p.z)**2<=r*r){
          const idx=cell(x,z);
-         if(map[idx]!==2){map[idx]=2;this.lit.push(idx)}
+         if(map[idx]!==2){map[idx]=2;lit.push(idx)}
        }
    }
    this.revision++
  }
  attackBlocker(group:Person[],target:Target){
+   if(this.ally(target))return '友方不可攻击';
    if(!target.enemy||!this.visible(target)||hasFallen(target))return '目标不可攻击';
    if('role' in target&&target.voyage)return '渡船靠岸后才可交战';
    return group.some(canAttack)?'':'请选择可作战的部队'
@@ -246,6 +251,7 @@ export class Duel{
    }
  }
  private hurt(side:Settlement,opponent:Settlement,t:Target,amount:number,ranged=true){
+   if(side.players)opponent=this.sideFor(t);
    if('role'in t){
      let protection=0;
      for(const v of opponent.units)if(v.role==='cantor'&&!v.shelter&&!v.voyage&&!hasFallen(v)&&dist(v,t)<=roles.cantor.reach)
@@ -259,13 +265,33 @@ export class Duel{
    if('kind'in t&&hasFallen(t)){
      t.removed=true;t.queue=0;delete t.upgrade;
      side.paths.buildings(side.structures);opponent.release(t);
-     if(t===opponent.sites[0]||t===this.redHall)this.winner=side.enemy?'red':'blue'
+     if(!side.players&&(t===opponent.sites[0]||t===this.redHall))this.winner=side.enemy?'red':'blue'
    }
  }
- private combat(side:Settlement,opponent:Settlement){
+ protected combat(side:Settlement,opponent:Settlement,foes=[opponent],seen=(t:Target)=>side.enemy||this.visible(t)){
    // Passengers stay visible to scouts but only engage after landing.
-   const allies=side.active.filter(u=>!u.voyage),enemies=opponent.active.filter(u=>!u.voyage);
-   const targets:Target[]=[...enemies,...opponent.buildings.filter(b=>!planned(b))];
+   const allies=side.active.filter(u=>!u.voyage),enemies=foes.flatMap(p=>p.active.filter(u=>!u.voyage));
+   const buildings=foes.flatMap(p=>p.buildings.filter(b=>!planned(b)));
+   const targets:Target[]=[...enemies,...buildings];
+   const byId=new Map(targets.map(t=>[t.id,t]));
+   // Preserve unit order for equal distances. Large buildings can straddle bins.
+   const bins=new Map<number,number[]>();
+   for(let i=0;i<enemies.length;i++){
+     const u=enemies[i],key=Math.floor(u.x/8)+4096*Math.floor(u.z/8);
+     if(!bins.has(key))bins.set(key,[]);
+     bins.get(key)!.push(i)
+   }
+   const nearby=(u:Person,r:number)=>{
+     if(enemies.length<36)return targets;
+     const hits:number[]=[];
+     for(let i=Math.floor((u.x-r)/8);i<=Math.floor((u.x+r)/8);i++)
+       for(let j=Math.floor((u.z-r)/8);j<=Math.floor((u.z+r)/8);j++){
+         const bucket=bins.get(i+4096*j);
+         if(bucket)hits.push(...bucket)
+       }
+     if(!hits.length)return buildings;
+     return [...hits.sort((a,b)=>a-b).map(i=>enemies[i]),...buildings]
+   };
    for(const s of side.buildings){
      if(s.progress<1||!['watch','castle','hall'].includes(s.kind))continue;
      const n=side.garrison(s).length;
@@ -273,7 +299,7 @@ export class Duel{
      let nearest=s.kind==='castle'?8:s.kind==='watch'?5+s.level:5,foe:Person|undefined;
      for(const u of enemies){
        const d=gap(u,s);
-       if(!hasFallen(u)&&d<nearest){nearest=d;foe=u}
+       if(!hasFallen(u)&&d<nearest&&(!side.players||seen(u))){nearest=d;foe=u}
      }
      if(foe){s.pulse=side.time;this.hurt(side,opponent,foe,(s.kind==='castle'?15:5)+(side.learned.has('watch2')?4:2)*n+2*(s.level-1))}
    }
@@ -290,14 +316,15 @@ export class Duel{
        }
        continue
      }
-     let target=targets.find(t=>t.id===u.command&&!hasFallen(t));
-     if(u.command&&(!target||!side.enemy&&!this.visible(target))){delete u.command;target=undefined}
+     let target=u.command?byId.get(u.command):undefined;
+     if(target&&hasFallen(target))target=undefined;
+     if(u.command&&(!target||!seen(target))){delete u.command;target=undefined}
      if(!u.command&&!u.march&&!u.chasing&&u.job==='move')continue;
      const range=reach(side,u.role);
      let nearest=Math.max(7.4,range+1.1);
-     if(!target||u.enemy){
-       for(const t of targets){
-         if(hasFallen(t)||!side.enemy&&!this.visible(t))continue;
+     if(!target||!side.players&&u.enemy){
+       for(const t of nearby(u,nearest)){
+         if(hasFallen(t)||!seen(t))continue;
          const d=distance(u,t);
          if(u.hold&&d>range)continue;
          const score=d+('kind'in t?1:t.role==='worker'?.5:0);
@@ -318,7 +345,7 @@ export class Duel{
          const goal='kind'in target?target:{x:target.x,z:target.z};
          if(!side.task(u,'move',goal)){
            // An enclosed objective can be unreachable until the boundary falls.
-           if(u.enemy){
+           if(!side.players&&u.enemy){
              const wall=opponent.buildings.filter(b=>barrier(b.kind)&&!planned(b)).sort((a,b)=>gap(u,a)-gap(u,b))[0];
              if(wall)u.command=wall.id
            }else delete u.command;
@@ -341,9 +368,11 @@ export class Duel{
      }
      if(this.winner)return
    }
-   for(const boat of opponent.units)if(boat.role==='transport'&&hasFallen(boat))
+   for(const opponent of foes){
+    for(const boat of opponent.units)if(boat.role==='transport'&&hasFallen(boat))
      for(const passenger of opponent.garrison(boat))passenger.damage=maximum(passenger);
-   opponent.units=opponent.units.filter(u=>!hasFallen(u))
+    opponent.units=opponent.units.filter(u=>!hasFallen(u))
+   }
  }
  get redHall(){return this.blue.structures.find(s=>s.enemy&&s.kind==='hall')!}
  tick(dt:number){
