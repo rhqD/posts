@@ -29,6 +29,12 @@ try{
  await page.goto(url);await loaded();
  await page.click('[data-cmd=tab][data-i="2"]');
  await page.click('[data-kind=palisade]');
+ await mouse.move(968,398);
+ await page.waitForTimeout(280);
+ assert.match(await page.innerText('#cursorInfo'),/木墙 · 7×3 格 · 8 木材/);
+ await key('r');await page.waitForTimeout(250);
+ assert.match(await page.innerText('#cursorInfo'),/木墙 · 3×7 格 · 8 木材/);
+ await key('r');
  const drag=async()=>{
    await mouse.move(781,304);await mouse.down();await mouse.move(968,398,{steps:10});
    await page.waitForTimeout(240);

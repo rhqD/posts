@@ -9,7 +9,7 @@ a.stock=[2000,2000,2000,2000];a.age=4;a.sites[0].level=4;
 for(const s of a.sites)if(!s.building&&s.x<-4&&s.x>-40&&s.z>8&&s.z<38&&s.kind!=='berry')s.removed=true;
 for(const [i,k] of ['guard','guard','elite','elite','ranger','ranger','healer','siege','scout'].entries())a.spawn(k,-26+1.63*i,30);
 add(a,'barracks',-37,37);add(a,'smith',-35,22);
-for(const [k,x,z] of [['castle',-12,16],['monastery',-29,21],['range',-28,35],['stable',-12,24],['workshop',-21,35],['wall',-15,34],['gate',-12,34],['wall',-9,34],['watch',-34,32],['monument',-22,13],['house',-37,28],['house',-31,15]]){
+for(const [k,x,z] of [['castle',-12,16],['monastery',-29,21],['range',-28,35],['stable',-12,24],['workshop',-21,35],['wall',-15,34],['gate',-12,34],['wall',-9,34],['watch',-34,32],['monument',-22,13],['house',-36.5,28],['house',-31,15]]){
  assert.equal(a.placement(k,x,z,0).reason,'',k);add(a,k,x,z);
 }
 import {createRequire} from 'node:module';

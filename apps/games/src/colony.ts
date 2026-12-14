@@ -1,5 +1,6 @@
 import {Settlement,Site,Person,Kind,Role,Source,Point,names,catalogue,resources,roles,label,isSource,dist,Formation,Mode,roster,slots,trainer} from './settlement';
-import {isWall,planned,snap} from './walls';
+import {isWall,planned} from './walls';
+import {snap} from './plots';
 import {channels} from './water';
 import {Table,Place} from './table';
 import {vessel,primary,bonusAgainst,groups,allRoles,available,civilian,builder,mounted,wheeled,roleTitle,tierNames,rankNames,tierAge,nextTier,effect,Family} from './roster';
@@ -909,9 +910,11 @@ export function colony(){
          (plan.reason?(count?' · 跳过 '+(plan.points.length-count)+' 段，':'')+plan.reason:'');
        cursor.style.color=plan.reason?'#ffb090':'#b9e7b6';return
      }
-     const reason=duel&&!duel.visible(position)?'需在己方视野内建造':sim.placement(active,position.x,position.z,rot).reason;
-     land.hover=undefined;land.preview(active,position,rot,!reason);cursor.hidden=false;
-     cursor.textContent=reason||catalogue[active].title+' · '+textCost(catalogue[active].cost);
+     const {plot,reason:issue}=sim.placement(active,position.x,position.z,rot);
+     const reason=duel&&!duel.visible(position)?'需在己方视野内建造':issue;
+     land.hover=undefined;land.preview(active,position,rot,!reason,plot);cursor.hidden=false;
+     const size=(plot.right-plot.left+1)+'×'+(plot.bottom-plot.top+1)+' 格';
+     cursor.textContent=reason||catalogue[active].title+' · '+size+' · '+textCost(catalogue[active].cost);
      cursor.style.color=reason?'#ffb090':'#b9e7b6'
    }else{
      const o=land.hover=land.hit(x,z);cursor.hidden=!o;cursor.style.color='#ffe3ae';

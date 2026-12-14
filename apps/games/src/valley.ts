@@ -8,6 +8,8 @@ import {vessel,mounted,wheeled,rankNames,Role} from './roster';
 import {maxAge} from './progression';
 import {Duel,span} from './duel';
 import {barrier,planned} from './walls';
+import {PlotGuide} from './plot-guide';
+import type {Plot} from './plots';
 import {WallMarks} from './wall-mark';
 import {drawRally} from './rally';
 import {estate,siteFrame,streamers} from './estates';
@@ -121,6 +123,7 @@ export class Valley{
  private readonly flag=new T.Group();
  get rally(){const s=this.focus;return s?.building&&!s.removed&&!s.enemy&&s.progress===1?s.rally:undefined}
  private readonly plans=new WallMarks();
+ private readonly guide=new PlotGuide();
  private readonly stroke=new WallMarks(this.plans.mesh.material);
  ghostColor=new T.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false});
  tempM=new T.Matrix4();selected=new Set<number>();focus?:Site;hover?:Entity;
@@ -152,7 +155,7 @@ export class Valley{
   ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64);
   this.shadow=batch(scene,new T.CircleGeometry(.67,15).rotateX(-Math.PI*.5),huge?4100:670,new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,color:0x100d06,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),false);
   this.shadow.frustumCulled=false;
-  scene.add(this.ghost,this.flag,this.plans.mesh);this.ghost.visible=this.flag.visible=false;
+  scene.add(this.ghost,this.flag,this.plans.mesh,this.guide.mesh);this.ghost.visible=this.flag.visible=false;
   streamers(this.flag,0,0,0);
   this.flag.name='rally';this.flag.traverse(o=>{o.castShadow=false});
   this.resize();
@@ -270,10 +273,12 @@ export class Valley{
    this.stroke.end()
  }
  previewWall(plan:ReturnType<Settlement['wallPlan']>){
+   this.guide.show(this.sim,this.duel,plan.points[plan.points.length-1],plan.plots,plan.valid);
    this.previewPanels(plan.points,plan.rot,plan.valid)
  }
- preview(k:Kind|undefined,p:Point,rot:number,valid:boolean){
-   this.ghost.visible=!!k;if(!k)return;
+ preview(k:Kind,p:Point,rot:number,valid:boolean,plot:Plot){
+   this.ghost.visible=true;
+   this.guide.show(this.sim,this.duel,p,[plot],[valid]);
    if(barrier(k))return this.previewPanels([p],rot,[valid]);
    const level=this.sim.age;
    if(this.ghostKey!==k+level){
@@ -318,6 +323,7 @@ export class Valley{
  }
  frame(t:number,dt:number,alpha=1,table?:TableViewport){
    const {view:v,sim,scene,sun}=this;
+   if(!this.ghost.visible)this.guide.mesh.visible=false;
    const viewport=table||v;
    if(huge&&!table)this.pace(dt);
    if(this.duel&&this.mist&&this.fogRevision!==this.duel.revision){

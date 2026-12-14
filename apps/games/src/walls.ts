@@ -7,7 +7,6 @@ export type Wall='palisade'|'wall';
 export const isWall=(k?:string):k is Wall=>k==='wall'||k==='palisade';
 export const barrier=(k:string)=>isWall(k)||k==='gate';
 export const planned=(s:Site)=>s.progress===0&&barrier(s.kind);
-export const snap=(p:Point)=>({x:Math.round(p.x*2)/2,z:Math.round(p.z*2)/2});
 
 // Rotation is in quarter turns, like the building renderer. A drag may
 // produce fractional turns. Neighbouring panels share an exact end face.
@@ -32,14 +31,15 @@ export function wallAxes(rotation:number){
 export function oblique(s:Site){
  return barrier(s.kind)&&!Number.isInteger(s.rotation)?wallAxes(s.rotation):undefined
 }
-// Test the two local axes after the caller's axis-aligned bounds check.
-// Project a second oblique panel into the first one's coordinate system.
-export function outside(axis:Point,dx:number,dz:number,hw:number,hd:number,pad:number,other?:Point){
- const x=other?Math.abs(axis.x*other.x+axis.z*other.z):Math.abs(axis.x);
- const z=other?Math.abs(axis.x*other.z-axis.z*other.x):Math.abs(axis.z);
- if(other){hw=half;hd=depth}
- return Math.abs(dx*axis.x+dz*axis.z)>=half+x*hw+z*hd+pad-1e-7||
-        Math.abs(dz*axis.x-dx*axis.z)>=depth+z*hw+x*hd+pad-1e-7
+// Two panels may share a post or an edge cell. Reject only an intersection
+// of their interiors, projected on both panels' local axes.
+export function panelsIntersect(dx:number,dz:number,rotation:number,other:number){
+ const a=wallAxes(rotation),b=wallAxes(other);
+ const x=Math.abs(a.x*b.x+a.z*b.z),z=Math.abs(a.x*b.z-a.z*b.x);
+ const overlaps=(axis:Point)=>
+   Math.abs(dx*axis.x+dz*axis.z)<half+x*half+z*depth-1e-7&&
+   Math.abs(dz*axis.x-dx*axis.z)<depth+z*half+x*depth-1e-7;
+ return overlaps(a)&&overlaps(b)
 }
 export function wallGapSquared(axis:Point,dx:number,dz:number){
  return Math.max(0,Math.abs(dx*axis.x+dz*axis.z)-half)**2+
