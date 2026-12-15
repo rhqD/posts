@@ -3,6 +3,19 @@ import assert from 'node:assert/strict';
 const file=buildSync({entryPoints:['src/settlement.ts'],platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
 const {Settlement,catalogue,requiredAge}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
 const run=(sim,seconds)=>{for(let i=0;i<seconds*20;i++)sim.tick(.05)};
+// Old saves stored elapsed seconds for an age but a fraction for the paused queue.
+for(const [age,before,after] of [[1,20,130],[2,32,160],[3,45,190]]){
+ const data=JSON.parse(new Settlement().save()),h=data.sites[0];
+ data.age=h.level=age;
+ h.upgrade={cost:[200,0,0,0],time:before,elapsed:before/2};
+ h.queue=1;h.line=['worker'];h.training=.4;
+ const loaded=new Settlement(JSON.stringify(data));
+ for(const s of [loaded,new Settlement(loaded.save())]){
+   const hall=s.sites[0];
+   assert.deepEqual(hall.upgrade,{...h.upgrade,time:after,elapsed:after/2});
+   assert.equal(hall.training,.4);assert.equal(s.duration(hall),25);
+ }
+}
 const legacy=JSON.parse(new Settlement().save());
 delete legacy.age;delete legacy.research;for(const s of legacy.sites)delete s.level;
 let sim=new Settlement(JSON.stringify(legacy));
@@ -33,7 +46,9 @@ assert.equal(hall().upgrade.elapsed.toFixed(1),'10.0');
 assert.ok(sim.cancelUpgrade(hall()));
 assert.ok(!sim.cancelUpgrade(hall()));
 assert.deepEqual(sim.stock,before);
-assert.ok(sim.startUpgrade(hall()));run(sim,20);
+assert.ok(sim.startUpgrade(hall()));
+assert.equal(hall().upgrade.time,130);
+run(sim,129.95);assert.equal(sim.age,1);run(sim,.05);
 assert.equal(sim.age,2);assert.equal(other().level,2);
 assert.equal(sim.capacity,25);
 assert.ok(!sim.startUpgrade(hall()));
@@ -43,6 +58,7 @@ assert.ok(!sim.startUpgrade(hall()));
 for(const kind of new Set(sim.buildings.map(b=>b.kind)))if(kind!=='hall')assert.ok(sim.startUpgrade(find(kind)));
 run(sim,4);sim=new Settlement(sim.save());run(sim,4);
 assert.ok(sim.buildings.every(s=>s.level===2));
+assert.equal(sim.units.length,4);run(sim,15);
 assert.equal(sim.units.length,5);
 assert.equal(sim.capacity,27);
 assert.equal(find('field').max,200);
@@ -56,7 +72,9 @@ assert.ok(!sim.recruit(find('barracks'),'ranger'));
 const range=create('range',-1,-37);assert.ok(sim.recruit(range,'ranger'));
 sim.undoTraining(range);
 assert.ok(sim.startUpgrade(other()));
-run(sim,13);sim=new Settlement(sim.save());run(sim,19);
+assert.equal(other().upgrade.time,160);
+run(sim,13);sim=new Settlement(sim.save());run(sim,146.95);
+assert.equal(sim.age,2);run(sim,.05);
 assert.equal(sim.age,3);assert.equal(hall().level,3);
 assert.ok(!sim.startUpgrade(hall()));
 assert.ok(sim.startUpgrade(find('house')));run(sim,12);
@@ -68,7 +86,8 @@ assert.ok(!sim.startUpgrade(hall()));create('monastery',-26,-37);
 assert.ok(!sim.startUpgrade(school));assert.ok(sim.startTopic(school,'works1'));
 assert.ok(sim.startTopic(hall(),'haul1'));run(sim,12);
 assert.ok(sim.learned.has('works1'));assert.equal(sim.carry,14);
-assert.ok(sim.startUpgrade(hall()));run(sim,45);
+assert.ok(sim.startUpgrade(hall()));assert.equal(hall().upgrade.time,190);
+run(sim,189.95);assert.equal(sim.age,3);run(sim,.05);
 assert.equal(sim.age,4);
 assert.equal(sim.capacity,37);
 assert.ok(!sim.startUpgrade(hall()));
@@ -78,7 +97,7 @@ assert.equal(sim.capacity,39);
 assert.equal(create('hall',32,38).level,4);
 assert.equal(create('house',16,32).level,4);
 const trainedAt=sim.units.length;
-assert.ok(sim.recruit(hall()));run(sim,5.05);
+assert.ok(sim.recruit(hall()));run(sim,24.95);assert.equal(sim.units.length,trainedAt);run(sim,.05);
 assert.equal(sim.units.length,trainedAt+1);
 for(const [kind,good] of [['mill',0],['lumber',1],['quarry',2],['quarry',3]]){
  const site=find(kind),u=sim.units[0],start=sim.stock[good];

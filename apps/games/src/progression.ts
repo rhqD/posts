@@ -33,9 +33,9 @@ export const capacityPerWorker=(level:number)=>10+Math.max(0,level-2)*4;
 export type Plan={cost:Goods,time:number};
 export type Project=Plan & {elapsed:number};
 const advances:Plan[]=[
- {cost:[200,0,0,0],time:20},
- {cost:[360,0,100,0],time:32},
- {cost:[600,0,200,100],time:45}
+ {cost:[200,0,0,0],time:130},
+ {cost:[360,0,100,0],time:160},
+ {cost:[600,0,200,100],time:190}
 ];
 const improvements:Record<Exclude<Kind,'hall'>,Goods>={
  dock:[0,0,0,0],house:[0,25,0,0], field:[0,30,0,0], barracks:[0,45,15,0],
@@ -64,24 +64,24 @@ export function requirement(age:number,buildings:Site[]){
 }
 export const housing=(kind:Site['kind'],level:number)=>
  kind==='hall'?8+2*(level-1):kind==='house'?5+2*(level-1):0;
-export const trainSeconds=(kind:Site['kind'],level:number)=>kind==='hall'?9-level:12-2*level;
+export const villagerSeconds=25;
 export const yieldPerHarvest=(level:number)=>150+50*(level-1);
 export const depotBonus=(kind:Site['kind'],level:number)=>
  kind==='lumber'||kind==='quarry'||kind==='mill'?level-1:0;
 export function benefit(kind:Site['kind'],level:number){
  switch(kind){
    case 'dock':return '岸边建造 · 造船、收鱼与海事研究';
-   case 'hall':return '人口 +'+housing(kind,level)+' · 农民 '+trainSeconds(kind,level)+' 秒/人';
+   case 'hall':return '人口 +'+housing(kind,level)+' · 村民 '+villagerSeconds+' 秒/人';
    case 'house':return '人口上限 +'+housing(kind,level);
    case 'barracks':case 'range':case 'stable':case 'castle':case 'workshop':{
      const n=level-baseline(kind);
      const unit={barracks:'卫兵',range:'游弓手',stable:'骑兵',castle:'亲卫',workshop:'攻城车'}[kind];
-     return (kind==='castle'?'城防 · ':'')+unit+(n?' 攻击 +'+n*2+' · 生命 +'+n*12+' · 训练 −'+n*2+' 秒':'训练与进阶')
+     return (kind==='castle'?'城防 · ':'')+unit+(n?' 攻击 +'+n*2+' · 生命 +'+n*12:'训练与进阶')
    }
    case 'smith':return '分兵种研究攻击、近防与远防';
    case 'palisade':case 'wall':case 'gate':return (kind==='gate'?'城门防护':'阻挡通行')+' · 耐久 +'+(level-1)*25+'%';
    case 'watch':return '自动警戒 · 视野 '+(13+level*2)+' · 可驻军';
-   case 'monastery':return '修士每次恢复 '+(8+(level-2)*4)+' 生命'+(level>2?' · 训练 −'+(level-2)*2+' 秒':'');
+   case 'monastery':return '修士每次恢复 '+(8+(level-2)*4)+' 生命';
    case 'monument':return '每 10 秒获得 '+(level===4?35:15)+' 黄金';
    case 'field':return '每块田每轮产 '+yieldPerHarvest(level)+' 食物';
    case 'market':return '售出 50 份换 '+exchangeRate(level)+' 黄金';

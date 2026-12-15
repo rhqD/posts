@@ -1,24 +1,26 @@
-import {roles,Role,vessel} from './roster';
+import {bonus} from './civilizations';
+import {roles,Role,vessel,unitEntries} from './roster';
 import {forgeGrade,grade} from './technology';
 import type {Settlement} from './settlement';
 
 // Pairs are close and ranged defense, respectively. The same lookup drives
 // the roster, selected-unit readout and combat for both sides.
 export const baseArmor:Record<Role,[number,number]>={
- fishing:[0,1],transport:[0,3],trader:[0,2],galley:[0,3],worker:[0,0],artisan:[1,0],porter:[0,1],merchant:[0,2],
+ fishing:[0,1],transport:[0,3],trader:[0,2],galley:[0,3],worker:[0,0],merchant:[0,2],
  guard:[1,1],warden:[1,0],runner:[0,1],bulwark:[3,5],elite:[2,2],
  ranger:[0,0],skirm:[0,3],marksman:[0,1],longwatch:[0,0],
  scout:[0,1],courser:[1,1],knight:[3,2],outrider:[0,1],royal:[3,3],
+ trebuchet:[1,6],...unitEntries(p=>p.unique.armor),
  siege:[0,7],tower:[1,4],breaker:[0,3],colossus:[2,4],healer:[0,0],cantor:[0,1]
 };
 export function shoots(role:Role){return roles[role].family==='ranged'||role==='outrider'}
 export function rangedHit(role:Role){return role==='galley'||shoots(role)||roles[role].family==='engine'&&roles[role].reach>3}
 export function armor(side:Settlement,r:Role,ranged:boolean){
  const extra=vessel(r)&&ranged?grade(side.learned,'hull'):r==='worker'&&side.learned.has('loom1')?ranged?2:1:0;
- return extra+baseArmor[r][Number(ranged)]+forgeGrade(side.learned,roles[r].family,true)
+ return extra+bonus(side.pack,roles[r].family,ranged?'pierceArmor':'meleeArmor')+baseArmor[r][Number(ranged)]+forgeGrade(side.learned,roles[r].family,true)
 }
 export function reach(side:Settlement,r:Role){
- return roles[r].reach+(r==='galley'?grade(side.learned,'fleet'):0)+Number(shoots(r)&&side.learned.has('aim2'))
+ return roles[r].reach+bonus(side.pack,roles[r].family,'range')+(r==='galley'?grade(side.learned,'fleet'):0)+Number(shoots(r)&&side.learned.has('aim2'))
 }
 export function power(side:Settlement,r:Role,rank=side.rank(r)){
  const spec=roles[r];

@@ -1,7 +1,7 @@
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
 
-const source=['scale','map','settlement','duel','water','ratings','progression'].map(k=>"export * from './src/"+k+"'").join(';');
+const source=['scale','map','civilizations','settlement','duel','water','ratings','progression'].map(k=>"export * from './src/"+k+"'").join(';');
 async function load(map){
  const file=buildSync({stdin:{contents:source,resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false,
    banner:{js:'const location='+JSON.stringify({search:'?map='+map,hash:''})+';'}}).outputFiles[0];
@@ -27,7 +27,7 @@ for(const [map,[x,z]] of Object.entries(positions)){
  assert.equal(requirement(1,sim.buildings).includes('1/2'),true);
  assert(!sim.recruit(port,'galley'));assert(!sim.recruit(port,'worker'));
  assert(sim.recruit(port,'fishing'));
- until(sim,()=>sim.units.some(u=>u.role==='fishing'));
+ run(sim,39.95);assert.equal(port.queue,1);run(sim,.05);assert.equal(port.queue,0);
  const id=sim.units.at(-1).id;
  const loaded=new Settlement(sim.save()),boat=loaded.units.find(u=>u.id===id);
  assert.equal(boat.job,'collect');
@@ -48,7 +48,40 @@ for(const [map,[x,z]] of Object.entries(positions)){
  console.log(map,fish.length,'shoals, shoreline build, automatic fishing, reload and return to dock passed')
 }
 
-const {Settlement,Duel,bank,channels,gridWidth,water,maximum,roles,reach,power,armor,dist}=await load('islands');
+const {Settlement,Duel,bank,channels,gridWidth,water,maximum,roles,reach,power,armor,dist,realms}=await load('islands');
+{
+ const find=(s,x,z)=>{
+   for(let i=-8;i<=8;i++)for(let j=-8;j<=8;j++){
+     const plan=s.placement('lumber',x+i,z+j,0)
+     if(!plan.reason)return plan
+   }
+   throw Error('Missing island test plot')
+ }
+ const s=new Settlement();s.pack=realms.gale
+ const home=find(s,-102,158),island=find(s,0,158)
+ const camp=s.add('lumber',home.x,home.z,home.w,home.d,true)
+ s.paths.buildings(s.structures)
+ const worker=s.spawn('worker',home.x,home.z+3)
+ assert(s.paths.across(worker,island))
+ assert(!s.campBlocker(camp))
+ const before=s.stock.slice()
+ assert(!s.relocate(camp,island.x,island.z,0))
+ assert.equal(s.site(camp.id),camp);assert.deepEqual(s.stock,before)
+ console.log('Relocation cannot bypass an ocean or consume an unreachable camp')
+}
+{
+ for(const pack of [realms.tide,realms.crag]){
+   const s=new Settlement();s.pack=pack;s.age=2;s.stock=[0,300,90,0]
+   const dock=s.add('dock',-82,191,4.8,4.8,true)
+   for(let i=0;i<3;i++)assert(s.recruit(dock,'galley'))
+   until(s,()=>!dock.queue,140)
+   assert.equal(s.units.filter(u=>u.role==='galley').length,3)
+   const time=+s.time.toFixed(2)
+   assert.equal(time,pack===realms.tide?121.6:135)
+   assert.equal(300-s.stock[1],pack===realms.tide?237:270)
+   console.log(pack.id,'three galleys',time,'seconds',300-s.stock[1],'wood')
+ }
+}
 {
  const fleet=new Settlement(),to={x:78,z:-191};
  const ships=Array.from({length:25},(_,i)=>fleet.spawn('galley',-78+i%5,186+Math.floor(i/5)));
@@ -65,6 +98,34 @@ const {Settlement,Duel,bank,channels,gridWidth,water,maximum,roles,reach,power,a
    assert.deepEqual({x,z},to)
  }
  console.log('25 ships share one crossing, route order',elapsed.toFixed(1),'ms')
+}
+{
+ // From the starting economy, build and pay for an actual crossing.
+ const sim=new Settlement(),workers=sim.units.slice(0,3),passenger=sim.units[3]
+ const landing={x:-37,z:158}
+ assert.equal(sim.orders([passenger],landing),0)
+ assert.equal(sim.placement('dock',-84,158,0).reason,'')
+ const wood=sim.stock[1],port=sim.build('dock',-82,191,0,workers)
+ assert(port)
+ assert.equal(sim.stock[1],wood-105)
+ assert(!sim.recruit(port,'transport'))
+ until(sim,()=>port.progress===1,110)
+ assert.equal(sim.orders([passenger],landing),0)
+ assert(sim.recruit(port,'transport'))
+ assert.equal(sim.stock[1],wood-200)
+ until(sim,()=>sim.units.some(u=>u.role==='transport'))
+ const ship=sim.units.find(u=>u.role==='transport')
+ assert.equal(sim.orders([passenger],landing),0)
+ assert.equal(sim.orders([ship],{x:-84,z:158}),1)
+ until(sim,()=>ship.job==='idle')
+ assert.equal(sim.board([passenger],ship),1)
+ until(sim,()=>passenger.shelter===ship.id,95)
+ assert.equal(sim.orders([ship],landing),1)
+ until(sim,()=>!passenger.shelter)
+ assert(passenger.x>-42&&bank(passenger.x,passenger.z)>0)
+ assert.equal(sim.orders([passenger],{x:0,z:158}),1)
+ assert.equal(sim.orders([passenger],{x:-90,z:158}),0)
+ console.log('A dock alone provides no crossing. Paid transport, boarding and landing OK')
 }
 {
  const sim=new Settlement(),boat=sim.spawn('transport',-82,158);
@@ -88,15 +149,19 @@ const {Settlement,Duel,bank,channels,gridWidth,water,maximum,roles,reach,power,a
  const sim=new Settlement();sim.age=4;sim.sites[0].level=4;sim.stock=[2000,2000,2000,2000];
  const port=x=>{assert(!sim.placement('dock',x,191,0).reason);return sim.add('dock',x,191,4.8,4.8,true)};
  const a=port(-82),b=port(-54);
- assert(sim.recruit(a,'trader'));until(sim,()=>sim.delivered[2]>0);
+ assert(sim.recruit(a,'trader'));run(sim,35.95);assert.equal(a.queue,1);run(sim,.05);assert.equal(a.queue,0);
+ until(sim,()=>sim.delivered[2]>0);
  const first=sim.delivered[2];run(sim,20);assert(sim.delivered[2]>first);
  const trader=sim.units.at(-1);assert.equal(trader.role,'trader');
  assert(sim.orders([trader],b,b));assert.equal(trader.job,'trade');
  assert(sim.recruit(a,'transport'));assert(sim.recruit(a,'galley'));
- until(sim,()=>!a.queue);const [f,g]=sim.units.slice(-2);
+ run(sim,45.95);assert.equal(a.queue,2);run(sim,.05);assert.equal(a.queue,1);
+ run(sim,44.95);assert.equal(a.queue,1);run(sim,.05);assert.equal(a.queue,0);
+ const [f,g]=sim.units.slice(-2);
  assert(dist(f,g)>2.5);assert(water(g.x,g.z)&&water(f.x,f.z));
  for(const name of ['fleet1','fleet2','hull1','hull2']){
-   assert(sim.startTopic(b,name));assert(!sim.startTopic(a,name));until(sim,()=>!b.upgrade)
+   assert(sim.startTopic(b,name));assert(!sim.startTopic(a,name));until(sim,()=>!b.upgrade);
+   assert.equal(sim.duration(a,'galley'),27)
  }
  assert.equal(g.rank,2);assert.equal(sim.spawn('galley',-72,191).rank,2);
  assert.equal(maximum(g),roles.galley.hp+24);assert.equal(reach(sim,'galley'),roles.galley.reach+2);
@@ -104,7 +169,7 @@ const {Settlement,Duel,bank,channels,gridWidth,water,maximum,roles,reach,power,a
  const wood=sim.stock[1];assert(sim.recruit(a,'transport'));assert(sim.startTopic(b,'shipwright1'));
  until(sim,()=>!b.upgrade);sim.undoTraining(a);assert.equal(sim.stock[1],wood);
  assert(sim.recruit(a,'transport'));assert.equal(wood-sim.stock[1],76);sim.undoTraining(a);
- assert.equal(wood,sim.stock[1]);assert(sim.duration(a,'transport')<13);
+ assert.equal(wood,sim.stock[1]);assert.equal(sim.duration(a,'transport'),30.7);assert.equal(sim.duration(a,'galley'),18);
  const old=sim.units[0];assert(sim.startTopic(sim.sites[0],'loom1'));run(sim,6);
  for(const u of [old,sim.spawn('worker',-84,158)])assert.equal(maximum(u),roles.worker.hp+15);
  const copy=new Settlement(sim.save());assert.equal(copy.rank('galley'),2);assert.equal(copy.fee('transport')[1],76);
@@ -112,6 +177,8 @@ const {Settlement,Duel,bank,channels,gridWidth,water,maximum,roles,reach,power,a
 }
 {
  const sim=new Settlement(),duel=new Duel(sim);
+ // Keep this target at anchor. Amphibious AI is exercised in maps and match.
+ duel.nextPlan=Infinity;
  const ship=sim.spawn('galley',-67,158),target=duel.red.spawn('transport',-62,158);
  const rider=duel.red.spawn('guard',-85,158);rider.shelter=target.id;
  run(duel,.5);assert(target.damage>0);

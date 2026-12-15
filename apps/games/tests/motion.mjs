@@ -25,6 +25,17 @@ for(const r of allRoles.filter(r=>!vessel(r))){
     }
   }
 }
+// Job changes on the same villager must also hide the previous tool.
+const heads=[Bone.Hammer,Bone.Axe,Bone.Pick];
+for(const [job,kind,head] of [
+ ['build','house',Bone.Hammer],['collect','tree',Bone.Axe],['collect','gold',Bone.Pick],
+ ['collect','rock',Bone.Pick],['repair','hall',Bone.Hammer],['collect','berry'],['idle']
+]){
+ pose(palette,0,'worker',1,1,0,0,{job,moving:false},{kind});
+ const visible=n=>palette.subarray(n*12,n*12+12).some(x=>x!==0);
+ assert.deepEqual(heads.filter(visible),head===undefined?[]:[head]);
+ assert.equal(visible(Bone.Tool),head!==undefined)
+}
 // The world-space location of a planted foot should stay almost fixed.
 for(const [role,joint,rate,local,span] of [['worker',Bone.OtherFoot,4.51,[.112,.022,.014],.48],['knight',Bone.Front+1,2.71,[-.188,.025,.553],.3]]){
  const positions=[],heights=[];

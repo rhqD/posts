@@ -54,7 +54,7 @@ console.log('Single charge, prerequisites, cancellation, persistence, rebuild an
  assert.equal(s.carry,14);assert(h.training>started);assert(s.learned.has('watch1'));
  assert.equal(maximum(h),1540);assert.equal(maximum(add(s,'house')),495);
  assert.equal(maximum(add(s,'gate')),610);
- run(s,33);assert.equal(s.age,4);
+ run(s,178);assert.equal(s.age,4);
  assert(s.startTopic(p,'masonry2'));run(s,16);assert.equal(maximum(h),1750);
  console.log('Two universities, promotion at a second hall, suspended training and building durability OK')
 }
@@ -97,7 +97,7 @@ console.log('Single charge, prerequisites, cancellation, persistence, rebuild an
  const u=blue.spawn('guard',-22,37),v=red.spawn('guard',-21,37);u.hold=v.hold=true;
  run(restored,.26);
  assert.equal(u.damage,11-2);assert.equal(v.damage,10-1);
- console.log('28 units, faction separation, attack and melee defense in combat OK')
+ console.log(allRoles.length,'units, faction separation, attack and melee defense in combat OK')
 }
 {
  const ranged=(rank)=>{

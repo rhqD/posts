@@ -2,7 +2,7 @@ import {boundary,gridWidth,grand,huge} from './scale';
 import {bank,bridges,river,random} from './map';
 import type {Point} from './settlement';
 
-// Water-only navigation. A boat never uses a land route or a ferry lane.
+// Water-only navigation. Boats cannot take land routes.
 // Cache connected components so an isolated pond cannot consume a full
 // path search for every shoal on the map.
 const size=boundary*2+1;

@@ -22,7 +22,7 @@ export class TablePanel{
  constructor(private orders:TableOrders,readonly chart:TableChart){
    this.canvas.width=1340;this.canvas.height=392;
    this.tex.colorSpace=T.SRGBColorSpace;this.tex.generateMipmaps=false;this.tex.minFilter=T.LinearFilter;
-   const mesh=new T.Mesh(new T.PlaneGeometry(width,height),new T.MeshBasicMaterial({map:this.tex}));
+   const mesh=new T.Mesh(new T.PlaneGeometry(width,height),new T.MeshBasicMaterial({map:this.tex,depthWrite:false,depthTest:false}));
    mesh.position.set(offset,-height/2,0);
    this.root.add(mesh,chart.face);this.root.visible=false;
    this.root.position.set(0,-.018,halfDepth+.098);
@@ -79,7 +79,7 @@ export class TablePanel{
      print(title,x+158,y+(info?43:64),38,hot?'#282018':'#fff2d3',292,true);
      if(info)print(info,x+158,y+80,28,hot?'#483420':'#eaca89',289,true)
    });
-   print('右扳机 点选 / 框选　 左扳机 追加　 A 下令　 B 取消 / 长按退出　 X 归位　 Y '+this.angle+'°',670,367,31,'#f4d39c',1280,true);
+   print(this.orders.spectator?'右扳机 查看　 A 定位　 长按 B 退出　 按右摇杆收起　 X 归位　 Y '+this.angle+'°':'右扳机 点选 / 框选　 左扳机 追加　 A 下令　 B 取消 / 长按退出　 按右摇杆收起　 X 归位　 Y '+this.angle+'°',670,367,31,'#f4d39c',1280,true);
    this.tex.needsUpdate=true
  }
 }

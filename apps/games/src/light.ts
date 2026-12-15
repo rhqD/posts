@@ -5,8 +5,11 @@ import {visionWidth} from './scale';
 // darkening a smooth, tilted ground plane. Sample radius is in world units.
 export function lightPass(renderer:T.WebGLRenderer,visibility?:T.Texture){
  const supported=renderer.extensions.has('EXT_color_buffer_float')||renderer.extensions.has('EXT_color_buffer_half_float');
+ // Keep the unit stencil in the same 32-bit attachment as scene depth.
+ const depth=new T.DepthTexture(1,1,T.UnsignedInt248Type);
+ depth.format=T.DepthStencilFormat;
  const target=new T.WebGLRenderTarget(1,1,{
-   depthTexture:new T.DepthTexture(1,1,T.UnsignedIntType),samples:4,
+   depthTexture:depth,stencilBuffer:true,resolveStencilBuffer:false,samples:4,
    type:supported?T.HalfFloatType:T.UnsignedByteType,minFilter:T.LinearFilter,magFilter:T.LinearFilter
  });
  const pass=new T.Scene(),lens=new T.OrthographicCamera(-1,1,1,-1,0,1);

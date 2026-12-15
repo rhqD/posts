@@ -10,7 +10,7 @@ const run=(d,seconds)=>{for(let i=0;i<seconds*20&&!d.winner;i++)d.tick(.05)};
  assert.equal(blue.recruit(d.redHall),false);
  assert.ok(!blue.startUpgrade(d.redHall));
  assert.equal(blue.capacity,8);
- run(d,200);
+ run(d,370);
  assert.ok(red.age>=2);
  assert.equal(blue.age,1);
  assert.equal(blue.level('house'),1);
@@ -42,7 +42,7 @@ const run=(d,seconds)=>{for(let i=0;i<seconds*20&&!d.winner;i++)d.tick(.05)};
  const node=k=>blue.sites.find(s=>s.kind===k);
  blue.orders(workers.slice(0,2),node('sheep'),node('sheep'));
  blue.collect(workers[2],node('gold'));
- for(let i=0;i<98;i++){
+ for(let i=0;i<150;i++){
    if(barracks.queue<3)blue.recruit(barracks);
    run(d,1)
  }

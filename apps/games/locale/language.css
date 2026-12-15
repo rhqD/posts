@@ -1,0 +1,34 @@
+/* Keep space for Latin labels at small widths. */
+.language{white-space:nowrap;letter-spacing:normal;font:500 14px system-ui}
+#online .waiting .language{float:right;min-width:auto;padding:3px 10px;font-size:13px}
+.actions .language{color:#ffdf9b}
+html:lang(en){--serif:Georgia,"Times New Roman",serif}
+html:lang(en) .kicker{letter-spacing:.15em;text-transform:uppercase}
+html:lang(en) .kicker+h1{font:normal clamp(44px,6vw,76px)/1.15 Georgia,serif;letter-spacing:-.025em}
+html:lang(en) .mode{letter-spacing:normal;font-family:Georgia,serif}
+html:lang(en) #hud :is(h1,h3,.sub,.good em,.buildCard small,#frontier button){letter-spacing:normal}
+html:lang(en) #hud h1{white-space:nowrap;font-size:18px}
+html:lang(en) #portrait h3{font-size:15px;white-space:normal}
+html:lang(en) .buildCard small{white-space:normal;overflow-wrap:anywhere;line-height:1.05}
+html:lang(en) .buildCard{font-size:11px}
+html:lang(en) #prefs button{letter-spacing:0}
+html:lang(en) #online h2{letter-spacing:.02em}
+html:lang(en) #roomSeats>div{grid-template-columns:1fr 86px 51px 62px}
+html:lang(en) #online .joinLine button{min-width:0}
+@media(max-width:600px){
+ header:has(.language){gap:6px}
+ header:has(.language)>span,header:has(.language) .brand span{display:none}
+ header:has(.language) :is(.mcpLink,button){padding:7px 8px;font-size:12px;gap:5px}
+ html:lang(en) .kicker{font-size:11px;gap:7px;letter-spacing:.08em;white-space:nowrap}
+ html:lang(en) .kicker::after{width:0}
+ html:lang(en) #online header{gap:6px}
+ html:lang(en) #online header svg{display:none}
+ html:lang(en) #online #roomSeats>div{grid-template-columns:1fr 74px 43px 55px;gap:4px}
+ html:lang(en) #online .joinLine{gap:5px}
+ html:lang(en) #online .joinLine :is(input,button){font-size:13px;padding-inline:6px}
+ .actions{flex-wrap:wrap;justify-content:center}
+}
+@media(max-width:380px){
+ header:has(.language) :is(.mcpLink svg,#help span){display:none}
+ html:lang(en) .mode{gap:9px;padding-inline:10px}
+}

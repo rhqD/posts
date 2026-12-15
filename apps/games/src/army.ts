@@ -1,4 +1,6 @@
 import * as T from 'three';
+import {footUnit,markUnit,overlay,silhouette,veilColors} from './silhouette';
+import {selectionRings} from './selection';
 import {surface,camps,clamp} from './map';
 import {Builder,stamp,batch,material} from './mesh';
 import {STRIDE,MAX} from './sim';
@@ -6,23 +8,25 @@ import {knight,armourMaterial,armourDepth} from './knight';
 const tint=[0x174989,0x9f2520,0xcb801a,0x19704d].map(c=>new T.Color(c));
 export class Army{
  count=0;current=new Float32Array(MAX*STRIDE);
- next=new Float32Array(0);previous=new Float32Array(MAX*STRIDE);
+ next:Float32Array=new Float32Array(0);previous=new Float32Array(MAX*STRIDE);
  height=new Float32Array(MAX);selected=new Set<number>();phase=new Float32Array(MAX);
  flat=new T.Vector3();planes=new T.Frustum();proj=new T.Matrix4();
  visible=0;last=0;duration=50;
+ private shades:T.InstancedMesh[]=[];
  men:T.InstancedMesh[]=[];rings:T.InstancedMesh;shade:T.InstancedMesh;
- constructor(scene:T.Scene){
-   const mat=armourMaterial(),depth=armourDepth();
+ constructor(scene:T.Scene,show:boolean){
+   const mat=markUnit(armourMaterial(),footUnit),depth=armourDepth();
+   const veil=silhouette(veilColors[0],footUnit);
+   veil.onBeforeCompile=depth.onBeforeCompile;
    for(let i=0;i<9;i++){
      const g=knight(Math.floor(i/3),i%3);
      g.setAttribute('anim',new T.InstancedBufferAttribute(new Float32Array(MAX*3),3).setUsage(T.DynamicDrawUsage));
      const m=batch(scene,g,MAX,mat);
      m.customDepthMaterial=depth;m.frustumCulled=false;m.instanceMatrix.setUsage(T.DynamicDrawUsage);
      m.setColorAt(0,tint[0]);this.men.push(m);
+     if(show)this.shades.push(overlay(m,veil))
    }
-   this.rings=batch(scene,new T.RingGeometry(.455,.49,32).rotateX(-Math.PI/2),MAX,
-    new T.MeshBasicMaterial({color:0xffec81,side:T.DoubleSide,depthTest:false,transparent:true,opacity:.94,depthWrite:false}),false);
-   this.rings.renderOrder=4;this.rings.frustumCulled=false;
+   this.rings=selectionRings(scene,MAX);
    this.shade=batch(scene,new T.CircleGeometry(.39,9).rotateX(-Math.PI/2),MAX,
     new T.MeshBasicMaterial({color:0x221d16,depthWrite:false,transparent:true,opacity:.33,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),false);
    this.shade.frustumCulled=false;
@@ -33,7 +37,7 @@ export class Army{
    this.previous.set(this.current);this.duration=50/speed;this.last=performance.now()
  }
  render(cam:T.Camera,tracked:number,q:number,speed:number,dt:number){
-   if(!this.count){for(const m of [...this.men,this.shade,this.rings])m.count=0;return}
+   if(!this.count){for(const m of [...this.men,...this.shades,this.shade,this.rings])m.count=0;return}
    this.planes.setFromProjectionMatrix(this.proj.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
    const k=clamp((performance.now()-this.last)/this.duration,0,1);
    const d=this.current,b=this.previous,a=this.next;
@@ -67,8 +71,9 @@ export class Army{
      stamp(m,n,x,y+.006,z,d[i+2],scale,lift);
      m.setColorAt(n,tint[j%4]);
      stamp(this.shade,this.shade.count++,x+.035,y+.038,z,0,.94,1,.83);
-     if(this.selected.has(j))stamp(this.rings,this.rings.count++,x,y+.05,z,.06,.9);
+     if(this.selected.has(j))stamp(this.rings,this.rings.count++,x,y+.08,z,0,.49);
    }
+   for(const [i,layer] of this.shades.entries())layer.count=this.men[i].count;
    for(const m of [...this.men,this.shade,this.rings]){
       m.visible=m.count>0;
       if(!m.count)continue;

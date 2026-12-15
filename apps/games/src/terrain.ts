@@ -3,7 +3,6 @@ import {Mason} from './towns';
 import {earthMaterial,masonry} from './surfaces';
 import {forest} from './forest';
 import {spine} from './geography';
-import {piers} from './ferry';
 import {grand,huge,forestMap,islands,boundary,chunks,chunkSize,west,eastern} from './scale';
 import {highlands,shore,lakes,trees,camps,rubble,bridges,bridgeHeight,river,width,roadDist,bank,land,lanes,stone,fields,random,clamp,smooth,tau} from './map';
 import {Builder,rng,batch,stamp,sway,color,time,wind} from './mesh';
@@ -134,9 +133,11 @@ export function terrain(parent:T.Scene){
      patches.add(patch((i+.5)*w-size/2,(j+.5)*w-size/2,w,huge?32:60));
    parent.add(patches)
  }
- const waterGeo=new T.PlaneGeometry(huge?6600:grand?3300:460,huge?6600:grand?3300:460,1,1).rotateX(-Math.PI/2);
+ // Keep the sea beyond the XR horizon even at the widest valley zoom.
+ const seaWidth=huge?6600:grand?3300:2200;
+ const waterGeo=new T.PlaneGeometry(seaWidth,seaWidth,1,1).rotateX(-Math.PI/2);
  if(seaDepth){
-   seaDepth.magFilter=seaDepth.minFilter=T.LinearFilter;seaDepth.needsUpdate=true;piers(parent)
+   seaDepth.magFilter=seaDepth.minFilter=T.LinearFilter;seaDepth.needsUpdate=true
  }
  const waterMat=new T.MeshLambertMaterial({color:0xffffff});
  waterMat.onBeforeCompile=s=>{

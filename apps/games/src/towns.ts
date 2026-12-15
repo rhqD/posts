@@ -183,7 +183,7 @@ function keep(b:Mason,roof:number){
  tower(-1.12,-1.37,1.38,8.29);
  tower(1.62,.04,.95,7.12);
 }
-function palace(b:Builder,i:number,roof:number){
+function palace(b:Mason,i:number,roof:number){
  if(i===1){
   b.box(0x9f9280,0,.2,0,7.8,1.4,6.8);
   for(let j=0;j<4;j++){

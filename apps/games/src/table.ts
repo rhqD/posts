@@ -5,11 +5,11 @@ import {TableOrders} from './table-orders';
 import {TablePointer} from './table-pointer';
 import {TableChart} from './table-chart';
 import {TablePanel} from './table-panel';
-import {Edge,halfDepth as D,halfWidth as W,makeStand,night,rimTrees,tableTerrain} from './table-frame';
+import {halfDepth as D,halfWidth as W,far,haze,sky,fieldVisibility,TreeClearance} from './table-frame';
 import type {Valley,TableViewport} from './valley';
 
 export type Place={title:string,x:number,z:number,width:number,angle:number};
-// Viewing elevation at the centre of the board, measured from its surface.
+// Viewing elevation at the centre of the field, measured from its surface.
 const presets=[22,45,65,80];
 const pitchKey='river-crown.table.pitch.1';
 const drop=.58,reach=1.47,eyeDistance=Math.hypot(drop,reach);
@@ -24,6 +24,7 @@ function preferredPitch(){
 const dead=(n=0)=>Math.sign(n)*Math.max(0,(Math.abs(n)-.17)/.83);
 const copyPlace=(p:Place)=>({...p});
 type XRCallbacks={
+ comms?:import('./comms').RoomComms;
  pause?:()=>void; paused?:()=>boolean;
  before?:()=>void; after?:()=>void; message:(msg:string)=>void;
  destination?:(i:number)=>void; elevation?:(degrees:number)=>void;
@@ -36,36 +37,35 @@ function failure(error:unknown){
  return 'VR 启动失败，已返回网页。'+(name||'请重新加载页面')
 }
 
-// One board shared by the desktop preview and the tracked, stereoscopic view.
+// One continuous field shared by the desktop preview and the tracked, stereoscopic view.
 // The camera remains in native XR metres. Only the game world is scaled.
 export class Table {
  private board=new T.Scene();
  private stage=new T.Scene();
- private stand=makeStand();
  private anchor=new T.Group();
  private map=new T.Group();
- private dressTerrain:ReturnType<typeof tableTerrain>;
- private dressTrees:ReturnType<typeof rimTrees>;
- private edge=new Edge();
- private sky=night();
+ private clearance=new TreeClearance();
+ private visibilityMask:ReturnType<typeof fieldVisibility>;
+ private sky=sky();
+ private frusta=[new T.Frustum(),new T.Frustum()];
+ private stereo=false;
+ private model=new T.Matrix4();
+ private clip=new T.Matrix4();
+ private bounds=new T.Sphere(new T.Vector3(),6.5);
  private heading=0;
  private pitch=preferredPitch();
  private desiredPitch=this.pitch;
  private savedPitch=this.pitch;
- private camera=new T.PerspectiveCamera(44,1,.028,24);
- private preview=new T.PerspectiveCamera(44,1,.028,24);
+ private camera=new T.PerspectiveCamera(44,1,.028,far);
+ private preview=new T.PerspectiveCamera(44,1,.028,far);
  private viewport:TableViewport={target:new T.Vector3(),distance:0,camera:new T.OrthographicCamera(-1,1,1,-1,.02,200),
    contains:(x,z)=>{
-     const m=this.map.matrix.elements;
-     return Math.abs(m[0]*x+m[8]*z+m[12])<W&&Math.abs(m[2]*x+m[10]*z+m[14])<D
+     const b=this.bounds;b.center.set(x,2.5,z);
+     return this.frusta[0].intersectsSphere(b)||this.stereo&&this.frusta[1].intersectsSphere(b)
    }
  };
  private frameInverse=new T.Matrix4();
  private mapInverse=new T.Matrix4();
- private cuts=[new T.Plane(new T.Vector3(1,0,0),W),new T.Plane(new T.Vector3(-1,0,0),W),
-   new T.Plane(new T.Vector3(0,0,1),D),new T.Plane(new T.Vector3(0,0,-1),D),
-   new T.Plane(new T.Vector3(0,1,0),.002)];
- private planes=this.cuts.map(p=>p.clone());
  private place:Place;
  private goal:Place;
  private location=0;
@@ -89,17 +89,17 @@ export class Table {
  private idleLabel='';
  constructor(private world:Valley,readonly places:Place[],private events:XRCallbacks,demo=false){
    this.demo=demo;
-   this.dressTrees=rimTrees(world.stems.values(),this.map.matrix,world.mist);
-   this.dressTerrain=tableTerrain(world.terrainRoots,world.mist);
+   this.visibilityMask=fieldVisibility(world.terrainRoots,world.stems.values(),this.clearance,world.mist);
+   this.board.fog=new T.Fog(haze,2.85,far-.15);
    this.place=copyPlace(places[0]);this.goal=copyPlace(places[0]);
    this.board.add(this.anchor);this.anchor.add(this.map);
    const center=(p:{x:number,z:number})=>{this.goal.x=p.x;this.goal.z=p.z};
    this.chart=new TableChart(world,center);this.map.add(this.chart.marker);
    this.orders=new TableOrders(world,center,()=>this.go(this.location+1),()=>this.exit(),
-     p=>this.chart.ping(p),events.pause,events.paused);
+     p=>this.chart.ping(p),events.pause,events.paused,events.comms);
    this.panel=new TablePanel(this.orders,this.chart);
-   this.pointer=new TablePointer(world,this.orders,this.panel,this.anchor,this.frameInverse,this.map,this.mapInverse);
-   this.stand.add(this.edge.mesh,this.panel.root);this.stage.add(this.stand,this.sky);
+   this.pointer=new TablePointer(world,this.orders,this.panel,this.anchor,this.frameInverse,this.map,this.mapInverse,this.viewport.contains,this.clearance);
+   this.stage.add(this.sky);
    this.viewport.camera.up.set(0,0,-1);
    this.world.renderer.xr.addEventListener('sessionend',()=>this.finish());
    if(demo)this.attach();
@@ -114,12 +114,12 @@ export class Table {
    if(this.attached)return;
    const r=this.world.renderer;
    this.savedShadows=r.shadowMap.enabled;r.shadowMap.enabled=false;
-   this.dressTrees(true);this.dressTerrain(true);
+   this.visibilityMask(true);
    this.map.add(this.world.scene);this.attached=true
  }
  private detach(){
    if(!this.attached)return;
-   this.dressTrees(false);this.dressTerrain(false);
+   this.visibilityMask(false);
    this.map.remove(this.world.scene);this.attached=false;
    this.world.renderer.shadowMap.enabled=this.savedShadows
  }
@@ -190,10 +190,9 @@ export class Table {
    if(this.active||this.busy)return;
    const w=innerWidth,h=Math.max(1,innerHeight),c=this.preview;
    c.aspect=w/h;
-   const k=Math.max(1.055,1.53/c.aspect,innerHeight<820?1.105:1);
-   c.position.set(0,1.42*k,2.17*k);
-   c.lookAt(0,.038,0);
-   c.fov=43;c.updateProjectionMatrix();
+   c.position.set(0,1.42,2.17).setLength(1.96);
+   c.lookAt(0,0,0);
+   c.fov=clamp(50/c.aspect,49,82);c.updateProjectionMatrix();
    const r=this.world.renderer;
    r.setPixelRatio(Math.min(1.45,devicePixelRatio,Math.sqrt(2200000/(w*h))));
    r.setSize(w,h,false)
@@ -220,6 +219,7 @@ export class Table {
    }
    g.width=width
  }
+ get previewSpan(){return this.width*this.preview.position.length()*Math.tan(T.MathUtils.degToRad(this.preview.fov*.5))}
  get dragDepth(){return 1/Math.sin(T.MathUtils.degToRad(this.pitch))}
  tilt(by:number){this.setPitch(this.desiredPitch+by)}
  private setPitch(degrees:number){
@@ -237,16 +237,15 @@ export class Table {
    this.savedPitch=value;
    try{localStorage.setItem(pitchKey,String(value))}catch{}
  }
- // Rotate the board around its fixed centre, independently of the head pose.
- // Every layer, including the clipping planes and picking ray, uses this frame.
+ // Rotate the field around its fixed centre, independently of the head pose.
+ // Terrain, horizon, controls and picking rays all use this frame.
  private orient(){
    const a=this.anchor,angle=T.MathUtils.degToRad(this.pitch);
-   const vr=this.panel.root.visible;
+   const vr=!!this.session;
    a.rotation.set(angle-(vr?vrElevation:previewElevation),this.heading,0,'YXZ');
    a.updateMatrix();
    this.frameInverse.copy(a.matrix).invert();
-   this.stand.position.copy(a.position);this.stand.quaternion.copy(a.quaternion);
-   this.planes.forEach((p,i)=>p.copy(this.cuts[i]).applyMatrix4(a.matrix));
+   this.sky.quaternion.copy(a.quaternion);
    if(vr)this.panel.orient(angle,eyeDistance)
  }
  private adjustPitch(dt:number){
@@ -294,6 +293,10 @@ export class Table {
        hasRight=true;
        if(pad.buttons[1]?.value>.5)this.tilt(-dt*z*48);
        else{this.rotate(-dt*x*1.24);this.zoom(Math.exp(dt*z*1.05))}
+       if(down&4){
+         this.pointer.cancel();
+         this.panel.root.visible=!this.panel.root.visible
+       }
        if(down&1)this.command=true;
        if(down&2){this.pointer.cancel();this.bStart=t}
        if(this.bStart!==undefined){
@@ -327,23 +330,35 @@ export class Table {
    this.map.scale.setScalar(scale);this.map.rotation.y=p.angle;
    this.map.position.set(-p.x*scale,0,-p.z*scale).applyQuaternion(this.map.quaternion);
    this.map.updateMatrix();this.mapInverse.copy(this.map.matrix).invert();
-   this.edge.update(this.mapInverse,scale);
-   if(frame)this.pointer.update(frame,t,this.command);
-   // Cull against a map-space view of the whole board, never a single eye.
-   const v=this.viewport,c=v.camera;
-   v.target.set(p.x,0,p.z);v.distance=Math.hypot(W,D)/scale;
-   c.position.set(p.x,80,p.z);c.lookAt(v.target);
-   c.left=c.bottom=-v.distance;c.right=c.top=v.distance;c.updateProjectionMatrix();c.updateMatrixWorld();
-   w.frame(t,dt,alpha,v);
-   this.chart.draw(t,this.mapInverse);
-   const eye=frame?this.camera:this.preview;
-   // The rim and controls are outside the clipping volume. Keep their depth
-   // in both eye buffers, then draw live game geometry into the same target.
-   const clear=r.autoClear,planes=r.clippingPlanes;
+   const eye=frame?this.camera:this.preview,clear=r.autoClear;
    try{
+     // Drawing the sky first updates the tracked matrices for both eyes.
      r.autoClear=true;r.render(this.stage,eye);
-     r.autoClear=false;r.clippingPlanes=this.planes;r.render(this.board,eye);
-     if(frame){r.clippingPlanes=planes;r.render(this.pointer.overlay,eye)}
-   }finally{r.autoClear=clear;r.clippingPlanes=planes}
+     this.updateView(frame?r.xr.getCamera().cameras:undefined,scale);
+     if(frame)this.pointer.update(frame,t,this.command);
+     w.frame(t,dt,alpha,this.viewport);
+     this.chart.draw(t,this.mapInverse,!frame||this.panel.root.visible);
+     r.autoClear=false;r.render(this.board,eye);
+     if(frame)r.render(this.pointer.overlay,eye)
+   }finally{r.autoClear=clear}
+ }
+ private updateView(eyes:T.Camera[]|undefined,scale:number){
+   // Project directly from map coordinates. An object can be visible to just
+   // one eye, particularly at the edges when turning or leaning sideways.
+   this.clearance.update(this.sky.position,this.frameInverse,this.mapInverse,scale);
+   this.model.multiplyMatrices(this.anchor.matrix,this.map.matrix);
+   this.stereo=!!eyes&&eyes.length>1;
+   for(let i=0;i<(this.stereo?2:1);i++){
+     const eye=eyes?.[i]??this.preview;
+     this.clip.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse).multiply(this.model);
+     this.frusta[i].setFromProjectionMatrix(this.clip)
+   }
+   // Keep detail tied to zoom. The secondary top-down camera used by crowd
+   // batches must encompass both eye frusta, not just the central chart box.
+   const v=this.viewport,c=v.camera,p=this.place;
+   v.target.set(p.x,0,p.z);v.distance=Math.hypot(W,D)/scale;
+   const extent=(this.sky.position.distanceTo(this.anchor.position)+far*3)/scale;
+   c.position.set(p.x,80,p.z);c.lookAt(v.target);
+   c.left=c.bottom=-extent;c.right=c.top=extent;c.updateProjectionMatrix();c.updateMatrixWorld()
  }
 }

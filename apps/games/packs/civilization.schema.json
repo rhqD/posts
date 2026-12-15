@@ -1,0 +1,521 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "number",
+      "const": 1
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 999999
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9]{1,31}$"
+    },
+    "author": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60,
+      "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+    },
+    "zh": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "focus": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "place": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "seal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 165,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "trait": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 220,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 36,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 155,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        }
+      },
+      "required": [
+        "name",
+        "focus",
+        "place",
+        "seal",
+        "description",
+        "trait",
+        "unit",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "en": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "focus": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "place": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 48,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "seal": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 165,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "trait": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 220,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 36,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 155,
+          "pattern": "^[^<>&\"|`\\u0000-\\u001f\\u007f\\u202a-\\u202e\\u2066-\\u2069]+$"
+        }
+      },
+      "required": [
+        "name",
+        "focus",
+        "place",
+        "seal",
+        "description",
+        "trait",
+        "unit",
+        "detail"
+      ],
+      "additionalProperties": false
+    },
+    "color": {
+      "type": "string",
+      "pattern": "^#[a-fA-F0-9]{6}$"
+    },
+    "families": {
+      "minItems": 1,
+      "maxItems": 7,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "foot",
+          "horse",
+          "ranged",
+          "engine",
+          "navy",
+          "civil",
+          "support"
+        ]
+      }
+    },
+    "discount": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "type": "string",
+          "enum": [
+            "food",
+            "wood",
+            "gold",
+            "stone"
+          ]
+        },
+        "percent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        }
+      },
+      "required": [
+        "resource",
+        "percent"
+      ],
+      "additionalProperties": false
+    },
+    "bonuses": {
+      "type": "object",
+      "properties": {
+        "meleeArmor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "pierceArmor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 25
+        },
+        "range": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 2
+        }
+      },
+      "additionalProperties": false
+    },
+    "buildings": {
+      "type": "object",
+      "properties": {
+        "hall": {
+          "type": "string",
+          "enum": [
+            "jin",
+            "mongol",
+            "xia",
+            "song"
+          ]
+        },
+        "castle": {
+          "type": "string",
+          "enum": [
+            "jin",
+            "mongol",
+            "xia",
+            "song"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "unique": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9]{1,31}$"
+        },
+        "family": {
+          "type": "string",
+          "enum": [
+            "foot",
+            "horse",
+            "ranged",
+            "engine"
+          ]
+        },
+        "model": {
+          "type": "string",
+          "enum": [
+            "armored",
+            "steppe",
+            "highland",
+            "covered"
+          ]
+        },
+        "cost": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 500
+            }
+          ],
+          "items": false,
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "time": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 180
+        },
+        "hp": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 500
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 8
+        },
+        "power": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "reach": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 13
+        },
+        "interval": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 6
+        },
+        "structure": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 10
+        },
+        "armor": {
+          "type": "array",
+          "prefixItems": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            }
+          ],
+          "items": false,
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "bonus": {
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "foot",
+              "horse",
+              "ranged",
+              "engine",
+              "navy",
+              "civil",
+              "support"
+            ]
+          }
+        }
+      },
+      "required": [
+        "id",
+        "family",
+        "cost",
+        "time",
+        "hp",
+        "speed",
+        "power",
+        "reach",
+        "interval",
+        "structure",
+        "armor",
+        "bonus"
+      ],
+      "additionalProperties": false
+    },
+    "traits": {
+      "type": "object",
+      "properties": {
+        "shieldLine": {
+          "type": "object",
+          "properties": {
+            "minimum": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 8
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "armor": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3
+            }
+          },
+          "required": [
+            "minimum",
+            "radius",
+            "armor"
+          ],
+          "additionalProperties": false
+        },
+        "highGround": {
+          "type": "object",
+          "properties": {
+            "height": {
+              "type": "number",
+              "minimum": 0.1,
+              "maximum": 5
+            },
+            "power": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            }
+          },
+          "required": [
+            "height",
+            "power"
+          ],
+          "additionalProperties": false
+        },
+        "relocate": {
+          "type": "object",
+          "properties": {
+            "kinds": {
+              "minItems": 1,
+              "maxItems": 3,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "lumber",
+                  "quarry",
+                  "mill"
+                ]
+              }
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 1,
+              "maximum": 6
+            },
+            "wood": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 55
+            },
+            "timePercent": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "kinds",
+            "radius",
+            "wood",
+            "timePercent"
+          ],
+          "additionalProperties": false
+        },
+        "serial": {
+          "type": "object",
+          "properties": {
+            "families": {
+              "minItems": 1,
+              "maxItems": 5,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "engine",
+                  "navy",
+                  "foot",
+                  "horse",
+                  "ranged"
+                ]
+              }
+            },
+            "timePercent": {
+              "type": "integer",
+              "minimum": 50,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "families",
+            "timePercent"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "version",
+    "id",
+    "zh",
+    "en",
+    "color",
+    "families",
+    "unique",
+    "traits"
+  ],
+  "additionalProperties": false
+}

@@ -3,8 +3,8 @@ import {el} from './view';
 declare const MAP_IMAGES:Record<string,string>;
 
 const largeMaps=[
- ['forest','黑森林','密林隘口','三条林道贯穿松林。扼守林口，也可派农民伐木，另辟道路。'],
- ['islands','海岛','跨海登陆','两座主岛隔海相望。右击目标岛的陆地，部队会自动搭船，在中立岛换乘。'],
+ ['forest','黑森林','密林隘口','三条林道贯穿松林。扼守林口，也可派村民伐木，另辟道路。'],
+ ['islands','海岛','跨海登陆','两座主岛隔海相望。沿岸建造船坞，用运输船将部队送往其他岛屿。'],
  ['highland','苍原长川','河谷会战','十六座桥连通两岸。沿河布防，或从远处的桥梁绕到敌后。']
 ];
 export function mapLibrary(skirmish:boolean,open:(d:HTMLDialogElement)=>void,change:(map:string,duel:boolean)=>void){

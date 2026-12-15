@@ -27,8 +27,8 @@ try{
    await checkOrders(page,path,snap);assert.deepEqual(errors,[]);
  }
  if(!process.argv.includes('--orders')){
- // Observe the north-up viewport footprint, including the part that extends
- // past the minimap edges when the entire valley fits inside the board.
+ // Observe the central zoom reference, including the part that extends
+ // past the minimap edges when the entire valley fits in view.
  await page.addInitScript(()=>{
    const proto=CanvasRenderingContext2D.prototype;
    const move=proto.moveTo,line=proto.lineTo,close=proto.closePath;

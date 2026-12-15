@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+<defs>
+ <linearGradient id="rim" x2=".6" y2="1"><stop stop-color="#fff3a8"/><stop offset=".34" stop-color="#df8f33"/><stop offset=".68" stop-color="#ffdc78"/><stop offset="1" stop-color="#d78c33"/></linearGradient>
+ <linearGradient id="enamel" x2=".7" y2="1"><stop stop-color="#155c76"/><stop offset=".66" stop-color="#0b2d47"/><stop offset="1" stop-color="#071c31"/></linearGradient>
+</defs>
+<path fill="url(#rim)" stroke="#342115" stroke-width="1" d="M16 .6Q22 3 30 3V14Q30 25 16 31.5Q2 25 2 14V3Q10 3 16 .6Z"/>
+<path fill="url(#enamel)" d="M16 3Q22 5 28 5V14Q28 23 16 29Q4 23 4 14V5Q10 5 16 3Z"/>
+<path fill="#fff19b" d="M6 9 12 13 16 6 20 13 26 9 23 18H9Z"/>
+<path fill="#ffba44" d="M6 9 12 13 9 18Z M16 6 20 13 16 18Z M26 9 23 18H21Z M9 19H23V21H9Z"/>
+<path fill="#8bf4f1" d="M10 23Q13 21 17 23Q20 24 23 22Q20 26 16 25Z"/>
+</svg>

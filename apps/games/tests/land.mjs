@@ -1,33 +1,46 @@
 import {buildSync} from 'esbuild';
 import assert from 'node:assert/strict';
-const file=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel';export * from './src/roster'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
-const {Settlement,Duel,health,impact,roles,allRoles,trainer,catalogue,available,tierNames,nextTier,roleTitle,groups}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
+const file=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel';export * from './src/roster';export * from './src/civilizations'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
+const {packs,civilization,Settlement,Duel,health,impact,roles,allRoles,trainer,catalogue,available,tierNames,nextTier,roleTitle,groups}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
 const run=(d,seconds)=>{for(let i=0;i<seconds*20;i++)d.tick(.05)};
 const add=(a,k,x=-24,z=35)=>a.add(k,x,z,catalogue[k].w,catalogue[k].d,true);
 const world=(age=4)=>{
  const a=new Settlement();a.age=age;a.sites[0].level=age;a.stock=[4000,4000,4000,4000];return a
 };
-assert.equal(allRoles.length,28);
-assert.deepEqual(Object.keys(groups).map(f=>allRoles.filter(r=>roles[r].family===f).length),[4,5,4,5,4,2,4]);
+const timings={
+ worker:25,merchant:51,fishing:40,transport:46,trader:36,galley:[45,27,27],
+ guard:21,warden:22,runner:[46,35,20],bulwark:13,elite:12,
+ ranger:[35,35,27,27],skirm:[26,22,22],marksman:14,longwatch:18,
+ scout:30,courser:30,knight:30,outrider:[37,30],royal:22,
+ trebuchet:50,oathguard:22,windrider:26,miststalker:27,tidecart:37,siege:36,tower:36,breaker:46,colossus:50,healer:51,cantor:51
+};
+for(const {unique} of packs)timings[unique.id]??=unique.time;
+assert.deepEqual([...allRoles].sort(),Object.keys(timings).sort());
+const seconds=(r,n=0)=>Array.isArray(timings[r])?timings[r][n]:timings[r];
+for(const r of allRoles)assert.equal(roles[r].time,seconds(r),r);
+assert.deepEqual(Object.keys(groups).map(f=>allRoles.filter(r=>!roles[r].civilization&&roles[r].family===f).length),[2,5,4,5,5,2,4]);
 for(const age of [1,2,3,4]){
+ assert.deepEqual(available('hall',age),['worker']);
  const pool=Object.keys(catalogue).flatMap(k=>available(k,age));
- assert.equal(pool.length,allRoles.filter(r=>roles[r].age<=age).length);
+ assert.equal(pool.length,allRoles.filter(r=>!roles[r].civilization&&roles[r].age<=age).length);
  assert.equal(new Set(pool).size,pool.length);
  console.log('Age',age,'unlocked',pool.length);
 }
 let total=0;
 for(const r of allRoles.filter(r=>roles[r].family!=='navy')){
  const k=trainer[r],a=world(Math.max(1,roles[r].age-1)),spec=roles[r];
+ a.pack=civilization(spec.civilization);
  const first=add(a,k),second=add(a,k,-30,37);
  if(spec.age>1)assert.ok(!a.recruit(first,r));
  a.age=spec.age;a.sites[0].level=a.age;
  const start=[...a.stock];
  assert.ok(a.recruit(first,r));a.undoTraining(first);assert.deepEqual(a.stock,start);
  a.paths.reset(a.sites);
- assert.ok(a.recruit(first,r));run(a,spec.time+1);
+ assert.ok(a.recruit(first,r));run(a,seconds(r)-.05);assert.equal(first.queue,1,r);
+ run(a,.05);assert.equal(first.queue,0,r);
  const u=a.units.at(-1);assert.equal(u.role,r);assert.equal(u.rank,0);
  a.resetOrders(u);const base=health(u);
- if(r==='worker'){assert.ok(!a.study(first,r));continue}
+ if(r==='worker'||r==='trebuchet'||spec.civilization){assert.ok(!a.study(first,r));continue}
  const tiers=tierNames(r);assert.ok(tiers.length);
  for(let i=0;i<tiers.length;i++){
    const plan=nextTier(r,i);assert.equal(plan.title,tiers[i]);
@@ -42,7 +55,7 @@ for(const r of allRoles.filter(r=>roles[r].family!=='navy')){
    assert.ok(mid.cancelUpgrade(mid.site(first.id)));assert.deepEqual(mid.stock,stock);
    run(a,plan.time-2);assert.equal(a.rank(r),i+1);assert.equal(u.rank,i+1);
    assert.equal(health(u),base+12*(i+1));
-   assert.equal(a.duration(second,r),spec.time-2*(i+1));
+   assert.equal(a.duration(second,r),seconds(r,i+1),r);
    total++
  }
  assert.ok(!a.study(first,r));
@@ -67,21 +80,68 @@ console.log(allRoles.length,'distinct units and',total,'promotion steps gated, r
  const b=copy.blue.site(two.id);
  const list=['warden','guard','runner','bulwark','guard'];for(const role of list)assert.ok(copy.blue.recruit(b,role));
  assert.ok(!copy.blue.recruit(b,'runner'));copy.blue.undoTraining(b);list.pop();
- run(copy.blue,53);assert.deepEqual(copy.blue.units.slice(-4).map(u=>u.role),list)
+ run(copy.blue,92);assert.deepEqual(copy.blue.units.slice(-4).map(u=>u.role),list)
 }
 {
  const a=world(),b=add(a,'market');a.paths.reset(a.sites);
- const start=a.stock[2];assert.ok(a.recruit(b,'merchant'));run(a,28);
+ const start=a.stock[2];assert.ok(a.recruit(b,'merchant'));run(a,65);
  assert.equal(a.units.at(-1).job,'trade');assert.ok(a.stock[2]>start);
  const w=new Settlement(a.save()),gold=w.stock[2];run(w,12);assert.ok(w.stock[2]>gold);
  w.site(b.id).removed=true;run(w,10);assert.equal(w.units.at(-1).job,'idle');
  }
 {
- const a=world(),craftsman=a.spawn('artisan',-22,29),miner=a.spawn('porter',-16,28);
- assert.ok(a.build('house',-23,33,0,[craftsman]));run(a,7);assert.equal(a.buildings.at(-1).progress,1);
- assert.ok(!a.collect(miner,a.sites.find(s=>s.kind==='sheep')));
- assert.ok(a.collect(miner,a.sites.find(s=>s.kind==='gold')));const before=a.delivered[2];run(a,28);
- assert.ok(a.delivered[2]>=before+20);assert.equal(a.capacityOf(miner),20)
+ // One villager can switch jobs without a change of unit or a new fee.
+ const a=world(),u=a.units[0],hall=a.sites[0];
+ for(const r of ['artisan','porter']){
+   assert.ok(!a.recruit(hall,r));assert.ok(!a.study(hall,r))
+ }
+ assert.ok(a.build('house',-23,33,0,[u]));run(a,16);
+ const house=a.buildings.at(-1);assert.equal(house.progress,1);
+ house.damage=12;assert.equal(a.orders([u],house,house),1);run(a,2);assert.equal(house.damage,0);
+ for(const kind of ['tree','gold','rock','sheep','berry','deer']){
+   const site=a.sites.find(s=>s.kind===kind);
+   assert.equal(a.orders([u],site,site),1,kind);assert.equal(u.job,'collect');assert.equal(u.role,'worker')
+ }
+ assert.equal(a.capacityOf(u),10);a.learned.add('haul1');assert.equal(a.capacityOf(u),14);
+ a.learned.add('haul2');assert.equal(a.capacityOf(u),18);
+}
+{
+ // Reconstruct a format-2 save from before the specialist roles were retired.
+ const a=world(),d=new Duel(a),hall=a.sites[0],red=d.red;
+ const [builder,miner]=a.units;
+ assert.ok(a.build('house',-23,33,0,[builder]));
+ assert.ok(a.collect(miner,a.sites.find(s=>s.kind==='gold')));
+ const houseId=builder.target,oreId=miner.target;
+ Object.assign(builder,{role:'artisan',rank:1,damage:63});
+ Object.assign(miner,{role:'porter',rank:2,load:21,good:2});
+ a.learned.add('loom1');a.promotions={artisan:1,porter:2,knight:1};
+ Object.assign(hall,{queue:3,line:['artisan','worker','porter'],training:.6,
+   upgrade:{role:'artisan',cost:[0,70,55,0],time:16,elapsed:7}});
+ red.age=3;red.promotions={porter:1};
+ Object.assign(red.units[0],{role:'porter',rank:1,shelter:d.redHall.id});
+ Object.assign(d.redHall,{queue:1,line:['porter'],training:.3});
+ const load=(game)=>{const raw=game.blue.save(game.snapshot());return new Duel(new Settlement(raw),raw)};
+ const first=load(d),blue=first.blue,other=first.red;
+ assert.deepEqual(blue.stock,a.stock.map((n,i)=>n+[20,300,170,0][i]));
+ assert.deepEqual(other.stock,red.stock.map((n,i)=>n+[10,75,30,0][i]));
+ assert.deepEqual(blue.promotions,{knight:1});assert.deepEqual(other.promotions,{});
+ assert.equal(blue.sites[0].upgrade,undefined);
+ assert.deepEqual(blue.sites[0].line,['worker','worker','worker']);
+ assert.equal(blue.sites[0].training,.6);assert.equal(blue.reserved,3);
+ assert.deepEqual(first.redHall.line,['worker']);assert.equal(first.redHall.training,.3);
+ assert.equal(other.units[0].role,'worker');assert.equal(other.units[0].shelter,first.redHall.id);
+ const [u,m]=blue.units;
+ assert.equal(u.id,builder.id);assert.equal(u.role,'worker');assert.equal(u.rank,0);assert.equal(u.hpBonus,15);
+ assert.equal(health(u),1);assert.equal(u.target,houseId);assert.equal(u.job,'build');
+ assert.equal(m.role,'worker');assert.equal(m.target,oreId);assert.equal(m.load,21);
+ const again=load(first),side=again.blue;
+ assert.deepEqual(side.stock,blue.stock);assert.deepEqual(again.red.stock,other.stock);
+ assert.doesNotMatch(side.save(again.snapshot()),/artisan|porter/);
+ side.undoTraining(side.sites[0]);assert.equal(side.stock[0],blue.stock[0]+40);
+ for(let i=0;i<1200&&!side.delivered[2];i++)side.tick(.05);
+ assert.equal(side.delivered[2],21);
+ run(side,35);assert.equal(side.site(houseId).progress,1);
+ assert.equal(side.reserved,0);assert.deepEqual(side.units.slice(-2).map(u=>u.role),['worker','worker']);
 }
 {
  const a=world(),d=new Duel(a);d.nextPlan=100;

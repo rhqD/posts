@@ -1,12 +1,12 @@
 import {colors} from './match';
 import {Valley} from './valley';
-import {ferries,spine} from './geography';
+import {spine} from './geography';
 import {islands,forestMap,west,region,gridWidth,huge,chunks,boundary} from './scale';
 import {el} from './view';
 import {river} from './map';
 
 // The atlas is a distant view of the live world. Picking and orders use the same camera.
-export function atlas(land:Valley,toggle:()=>void){
+export function atlas(land:Valley,toggle:()=>void,watching=false){
  const v=land.view;
  el('mapLink').parentElement!.insertAdjacentHTML('afterbegin',`<button id="atlasToggle" class="plate">${region} · 全图　M</button>`);
  el('hud').insertAdjacentHTML('beforeend',`
@@ -14,7 +14,7 @@ export function atlas(land:Valley,toggle:()=>void){
     <div class="atlasName"><small>群 雄 之 地　 ◆　 ${land.sim.players?'多人对战':land.duel?'人机对战':'自由建设'}</small>
     <h2>${region}</h2><div class="atlasScale">${boundary*2} × ${boundary*2}　<span>${chunks} × ${chunks} 区块</span></div>
       <button class="plate" id="atlasMaps">选择地图　N</button>
-      ${islands?'<p>右击目标岛，部队会自动乘船</p>':forestMap?'<p>守住林口，也可伐木开路</p>':''}</div>
+      ${islands?'<p>建造船坞和运输船，运兵登陆</p>':forestMap?'<p>守住林口，也可伐木开路</p>':''}</div>
     <div class="wind"><b>北</b><svg viewBox="-50 -50 100 100">
      <circle r="32"/><circle r="29"/><circle r="19" stroke-dasharray="1 4"/>
      <path d="M-22-22 0-9 22-22 9 0 22 22 0 9-22 22-9 0Z"/>
@@ -29,8 +29,21 @@ export function atlas(land:Valley,toggle:()=>void){
  ]:forestMap?[
    [(land.sim.capital??west).x,(land.sim.capital??west).z,'我方主城'],[-247,-208,'灰 雁 湖'],[247,208,'苔 镜 湖'],[spine(-202),-202,'北 松 隘'],[0,0,'鹿 鸣 关'],[spine(202),202,'南 杉 口'],[-237,-28,'暮 影 林'],[237,28,'银 枞 林']
  ]:huge?[[(land.sim.capital??west).x,(land.sim.capital??west).z,'我方主城'],[-244,-272,'霜 松 岭'],[-234,-182,'苍镜湖'],[-310,62,'鹭泽'],[-132,284,'绿湾'],[river(-34),-34,'长 川 渡'],[190,-193,'金 风 原'],[232,124,'琥珀湖'],[191,307,'赤 岩 丘 陵'],[146,-292,'雁归湖']]:[[(land.sim.capital??west).x,(land.sim.capital??west).z,'我方主城'],[-122,-136,'霜 松 岭'],[-117,-91,'苍镜湖'],[river(-17),-17,'长 河 渡'],[102,-88,'金 风 原'],[116,62,'琥珀湖'],[-66,142,'绿湾'],[82,140,'赤 岩 丘 陵']];
+ if(watching){
+   el('atlas').querySelector('.atlasHint span')!.textContent='单击拉近 · 数字键定位领主'
+   el('atlas').querySelector('.atlasName small')!.textContent='群 雄 之 地　 ◆　 实时观战'
+   el('atlas').querySelector('.atlasName p')?.remove()
+   places.shift()
+   for(const side of land.sim.players!){
+     const seat=side.owner!+1
+     places.splice(seat-1,0,[side.capital!.x,side.capital!.z,'领主 '+seat])
+   }
+ }
  const markers=places.map(([x,z,text],i)=>{
    const node=document.createElement('div');node.className=i?'place':'place seat';node.textContent=text;
+   if(watching&&i<land.sim.players!.length){
+     node.className='place seat';node.style.color=colors[i]
+   }
    el('atlas').append(node);return {x,z,node}
  });
  const compass=el('atlas').querySelector<HTMLElement>('.wind')!;
@@ -39,15 +52,6 @@ export function atlas(land:Valley,toggle:()=>void){
    if(surface.width!==innerWidth||surface.height!==innerHeight){surface.width=innerWidth;surface.height=innerHeight}
    ctx.clearRect(0,0,innerWidth,innerHeight);
    if(v.distance<315)return;
-   for(const {left,right,z} of ferries){
-     const a=land.point({x:left,z}),b=land.point({x:right,z});
-     if(land.duel&&(!land.duel.known({x:left,z})||!land.duel.known({x:right,z})))continue;
-     ctx.beginPath();ctx.moveTo(a.x,a.z);ctx.lineTo(b.x,b.z);
-     ctx.strokeStyle='#ffdfa3';ctx.lineWidth=1.7;ctx.setLineDash([4,5]);ctx.stroke();ctx.setLineDash([]);
-     for(const p of [a,b]){
-       ctx.fillStyle='#172a2e';ctx.beginPath();ctx.arc(p.x,p.z,3.8,0,Math.PI*2);ctx.fill();ctx.stroke()
-     }
-   }
    const own=land.sim.active,scout=own.find(u=>land.selected.has(u.id)&&u.route.length);
    // One representative route for the selected formation keeps packed columns readable.
    if(scout){

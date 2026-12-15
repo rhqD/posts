@@ -7,7 +7,7 @@ function chunk(name,data){
  bytes.writeUInt32BE(data.length);body.copy(bytes,4);bytes.writeUInt32BE(crc32(body),bytes.length-4);
  return bytes
 }
-function thumbnail({trees,bank,land,boundary,forestMap,islands,lanes,ferries,bridges,river,west,eastern}){
+function thumbnail({trees,bank,land,boundary,forestMap,islands,lanes,bridges,river,west,eastern}){
  const n=252,scale=n/(2*boundary),px=x=>Math.floor(n/2+x*scale),coord=i=>(i+.5-n/2)/scale;
  const pixels=Buffer.alloc((n+1)*n),palette=[];
  for(const tint of [0x174760,0x278080,0xe1bf7b,0x81713d,forestMap?0x758447:0x9b9b50,
@@ -38,7 +38,6 @@ function thumbnail({trees,bank,land,boundary,forestMap,islands,lanes,ferries,bri
  }
  for(const [x,z,u,v] of lanes)line(x,z,u,v);
  for(const z of bridges)line(river(z)-8,z,river(z)+8,z,true);
- for(const {left,right,z} of ferries)line(left,z,right,z,true);
  for(const [i,p] of [west,eastern].entries()){
    for(let x=-7;x<=7;x++)for(let z=-7;z<=7;z++){
      const d=Math.abs(x)+Math.abs(z);

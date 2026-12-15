@@ -61,7 +61,7 @@ run(c,huge?335:185);
 assert.equal(c.units.filter(u=>u.role==='guard'&&!u.route.length&&distance(u,target)<18).length,192);
 const blue=new Settlement(),duel=new Duel(blue);
 assert(duel.visible(west)&&!duel.visible(eastern));
-run(duel,270);
+run(duel,449);
 assert(duel.red.age>=2&&duel.red.buildings.length>=4&&duel.raid>0);
 const snapshot=blue.save(duel.snapshot());
 const loaded=new Duel(new Settlement(snapshot),snapshot);

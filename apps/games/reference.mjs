@@ -1,9 +1,11 @@
 // Generate a readable numerical reference straight from the live balance tables.
+import {loadPacks} from './packs/registry.mjs';
 import {buildSync} from 'esbuild';
 import {writeFileSync} from 'node:fs';
-const entries=['settlement','roster','progression','technology','ratings'];
+loadPacks();
+const entries=['civilizations','settlement','roster','progression','technology','ratings'];
 const {contents}=buildSync({stdin:{contents:entries.map(k=>"export * from './src/"+k+"'").join(';'),resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
-const {Settlement,topics,schools,byId,allRoles,roles,catalogue,groups,bonusAgainst,power,armor,reach,rangedHit,rankNames,ages,names,prerequisites,requiredAge,ageNeeds,researchCost,baseline,specialized,discovery,benefit,primary,tierNames,nextTier,effect}=await import('data:text/javascript;base64,'+Buffer.from(contents).toString('base64'));
+const {packs,Settlement,topics,schools,byId,allRoles,roles,catalogue,groups,bonusAgainst,power,armor,reach,rangedHit,rankNames,ages,names,prerequisites,requiredAge,ageNeeds,researchCost,baseline,specialized,discovery,benefit,primary,tierNames,nextTier,effect,trainingSeconds}=await import('data:text/javascript;base64,'+Buffer.from(contents).toString('base64'));
 const base=new Settlement(),full=new Settlement();
 full.age=4;
 for(const t of topics)full.learned.add(t.id);
@@ -18,17 +20,19 @@ function table(header,data){
 }
 const price=cost=>cost.map((n,i)=>n?n+' '+names[i]:'').filter(Boolean).join('、');
 const kinds=Object.keys(catalogue).sort((a,b)=>requiredAge(a)-requiredAge(b));
+rows.push('## 势力与城堡专属兵种','','下面的费用与属性按通用基础值列出。势力加成会在对局中生效，实际招募价格按资源分别四舍五入。每局只能训练自己势力的专属兵种。','');
+table(['势力','标识','地域意象','常驻加成','战术机制','城堡时代专属兵种','战术'],packs.map(p=>[p.zh.name,p.id,p.zh.place,p.zh.description,p.zh.trait,p.zh.unit,p.zh.detail]));
 rows.push('## 时代晋级','','任选两种建筑时，每种只计一次。城镇中心升级时暂停本地生产，其他城镇中心可继续工作。','');
 table(['目标','已建成的建筑','费用','用时'],[1,2,3].map(n=>{
  const plan=researchCost('hall',n);
  return [ages[n+1],ageNeeds[n],price(plan.cost),plan.time+' 秒']
 }));
-rows.push('## 建筑','','建造用时按一名农民计算。城镇中心的造价和用时适用于城堡时代起增建的城镇中心。','');
+rows.push('## 建筑','','建造用时按一名村民计算。城镇中心的造价和用时适用于城堡时代起增建的城镇中心。','');
 table(['建筑','时代','前置','建造费用','用时','耐久','可生产单位或用途'],kinds.map(k=>{
  const b=catalogue[k],units=allRoles.filter(r=>roles[r].kind===k).map(r=>roles[r].title);
  return [b.title,ages[requiredAge(k)],k==='hall'?'开局赠送一座':prerequisites[k]?catalogue[prerequisites[k]].title:'—',price(b.cost),b.time+' 秒',b.hp,units.join('、')||b.desc]
 }));
-rows.push('## 单位属性','','费用和生产用时按首次开放时计算，科技和时代加成另计。','');
+rows.push('## 单位属性','','费用按首次开放时计算。生产用时按游戏内秒数列出，箭头右侧为完成全部进阶和科技后的用时，船只包含「造船匠」加成。','');
 for(const [family,name] of Object.entries(groups)){
  rows.push('### '+name,'');
  const data=allRoles.filter(r=>roles[r].family===family).map(r=>{
@@ -37,7 +41,7 @@ for(const [family,name] of Object.entries(groups)){
    const endurance=compare(s.hp,s.hp+12*rank+(r==='worker'?15:0));
    const defenses=[false,true].map(flag=>compare(armor(base,r,flag),armor(full,r,flag)));
    const advantage=s.bonus.map(f=>groups[f]+' ×'+bonusAgainst(r,f)).join('、');
-   return [s.title,ages[s.age].replace('时代',''),catalogue[s.kind].title,price(s.cost),base.duration({kind:s.kind,level:baseline(s.kind)},r)+' 秒',endurance,offense,...defenses,compare(reach(base,r),reach(full,r))||'—',s.speed,advantage||'—']
+   return [s.title,ages[s.age].replace('时代',''),catalogue[s.kind].title,price(s.cost),compare(s.time,trainingSeconds(r,rank,true))+' 秒',endurance,offense,...defenses,compare(reach(base,r),reach(full,r))||'—',s.speed,advantage||'—']
  });
  table(['单位','时代','生产建筑','费用','用时','生命','攻击','近防','远防','距离','移速','优势对局'],data)
 }

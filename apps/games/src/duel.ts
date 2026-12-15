@@ -1,10 +1,14 @@
+import {surface} from './map';
+import {specializes,textOf} from './civilizations';
 import {planned} from './walls';
 import {Settlement,Site,Person,Role,Kind,Point,roles,catalogue,home,gap,dist,isSource,Source,barrier,buildingHealth,roster} from './settlement';
 
 import {armor,power,reach,rangedHit,shoots} from './ratings';
+import {researchCost} from './progression';
 import {topics,grade} from './technology';
 export type Target=Site|Person;
 import {coast} from './geography';
+import {buildPort,trainTransport,expedition} from './island-ai';
 import {grand,huge,islands,eastern,visionWidth} from './scale';
 export const east=eastern;
 export const span=visionWidth;
@@ -24,30 +28,54 @@ export function impact(attacker:Role,target:Target){
  if('kind'in target)return spec.structure;
  return bonusAgainst(attacker,roles[target.role].family)
 }
+// Only living soldiers of this player count. Re-evaluate on impact so a
+// casualty, a new order or boarding a ship breaks the line immediately.
+export function shieldLine(side:Settlement,u:Person){
+ const rule=side.traits.shieldLine;
+ if(!rule||!u.hold||u.shelter||roles[u.role].family!=='foot'||health(u)<=0)return 0;
+ let n=1;
+ for(const v of side.units){
+   if(v===u||!v.hold||v.shelter||roles[v.role].family!=='foot'||health(v)<=0||dist(u,v)>rule.radius)continue;
+   if(++n>=rule.minimum)return rule.armor
+ }
+ return 0
+}
+// Compare terrain (including bridge decks), never animated meshes or the camera.
+export const altitude=(p:Point)=>Math.round(surface(p.x,p.z)*100);
+export function downhill(side:Settlement,u:Person,t:Target){
+ const rule=side.traits.highGround;
+ if(!rule||roles[u.role].family!=='ranged'||!('role'in t)||vessel(t.role))return 0;
+ return altitude(u)-altitude(t)>=Math.round(rule.height*100)?rule.power:0
+}
 export function hitValue(side:Settlement,u:Person,t:Target){
  const base=power(side,u.role,u.rank)*impact(u.role,t);
  if('kind'in t)return base*(roles[u.role].family==='engine'&&side.learned.has('siege2')?1.2:1);
- return base+(t.moving&&shoots(u.role)&&side.learned.has('aim1')?2:0)
+ return base+downhill(side,u,t)+(t.moving&&shoots(u.role)&&side.learned.has('aim1')?2:0)
 }
 const distance=(u:Point,t:Target)=>'kind'in t?gap(u,t):dist(u,t);
 const canAttack=(u:Person)=>roles[u.role].power>0&&!u.shelter&&!u.enemy;
 const hasFallen=(t:Target)=>('kind'in t&&t.removed)||health(t)<=0;
 
+// The opening plan trains four villagers before advancing. Leave time
+// for the range and its archers before the first normal-difficulty raid.
+const openingTime=4*roles.worker.time+researchCost('hall',1).time;
+const firstRaid=(difficulty:number)=>openingTime+[305,190,115][difficulty];
 export class Duel{
+ onShot?:(a:Target,b:Target,time:number)=>void;
  difficulty=1;
  setDifficulty(n:number){
    if(![0,1,2].includes(n))return;
    this.difficulty=n;
-   if(!this.raid)this.nextRaid=[355,240,165][n]
+   if(!this.raid)this.nextRaid=firstRaid(n)
  }
  red:Settlement;winner:''|'blue'|'red'='';
- nextRaid=240;raid=0;nextPlan=0;nextFight=0;lastWarning=-30;
+ nextRaid=firstRaid(this.difficulty);raid=0;nextPlan=0;nextFight=0;lastWarning=-30;
  sight=new Uint8Array(span*span);revision=0;
  private lit:number[]=[];
  get otherUnits(){return this.red.units}
  get otherBuildings(){return this.red.buildings}
  sideFor(t:Target){return t.owner!==undefined?this.blue.players![t.owner]:t.enemy?this.red:this.blue}
- ally(t:Target){return t.team!==undefined&&t.team===this.blue.team&&t.owner!==this.blue.owner}
+ ally(t:Target,side=this.blue){return t.team!==undefined&&t.team===side.team&&t.owner!==side.owner}
  constructor(public blue:Settlement,saved?:string,readonly practice=false,network=false){
    if(network){this.red=blue;return}
    const red=this.red=new Settlement(saved,blue);
@@ -58,6 +86,7 @@ export class Duel{
    if(saved){
      const d=JSON.parse(saved).duel;
      this.difficulty=d.difficulty??1;this.nextRaid=d.nextRaid;this.raid=d.raid;this.winner=d.winner;
+     if(!this.raid&&this.nextRaid===[355,240,165][this.difficulty])this.nextRaid=firstRaid(this.difficulty);
      if(huge){
        for(let i=0;i<d.explored.length;i+=2)this.sight.fill(1,d.explored[i],d.explored[i+1])
      }else for(const i of d.explored)this.sight[i]=1;
@@ -86,7 +115,7 @@ export class Duel{
        explored.push(start,i)
      }
    }else this.sight.forEach((x,i)=>{if(x)explored.push(i)});
-   return {difficulty:this.difficulty,red:{age,units,stock,delivered,nextId,research,promotions,learned:[...this.red.learned]},explored,winner:this.winner,nextRaid:this.nextRaid,raid:this.raid}
+   return {difficulty:this.difficulty,red:{civilization:this.red.civilization,age,units,stock,delivered,nextId,research,promotions,learned:[...this.red.learned]},explored,winner:this.winner,nextRaid:this.nextRaid,raid:this.raid}
  }
  visible(p:Point){return this.sight[cell(p.x,p.z)]===2}
  known(p:Point){return !!this.sight[cell(p.x,p.z)]}
@@ -109,7 +138,6 @@ export class Duel{
  attackBlocker(group:Person[],target:Target){
    if(this.ally(target))return '友方不可攻击';
    if(!target.enemy||!this.visible(target)||hasFallen(target))return '目标不可攻击';
-   if('role' in target&&target.voyage)return '渡船靠岸后才可交战';
    return group.some(canAttack)?'':'请选择可作战的部队'
  }
  attack(group:Person[],target:Target){
@@ -119,14 +147,6 @@ export class Duel{
    for(const u of force){this.blue.resetOrders(u);u.command=target.id}
    this.blue.escort(group,force[0])
    return true
- }
- private port(worker:Person){
-   const a=this.red;
-   if(a.short(catalogue.dock.cost))return;
-   for(let dz=-40;dz<=40;dz+=4)for(let x=110;x<=328;x+=1){
-     const z=east.z+dz;
-     if(!a.placement('dock',x,z,0).reason&&a.build('dock',x,z,0,[worker]))return
-   }
  }
  private construct(k:Kind,worker:Person){
    const a=this.red;
@@ -142,13 +162,13 @@ export class Duel{
  // Respond to observed local pressure and diversify the standing force.
  private enlist(camps:Site[],soldiers:Person[],threat:Person[],preferred:Kind){
    const a=this.red;
-   const options=camps.flatMap(b=>available(b.kind,a.age).filter(r=>!civilian(r)&&!a.short(roles[r].cost)).map(r=>{
+   const options=camps.flatMap(b=>available(b.kind,a.age,a.civilization).filter(r=>!civilian(r)&&!a.short(a.fee(r))).map(r=>{
      const spec=roles[r];
      const matches=threat.reduce((v,t)=>v+impact(r,t)-1,0);
      const count=soldiers.filter(u=>u.role===r).length;
      const aid=spec.family==='support';
      const value=aid?(count||soldiers.length<5?-12:r==='healer'?3:1.65):
-      (preferred===b.kind?1.4:0)+Math.min(7,2*matches)+.5*a.rank(r)
+      (spec.civilization?2:specializes(a.pack,spec.family) ? .8 : 0)+(preferred===b.kind?1.4:0)+Math.min(7,2*matches)+.5*a.rank(r)
        +.25*(spec.age-1)-1.2*count+(spec.family==='engine'&&threat.length?-1.8:0);
      return {b,r,value}
    }));
@@ -178,6 +198,7 @@ export class Duel{
      else if(!barracks)this.construct('barracks',builder);
      else if(!has('mill'))this.construct('mill',builder);
      else if(!farm)this.construct('field',builder);
+     else if(islands&&!has('dock'))buildPort(a,hall,builder);
      else if(fortify&&!has('watch'))this.construct('watch',builder);
      else if(archery&&!has('range'))this.construct('range',builder);
      else if(a.age>=2&&!has('market')&&(!archery||a.stock[1]>=155))this.construct('market',builder);
@@ -189,10 +210,10 @@ export class Duel{
      else if(a.age>=2&&!archery&&this.difficulty>0&&!has('smith'))this.construct('smith',builder);
      else if(a.age>=3&&this.difficulty>0&&!has('monastery')&&a.stock[2]>=100)this.construct('monastery',builder);
      else if(a.age>=3&&a.stock[3]>=260&&!has('castle'))this.construct('castle',builder);
-     else if(islands&&a.age>=2&&!has('dock')&&a.stock[1]>165)this.port(builder);
    }
    const port=town.find(s=>s.kind==='dock'&&s.progress===1);
-   if(port&&!port.queue&&!port.upgrade&&a.stock[1]>120){
+   const needTransport=islands&&port&&trainTransport(a,port);
+   if(port&&!needTransport&&!port.queue&&!port.upgrade&&a.stock[1]>120){
      if(!a.units.some(u=>u.role==='fishing'))a.recruit(port,'fishing');
      else if(!a.units.some(u=>u.role==='galley'))a.recruit(port,'galley')
    }
@@ -239,7 +260,16 @@ export class Duel{
        if(node&&a.collect(u,node))break;
      }
    }
-   if(a.time>=this.nextRaid&&soldiers.length>=3&&(!archery||a.time>=this.nextRaid+24)){
+   const ready=a.time>=this.nextRaid&&soldiers.length>=3&&(!archery||a.time>=this.nextRaid+24);
+   if(islands){
+     const size=ready?Math.min(this.difficulty+this.raid+2,soldiers.length-(fortify?2:1)):0;
+     if(expedition(a,hall,this.blue.sites[0],size)){
+       this.raid++;this.nextRaid=a.time+Math.max(60,[165,127,96][this.difficulty]-10*this.raid);
+       this.blue.tell(this.red.pack?textOf(this.red.pack).name+' · 敌军出发了，注意防守城镇中心':'东境军队出发了 · 注意防守城镇中心')
+     }
+     return
+   }
+   if(ready){
      const goal=this.blue.sites[0];
      this.raid++;this.nextRaid=a.time+Math.max(60,[165,127,96][this.difficulty]-10*this.raid);
      const pool=soldiers.filter(u=>!u.command&&roles[u.role].power);
@@ -247,16 +277,19 @@ export class Duel{
      const force=pool.slice(0,Math.min(this.difficulty+this.raid,soldiers.length-(fortify?2:1)));
      for(const u of force){a.resetOrders(u);u.command=goal.id}
      if(force.length>=3)a.escort(soldiers.filter(u=>!u.escort),force[0])
-     this.blue.tell('东境军队出发了 · 注意防守城镇中心')
+     this.blue.tell(this.red.pack?textOf(this.red.pack).name+' · 敌军出发了，注意防守城镇中心':'东境军队出发了 · 注意防守城镇中心')
    }
  }
  private hurt(side:Settlement,opponent:Settlement,t:Target,amount:number,ranged=true){
-   if(side.players)opponent=this.sideFor(t);
+   if(side.players){
+     if(side.owns(t)||this.ally(t,side))return;
+     opponent=this.sideFor(t)
+   }
    if('role'in t){
      let protection=0;
-     for(const v of opponent.units)if(v.role==='cantor'&&!v.shelter&&!v.voyage&&!hasFallen(v)&&dist(v,t)<=roles.cantor.reach)
+     for(const v of opponent.units)if(v.role==='cantor'&&!v.shelter&&!hasFallen(v)&&dist(v,t)<=roles.cantor.reach)
        protection=Math.max(protection,.15+.05*(v.rank||0));
-     amount=(amount-armor(opponent,t.role,ranged))*(1-protection)
+     amount=(amount-armor(opponent,t.role,ranged)-(ranged?shieldLine(opponent,t):0))*(1-protection)
    }
    t.damage=(t.damage||0)+Math.max(1,Math.round(amount));t.flash=side.time;
    if(!t.enemy&&side.time-this.lastWarning>17){
@@ -269,8 +302,7 @@ export class Duel{
    }
  }
  protected combat(side:Settlement,opponent:Settlement,foes=[opponent],seen=(t:Target)=>side.enemy||this.visible(t)){
-   // Passengers stay visible to scouts but only engage after landing.
-   const allies=side.active.filter(u=>!u.voyage),enemies=foes.flatMap(p=>p.active.filter(u=>!u.voyage));
+   const allies=side.active,enemies=foes.flatMap(p=>p.active);
    const buildings=foes.flatMap(p=>p.buildings.filter(b=>!planned(b)));
    const targets:Target[]=[...enemies,...buildings];
    const byId=new Map(targets.map(t=>[t.id,t]));
@@ -301,7 +333,7 @@ export class Duel{
        const d=gap(u,s);
        if(!hasFallen(u)&&d<nearest&&(!side.players||seen(u))){nearest=d;foe=u}
      }
-     if(foe){s.pulse=side.time;this.hurt(side,opponent,foe,(s.kind==='castle'?15:5)+(side.learned.has('watch2')?4:2)*n+2*(s.level-1))}
+     if(foe){s.pulse=side.time;this.onShot?.(s,foe,side.time);this.hurt(side,opponent,foe,(s.kind==='castle'?15:5)+(side.learned.has('watch2')?4:2)*n+2*(s.level-1))}
    }
    for(const u of allies){
      const spec=roles[u.role];
@@ -352,12 +384,14 @@ export class Duel{
            continue
          }
        }
-       u.chasing=true;continue
+       u.chasing=side.players?target.id:true;continue
      }
-     side.stop(u);u.chasing=true;
+     side.stop(u);u.chasing=side.players?target.id:true;
      u.angle=Math.atan2(target.x-u.x,target.z-u.z);
+     if(u.role==='trebuchet'&&u.deployment!==60)continue;
      if(u.strike!==undefined&&side.time-u.strike<spec.interval)continue;
      u.strike=side.time;
+     if(rangedHit(u.role))this.onShot?.(u,target,side.time);
      this.hurt(side,opponent,target,hitValue(side,u,target),rangedHit(u.role));
      if(u.role==='breaker'&&'role'in target){
        let n=0;

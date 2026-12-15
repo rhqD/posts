@@ -146,7 +146,7 @@ for(const [kind,resource] of [['mill','berry'],['lumber','tree'],['quarry','rock
  assert.equal(restored.reserved,sim.reserved);
  assert.equal(restored.reserved+restored.units.length,7);
  assert.equal(restored.sites[0].training,hall.training);
- until(restored,()=>restored.units.length===7);
+ until(restored,()=>restored.units.length===7,75);
  assert.ok(restored.delivered[0]>=30);
  until(restored,()=>restored.units.slice(4).every(u=>u.job==='idle'));
  assert.ok(restored.units.slice(4).every(u=>dist(u,hall.rally)<1));

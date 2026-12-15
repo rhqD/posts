@@ -2,13 +2,16 @@
 :root{color-scheme:dark;--brass:#edc783;--serif:"Songti SC","STSong","Noto Serif CJK SC",serif}
 body{margin:0;min-height:100vh;min-height:100svh;display:flex;flex-direction:column;padding:clamp(18px,4vh,46px) clamp(25px,7.6vw,155px);color:#fff3d8;background:#091a21;font:16px/1.6 system-ui,"PingFang SC","Microsoft Yahei",sans-serif}
 body::before{content:"";position:fixed;inset:0;z-index:-1;background:linear-gradient(90deg,#06151bf7 0%,#07171eed 22%,#07171e93 41%,transparent 69%),linear-gradient(0deg,#07151de8,transparent 30%,transparent 80%,#08131944),url("/*COVER*/") 65% center/cover}
-header,header button,.mode,.kicker{display:flex;align-items:center}
+header,header button,.mcpLink,.mode,.kicker{display:flex;align-items:center}
 header{gap:13px;color:var(--brass);font:600 14px Georgia,serif;letter-spacing:.25em}
 .crest{width:39px;filter:drop-shadow(1px 2px 3px #0008)}
 button{padding:0;font:inherit;cursor:pointer;border:none;color:inherit;background:transparent}
-header button{gap:9px;margin-left:auto;font:500 14px system-ui;color:#ffedcf;border:1px solid #efcd9259;background:#091820b8;padding:10px 16px;border-radius:4px}
+dialog a{color:var(--brass)}
+.mcpLink{margin-left:auto;letter-spacing:0;text-decoration:none}
+.mcpLink svg{width:18px;fill:none;stroke:var(--brass);stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+header button,.mcpLink{gap:9px;font:500 14px system-ui;color:#ffedcf;border:1px solid #efcd9259;background:#091820b8;padding:10px 16px;border-radius:4px}
 header button span{font:600 13px Georgia;border:1px solid;border-radius:100%;text-align:center;width:18px;height:18px;color:var(--brass)}
-button:hover{color:white;background-color:#172f39}
+button:hover,.mcpLink:hover{color:white;background-color:#172f39}
 :focus-visible{outline:3px solid #fff0b8;outline-offset:4px}
 main{margin-block:auto;padding:clamp(35px,6vh,100px) 0;width:min(100%,460px)}
 .kicker{margin:0;color:var(--brass);letter-spacing:.34em;font-size:13px;gap:14px}
@@ -35,7 +38,7 @@ dialog p{font-size:15px;margin:10px 0}
  body{padding:max(18px,env(safe-area-inset-top)) 6vw max(22px,env(safe-area-inset-bottom))}
  body::before{background:linear-gradient(#07151d66,transparent 13%,#07151d12 21%,#07151de8 49%,#07151d 85%),url("/*COVER*/") 81% top/auto 64% no-repeat}
  header{font-size:11px;gap:8px;text-shadow:1px 1px 4px #06151b}
- header button{padding:8px 10px;font-size:13px}
+ header button,.mcpLink{padding:8px 10px;font-size:13px}
  .crest{width:30px}
  main{padding:clamp(145px,27svh,360px) 0 26px;margin:0 auto auto}
  nav{width:100%;gap:10px}
@@ -46,6 +49,7 @@ dialog p{font-size:15px;margin:10px 0}
  h1{margin:7px 0;font-size:clamp(40px,12vw,65px)}
  footer{text-align:center}
 }
+@media(max-width:460px){header>span{display:none}}
 @media(max-height:660px) and (min-width:721px){
  body{padding-block:15px}
  main{padding:16px 0}

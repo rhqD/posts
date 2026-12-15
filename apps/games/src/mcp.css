@@ -1,0 +1,69 @@
+*{box-sizing:border-box}
+:root{color-scheme:dark;--gold:#efcb89;--edge:#d4b67942;--ink:#0a1a20;--title:#fff0ce;--serif:"Songti SC","STSong","Noto Serif CJK SC",serif}
+body{margin:0;background:var(--ink);color:#d7dedb;font:16px/1.85 system-ui,"PingFang SC","Microsoft Yahei",sans-serif;overflow-wrap:anywhere}
+body::before{content:"";position:absolute;inset:0 0 auto;height:510px;z-index:-1;background:linear-gradient(0deg,var(--ink) 1%,transparent 60%,#08131b7a),linear-gradient(90deg,#06151bf7 8%,#07171ed9 42%,#07171e36 90%),url("/*COVER*/") 74% 48%/cover}
+header,main,footer{width:min(90%,850px);margin:auto}
+header,.brand,#download,pre,.choices{display:flex;align-items:center}
+header{justify-content:space-between;padding:26px 0;font-size:14px}
+.brand{font:600 14px Georgia,serif;letter-spacing:.22em;gap:12px}
+.crest{width:42px;filter:drop-shadow(0 3px 5px #0008)}
+a{color:var(--gold);text-underline-offset:.25em}
+a:hover{color:#fff}
+header a,#download,footer a{text-decoration:none}
+#home{color:var(--title);text-shadow:0 1px 4px #000}
+.hero{padding:35px 0 40px}
+.kicker{font-size:13px;letter-spacing:.22em;color:var(--gold)}
+h1,h2{font-family:var(--serif);color:var(--title);margin:0;line-height:1.35}
+h1{font-size:clamp(36px,6vw,56px);letter-spacing:.06em;margin:10px 0;text-shadow:0 3px 12px #050e14}
+.hero p{max-width:480px;margin:0 0 24px;color:#fff6e7;text-shadow:0 1px 5px #000}
+#download{width:fit-content;gap:10px;border:1px solid #ffe7a9;border-radius:5px;padding:11px 20px;color:#1d231f;background:linear-gradient(#ffe3a7,#dda95e);font-weight:650;box-shadow:0 4px 16px #0005}
+#download svg{width:21px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+#download span{padding-left:12px;border-left:1px solid #5f43186b;font:14px Georgia,serif}
+#download:hover{filter:brightness(1.09)}
+.checksum{font-size:13px;color:#c7d2cf;margin-top:14px}
+summary,button{cursor:pointer}
+main{counter-reset:steps}
+section,aside{padding:30px 0;border-top:1px solid var(--edge)}
+section{counter-increment:steps;padding-left:56px;position:relative}
+section:before{content:counter(steps,decimal-leading-zero);position:absolute;left:0;top:28px;font:italic 26px/1.45 Georgia,serif;color:var(--gold)}
+h2{font-size:25px;letter-spacing:.05em;margin-bottom:16px}
+p{margin:14px 0}
+p:last-child{margin-bottom:0}
+p code,.checksum code{color:#ffdd9f;font-size:.94em}
+.note{font-size:14px;color:#a6bfbe}
+code{font-family:ui-monospace,"SF Mono",Consolas,monospace}
+pre{justify-content:space-between;gap:14px;background:#061217;border:1px solid #29424b;border-radius:5px;margin:14px 0;padding:12px 14px 12px 18px;white-space:pre-wrap;line-height:1.75;color:#b6ebdf;font-size:14px}
+pre code{min-width:0}
+.prompt code{font:15px/1.8 system-ui,sans-serif;color:#e6e2cd}
+button{padding:6px 12px;font:14px/1.55 system-ui;color:var(--gold);background:#12292f;border:1px solid var(--edge);border-radius:4px;flex:none}
+button:hover{background:#20393e}
+.profile{display:flex;align-items:center;gap:16px;color:var(--gold)}
+select{font:inherit;font-size:15px;background:#12292f;color:var(--title);border:1px solid var(--edge);border-radius:4px;padding:8px 24px 8px 12px;cursor:pointer}
+#scope{margin:10px 0 20px}
+.skill{margin-top:15px;color:var(--gold)}
+.skill p{color:#d7dedb}
+.choices{gap:8px;flex-wrap:wrap}
+[hidden],.choices:not([hidden])~.choice h3{display:none}
+.choices button[aria-pressed=true]{border-color:var(--gold);color:var(--title);background:#493b25}
+aside details{padding:12px 0;border-bottom:1px solid #a5bcc022}
+aside summary{color:var(--title)}
+summary:hover{color:var(--gold)}
+footer{text-align:center;padding:8px 0 44px}
+@media(max-width:640px){
+ body{font-size:15px}
+ body::before{background-position:68% center}
+ header{padding:18px 0}
+ .brand{font-size:11px;gap:7px}
+ .crest{width:34px}
+ .hero{padding:24px 0 30px}
+ #download{font-size:14px;padding:11px 13px;gap:8px}
+ #download span{font-size:12px;padding-left:8px}
+ section,aside{padding:22px 0}
+ h2{font-size:22px}
+ section h2{padding-left:38px}
+ section:before{top:22px;font-size:21px}
+ button{font-size:13px;padding:7px 9px}
+ pre{font-size:13px;gap:8px;padding:12px;align-items:flex-start}
+ .prompt{flex-direction:column}
+ .prompt button{align-self:flex-end}
+}

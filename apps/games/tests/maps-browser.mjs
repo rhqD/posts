@@ -54,7 +54,7 @@ try{
  await page.click('#atlasHome');await wait(800);await shot('island-home');
  await mini(-83,158);await wait(850);await shot('port');
  const island=await save('islands.town');assert.equal(island.world,'tide-isles-1');
- // Move the initial party close to a public landing in the disposable profile.
+ // Move the initial party close to a former ferry route in the disposable profile.
  await page.addInitScript(()=>{
    if(sessionStorage.getItem('party-set'))return;
    const k='river-crown.islands.town.1',d=JSON.parse(localStorage.getItem(k));
@@ -63,12 +63,15 @@ try{
    localStorage.setItem(k,JSON.stringify(d))
  });
  await page.reload();await ready();await page.keyboard.press('v');
- await mini(0,158,'right');await mini(-64,158);await page.mouse.move(430,43);await wait(5350);await shot('sailing');
- const crossing=await save('islands.town');console.log('passengers',crossing.units.filter(u=>u.voyage).length);
- assert(crossing.units.slice(0,3).every(u=>u.voyage));
- await page.reload();await ready();await wait(6300);
+ await mini(0,158,'right');
+ await page.waitForFunction(()=>document.querySelector('#notice')?.textContent.includes('运输船'),null,{timeout:4000});
+ await shot('transport-required');
+ await wait(1000);
+ const crossing=await save('islands.town');
+ assert(crossing.units.every(u=>!u.voyage&&u.x<-84));
+ await page.reload();await ready();await wait(1200);
  const arrived=await save('islands.town');
- assert(arrived.units.slice(0,3).every(u=>!u.voyage&&u.x>-41));
+ assert(arrived.units.every(u=>!u.voyage&&u.x<-84));
  await mini(0,0);await wait(950);await measure('island');
  await page.click('#mapLink');await page.click('[data-game=duel]');await go('forest',true);
  await page.waitForSelector('#mission');const battle=await save('forest.duel');assert(battle.duel);
@@ -84,5 +87,5 @@ try{
  await page.click('#mapLink');await go('grand');assert.match(await page.textContent('.atlasScale'),/16 × 16/);
  await page.click('#atlasMaps');await go('highland');assert.match(await page.textContent('.atlasScale'),/32 × 32/);
  assert.deepEqual(errors,[]);
- console.log('Map library, switches, temporary crossing, restore OK')
+ console.log('Map library, switches, cross-sea orders blocked, restore OK')
 } finally{await browser.close()}

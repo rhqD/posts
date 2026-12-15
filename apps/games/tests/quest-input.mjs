@@ -77,7 +77,7 @@ export async function checkOrders(page,path,snap){
  const save=async()=>page.evaluate(()=>JSON.parse(localStorage.getItem('river-crown.town.2')));
  const initial=await save();
  await snap('order-start');
- await point(-22.6,27.65);await press();await check(/农民 · 待命/);
+ await point(-22.6,27.65);await press();await check(/村民 · 待命/);
  await point(-23.6,28.5);await press('right','a-button');await check(/已下令 · 移动/);
  await snap('order-move');await wait(450);await end();
  const moved=await save();
@@ -88,7 +88,7 @@ export async function checkOrders(page,path,snap){
  }
  // Re-enter with the head still tilted and select the same villager again.
  await start('#visitVR');
- await point(moved.units[0].x,moved.units[0].z);await press();await check(/农民 · 右扳机选中/);
+ await point(moved.units[0].x,moved.units[0].z);await press();await check(/村民 · 右扳机选中/);
  await point(-20.95,28.15,'left');await press('left');await check(/已选 2 个单位/);
  await press('right','b-button');await check(/领地指令/);
  await point(-26,24.8);
@@ -117,7 +117,7 @@ export async function checkOrders(page,path,snap){
  assert.equal(saved.units.filter(u=>u.job==='collect'&&saved.sites.some(s=>s.id===u.target&&s.kind==='tree')).length,3);
  assert(saved.sites[0].queue||saved.units.length===5);
  await start('#visitVR');
- // Drag the north-up chart to the scout and select at the centre of the rotated board.
+ // Drag the north-up chart to the scout and select at the centre of the rotated field.
  await chart(-31,18);await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',1));
  await wait(220);await chart(-15.85,26.8);await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(950);
  center=[-15.85,26.8,36,-.38];
@@ -130,14 +130,22 @@ export async function checkOrders(page,path,snap){
  const onLeave=await save();
  await start('#vrButton');
  center=[-14.6,23.2,45,-.26];
- await point(-21,27.5);await press();await check(/农民/);
+ // The castle is 1.15 m to the right, beyond the former one-metre rim.
+ // Select with the HUD off and confirm that it stays selected on return.
+ await press('right','thumbstick');
+ await point(11,19);await press();await snap('field');
+ await press('right','thumbstick');await check(/城堡/);
+ await point(11,25);await press('right','a-button');await check(/集结点已设置/);
+ await point(-21,27.5);await press();await check(/村民/);
  await panel(0);await check(/住宅/);
  await panel(1);await check(/旋转建筑/);
  await point(-21,27.5);await press('right','a-button');await check(/移开|重叠/);
  await press('right','b-button');await check(/建造/);
  await panel(1);await point(-12.4,22);await press('right','a-button');await check(/已下令 · 移动/);
  await point(-21,23);await press();await check(/城镇中心/);
- await panel(3);await check(/开始迈向帝国时代/);await snap('order-age');
+ // A single villager button precedes the age action, even in Castle Age.
+ await check(/村民 .*进入帝国时代/);
+ await panel(1);await check(/开始迈向帝国时代/);await snap('order-age');
  await point(-28,32);await press();await check(/磨坊/);
  await panel(0);await check(/开始研究谷物烘干/);
  await press('right','b-button');
@@ -170,7 +178,7 @@ export async function checkOrders(page,path,snap){
  await point(-26,30);await press();await check(/仅友方通行/);
  await panel(0);await check(/已锁死/);await snap('order-gate');
  await panel(0);await check(/仅友方通行/);
- await point(-22.6,27.65);await press();await check(/农民 · 待命/);
+ await point(-22.6,27.65);await press();await check(/村民 · 待命/);
  await panel(0);await panel(7);await panel(3);await check(/木墙/);
  await point(-26,18.5);
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',1));await wait(260);

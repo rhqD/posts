@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "version": 1,
+  "id": "tide",
+  "zh": {
+    "name": "南宋",
+    "focus": "海军与攻城",
+    "description": "船只与攻城单位少耗 12% 木材，远防 +1",
+    "unit": "江防战车",
+    "detail": "机动攻城单位，擅长压制战船与攻城部队",
+    "place": "临安",
+    "seal": "宋",
+    "trait": "分段营造 · 在同一建筑连续排入同型船只或攻城单位，第二件起用时减少 15%。"
+  },
+  "en": {
+    "name": "Southern Song",
+    "focus": "Naval and siege",
+    "description": "Ships and siege units cost 12% less wood and gain +1 ranged armor.",
+    "unit": "Riverguard Cart",
+    "detail": "Mobile siege unit that counters warships and siege.",
+    "place": "Lin’an",
+    "seal": "S",
+    "trait": "Serial production · Queue identical ships or siege units together in one building. Each after the first takes 15% less time."
+  },
+  "color": "#27645e",
+  "families": [
+    "engine",
+    "navy"
+  ],
+  "discount": {
+    "resource": "wood",
+    "percent": 12
+  },
+  "buildings": {
+    "hall": "song",
+    "castle": "song"
+  },
+  "unique": {
+    "id": "tidecart",
+    "family": "engine",
+    "cost": [
+      100,
+      0,
+      50,
+      0
+    ],
+    "time": 37,
+    "hp": 155,
+    "speed": 2.24,
+    "power": 14,
+    "reach": 7.6,
+    "interval": 1.5,
+    "bonus": [
+      "navy",
+      "engine"
+    ],
+    "armor": [
+      1,
+      4
+    ],
+    "structure": 2.45,
+    "model": "covered"
+  },
+  "traits": {
+    "serial": {
+      "timePercent": 85,
+      "families": [
+        "engine",
+        "navy"
+      ]
+    }
+  },
+  "bonuses": {
+    "pierceArmor": 1
+  }
+}

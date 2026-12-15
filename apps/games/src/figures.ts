@@ -8,7 +8,10 @@ import {caravan} from './people';
 export const enum Bone {
  Base,Chest,Head,Thigh,Shin,Foot,OtherThigh,OtherShin,OtherFoot,
  Upper,Fore,OtherUpper,OtherFore,Cape,Tool,Grain,Timber,Ore,Stone,
- Mount,Muzzle,Tail,Front,FrontLower,FrontR,FrontRLower,Rear,RearLower,RearR,RearRLower,Count
+ Mount,Muzzle,Tail,Front,FrontLower,FrontR,FrontRLower,Rear,RearLower,RearR,RearRLower,Count,
+ // Villagers never ride. Use the spare mount slots for interchangeable
+ // tool heads so changing tasks needs neither a new batch nor a larger palette.
+ Hammer=Mount,Axe=Muzzle,Pick=Tail
 }
 export const bones=Bone.Count;
 const enum Finish {Hide,Steel,Mail,Cloth,Livery,Skin,Gold,Hair}
@@ -96,8 +99,8 @@ function face(b:Tailor,r:Role,rank:number,style:number){
    b.oval(bearded?ink:0x844938,0,1.601,.129,.028,.004,.007)
  }else b.oval(skin,0,1.681,.013,.111,.155,.119);
  if(civil){
-   const straw=(r==='worker'&&style===2)||r==='porter';
-   const cap=r==='artisan'||(r==='worker'&&style===0)?0x793d2c:r==='porter'?0x927049:team;
+   const straw=r==='worker'&&style===2;
+   const cap=r==='worker'&&style===0?0x793d2c:team;
    if(straw){
      b.loft(0xb5894e,[[1.754,.263,.268,.017],[1.763,.263,.269,.017],[1.795,.131,.143],[1.884,.106,.113],[1.895,.059,.064]],0,b.fine?36:b.sides);
      b.band(boot,1.811,.135,.145,.032);
@@ -113,6 +116,21 @@ function face(b:Tailor,r:Role,rank:number,style:number){
    }else{
      b.loft(cap,[[1.735,.116,.132],[1.768,.135,.143],[1.83,.122,.136,-.022],[1.867,.072,.067,-.052]],.003);
      b.band(boot,1.75,.124,.137,.023)
+   }
+ }else if(spec.model==='highland'||spec.model==='steppe'||spec.model==='armored'){
+   const steppe=spec.model==='steppe',west=spec.model==='highland';
+   const tone=steppe?0x52352a:west?0x9d542d:gunmetal;
+   b.loft(tone,[[1.728,.149,.159],[1.78,.148,.155],[1.855,.084,.095],[1.914,.029,.036]],0,N);
+   b.band(steppe?0xe1c697:west?0x693621:bronze,1.752,.158,.169,steppe?.076:.038);
+   if(!west)b.oval(spec.model==='armored'?0xb53022:0xd89846,0,1.918,0,.033,.072,.04);
+   for(const s of [-1,1]){
+     b.oval(west?0x8b4123:tone,s*.126,1.628,-.032,.04,.136,.109,-.2,-s*.11);
+     if(b.mid&&!steppe)for(let j=0;j<3;j++)b.pin(s*.151,1.71-.062*j,.033,.008)
+   }
+   if(west)b.band(0xdeaa57,1.796,.144,.143,.018);
+   if(spec.model==='armored'){
+     b.loft(steel,[[1.704,.18,.193],[1.723,.179,.194],[1.766,.138,.146]]);
+     b.band(gunmetal,1.717,.182,.196,.014)
    }
  }else if(hood||monk){
    const tone=monk&&r==='healer'?ivory:dye;
@@ -166,7 +184,7 @@ function cloak(b:Tailor,c:number,ride:boolean,rank:number){
 }
 function dress(b:Tailor,r:Role,rank:number){
  const spec=roles[r],civil=civilian(r),ride=mounted(r),monk=spec.family==='support';
- const heavy=['bulwark','knight','royal','elite'].includes(r),tint=spec.color;
+ const heavy=['bulwark','knight','royal','elite'].includes(r)||spec.model==='armored',tint=spec.color;
  const shirt=civil?linen:tint;
  b.bone=Bone.Chest;
  b.loft(skinShadow,[[1.412,.085,.085],[1.61,.07,.073]]);
@@ -181,8 +199,8 @@ function dress(b:Tailor,r:Role,rank:number){
  }
  b.bone=Bone.Chest;
  if(civil){
-   const apron=r==='artisan'?0x83462c:0x664633;
-   b.loft(r==='porter'?0x665336:team,[[1.007,.183,.137],[1.18,.182,.138,.013],[1.369,.233,.141],[1.413,.22,.138]],.005);
+   const apron=0x664633;
+   b.loft(team,[[1.007,.183,.137],[1.18,.182,.138,.013],[1.369,.233,.141],[1.413,.22,.138]],.005);
    for(const s of [-1,1]){
      b.beam(leather,[s*.128,1.02,.125],[s*.166,1.445,.098],.031);
      b.beam(leather,[s*.166,1.445,.098],[s*.125,1.465,-.09],.031);
@@ -193,11 +211,6 @@ function dress(b:Tailor,r:Role,rank:number){
    b.bone=Bone.Base;
    b.loft(apron,[[.701,.156,.046,.157],[.852,.162,.044,.149],[1.054,.136,.027,.141]],.004);
    b.bone=Bone.Chest;
-   if(r==='porter'){
-     b.box(0x7f5735,0,1.242,-.218,.436,.499,.232);
-     for(const s of [-1,1])b.box(boot,s*.139,1.242,-.336,.032,.522,.018)
-   }
-   if(r==='artisan'&&b.mid)for(let i=-1;i<=1;i++)b.box(boot,i*.067,1.19,.18,.052,.111,.019)
  }else{
    if(heavy||rank>1){
      b.loft(rank>1?rim:steel,[[1.04,.178,.131],[1.173,.184,.15,.016],[1.31,.225,.154,.021],[1.41,.234,.148],[1.489,.124,.111]]);
@@ -237,7 +250,7 @@ function dress(b:Tailor,r:Role,rank:number){
  }
 }
 function limbs(b:Tailor,r:Role,rank:number){
- const spec=roles[r],civil=civilian(r),monk=spec.family==='support',heavy=['elite','knight','royal','bulwark'].includes(r);
+ const spec=roles[r],civil=civilian(r),monk=spec.family==='support',heavy=['elite','knight','royal','bulwark'].includes(r)||spec.model==='armored';
  const upper=civil?ivory:heavy?mail:spec.color;
  for(const s of [-1,1]){
    const x=s*.112,leg=s<0?Bone.Thigh:Bone.OtherThigh;
@@ -288,7 +301,12 @@ function limbs(b:Tailor,r:Role,rank:number){
 function loads(b:Tailor){
  b.bone=Bone.Tool;
  b.cyl(leather,-.247,.744,.092,.019,.022,.651,7,1.34);
- b.box(gunmetal,-.247,.826,.391,.094,.139,.118,-.21);
+ b.bone=Bone.Hammer;
+ b.box(gunmetal,-.247,.826,.391,.094,.16,.098,-.21);
+ b.bone=Bone.Axe;
+ b.loft(steel,[[.681,.008,.108,.425,-.247],[.76,.023,.067,.406,-.247],[.835,.035,.041,.39,-.247],[.87,.034,.039,.382,-.247]],0,6);
+ b.bone=Bone.Pick;
+ b.loft(gunmetal,[[.594,.006,.009,.372,-.247],[.741,.023,.03,.403,-.247],[.826,.032,.046,.391,-.247],[.935,.024,.025,.352,-.247],[1.044,.012,.009,.282,-.247]],0,6);
  b.bone=Bone.Grain;
  b.oval(0x9c7649,0,1.205,-.269,.204,.237,.165);
  b.band(0x7a5634,1.381,.137,.12,.039,-.274);
@@ -307,7 +325,7 @@ function loads(b:Tailor){
 
 
 function horse(b:Tailor,r:Role,rank:number){
- const coat=r==='royal'?0xb7a792:r==='knight'?0x50342b:r==='courser'?0x955634:0x784125;
+ const coat=roles[r].model==='steppe'?0xe4ded0:r==='royal'?0xb7a792:r==='knight'?0x50342b:r==='courser'?0x955634:0x784125;
  const heavy=r==='royal'||r==='knight';
  b.bone=Bone.Mount;
  b.oval(coat,0,1.181,-.04,.334,.364,.843,-.043);
@@ -364,7 +382,7 @@ function wagon(b:Tailor,r:Role,rank:number){
  g.traverse(o=>{
    if(!(o instanceof T.Mesh))return;
    const name=o.parent!.name;
-   b.bone=name.startsWith('wheel')?Bone.Front+['wheel-1-1','wheel-11','wheel1-1','wheel11'].indexOf(name):Bone.Base;
+   b.bone=name==='rig'?Bone.Chest:name==='arm'?Bone.Head:name.startsWith('wheel')?Bone.Front+['wheel-1-1','wheel-11','wheel1-1','wheel11'].indexOf(name):Bone.Base;
    b.mat.copy(o.matrixWorld);
    b.add(o.geometry,0xffffff,0,0,0);
    o.geometry.dispose()

@@ -1,23 +1,20 @@
+import {publicFiles} from './site-files.mjs';
 import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 
 export function preview(){
  const root=new URL('./dist/',import.meta.url);
- const files=new Set(['/','/index.html','/play.html','/quest.html']);
- const html=readFileSync(new URL('index.html',root),'utf8');
- const image=html.match(/valley\.[a-f0-9]{12}\.jpg/)?.[0];
- if(!image)throw new Error('Missing game cover, run npm run build');
- files.add('/'+image);
+ const files=publicFiles();
  return createServer((req,res)=>{
    const path=req.url.split('?')[0];
-   if((req.method!=='GET'&&req.method!=='HEAD')||!files.has(path)){
-     res.writeHead(path==='/favicon.ico'?204:404).end();return
+   const file=path==='/'?'index.html':path.slice(1);
+   if((req.method!=='GET'&&req.method!=='HEAD')||!path.startsWith('/')||!files.has(file)){
+     res.writeHead(404).end();return
    }
    try{
-     const file=path==='/'?'index.html':path.slice(1);
      const data=readFileSync(new URL(file,root));
-     res.writeHead(200,{'Content-Type':file===image?'image/jpeg':'text/html; charset=utf-8',
+     res.writeHead(200,{'Content-Type':files.get(file),
        'Cache-Control':'no-store','Content-Length':data.length,'Permissions-Policy':'xr-spatial-tracking=(self)'});
      res.end(req.method==='HEAD'?undefined:data)
    }catch{res.writeHead(404).end()}

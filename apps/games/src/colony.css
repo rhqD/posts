@@ -478,6 +478,7 @@
 
 #prefs .cameraControls{margin:12px 0;gap:12px;align-items:center}
 #prefs .cameraControls input{accent-color:var(--gold);cursor:pointer;margin:0}
+#prefs #silhouettes{width:18px;height:18px;flex:none}
 #prefs #panSpeed{flex:1;min-width:50px;width:100px}
 #prefs #panValue{min-width:45px;text-align:right;color:var(--gold)}
 #prefs [data-camera]{min-width:88px}

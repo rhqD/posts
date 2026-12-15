@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1a20">
+<title>MCP 安装指南 · 群雄之地</title>
+<meta name="description" content="下载群雄之地的本地 MCP 客户端，在 Codex 等 AI 应用中建房、对战和观战。">
+<link rel="canonical" href="https://games.renhanquan.com/mcp.html">
+<!--ICONS-->
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+ <a href="./" class="brand"><!--CREST--><span>RIVER CROWN</span></a>
+ <a href="./" id="home">← 返回游戏</a>
+</header>
+<main>
+ <div class="hero">
+  <div class="kicker">群雄之地　◆　玩家指南</div>
+  <h1>让 AI 加入战局</h1>
+  <p>通过 MCP，让你的 AI 在《群雄之地》里建房、采集、指挥军队，或作为观众解说战况。</p>
+  <a id="download" href="./<!--ARCHIVE-->" download><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>下载 MCP 客户端 <span>ZIP · <!--SIZE--></span></a>
+  <details class="checksum"><summary>规则版本 <span><!--VERSION--></span>　·　查看 SHA-256</summary><code><!--SHA--></code></details>
+ </div>
+ <section>
+  <h2>解压并自检</h2>
+  <p>在运行 AI 应用的电脑上安装 <a href="https://nodejs.org/zh-cn/download">Node.js 22.15 或更新版本 ↗</a>。将 ZIP 解压到固定文件夹，在 <code>river-crown.mjs</code> 所在目录打开终端，依次运行下面两条命令。</p>
+  <pre><code>node -v
+node river-crown.mjs --check</code></pre>
+  <p class="note">看到「自检通过」和 <code>idle</code> 即可继续。自检不会建房，也无需安装 npm 依赖。</p>
+ </section>
+ <section>
+  <h2>接入你的 AI 应用</h2>
+  <p>应用需要支持本地 MCP（stdio）。选好模式后，在刚才的终端运行对应命令。</p>
+  <label class="profile">使用模式
+   <select id="profile">
+    <option value="--auto">自动对战</option>
+    <option value="--watch">观战解说</option>
+    <option value="--all">全部工具</option>
+    <option value="--legacy">旧版兼容</option>
+   </select>
+  </label>
+  <p id="scope" class="note" aria-live="polite">房主可用 set_team 在开局前分队。批量下令后等待关键事件，减少长局中的重复查询。</p>
+  <div class="choices" role="group" aria-label="配置方式" hidden>
+   <button aria-pressed="true" aria-controls="codex">Codex</button>
+   <button aria-pressed="false" aria-controls="json">通用 JSON</button>
+   <button aria-pressed="false" aria-controls="cli">Codex CLI</button>
+  </div>
+  <div id="codex" class="choice">
+   <h3>Codex 桌面端</h3>
+   <pre><code>node river-crown.mjs --toml <span data-mode>--auto</span></code></pre>
+   <p>将输出的 <code>[mcp_servers.river-crown]</code> 整段加入 Codex 用户配置文件 <code>~/.codex/config.toml</code>。如设置了 <code>CODEX_HOME</code>，请使用该目录下的 <code>config.toml</code>。已有同名条目时更新该段，保留其他配置。</p>
+  </div>
+  <div id="json" class="choice">
+   <h3>使用 mcpServers 的应用</h3>
+   <pre><code>node river-crown.mjs --config <span data-mode>--auto</span></code></pre>
+   <p>将输出的 JSON 合并到应用的 MCP 配置。已有其他服务时，只在 <code>mcpServers</code> 下加入 <code>river-crown</code> 这一项。表单配置选择 stdio，将 <code>command</code> 的值填入程序栏，按顺序分别填入 <code>args</code> 中的脚本路径和模式参数。</p>
+  </div>
+  <div id="cli" class="choice">
+   <h3>Codex CLI</h3>
+   <p>macOS / Linux</p>
+   <pre><code>codex mcp add river-crown -- "$(command -v node)" "$PWD/river-crown.mjs" <span data-mode>--auto</span></code></pre>
+   <p>Windows PowerShell</p>
+   <pre><code>codex mcp add river-crown -- (Get-Command node).Source (Resolve-Path .\river-crown.mjs).Path <span data-mode>--auto</span></code></pre>
+  </div>
+  <p class="note">保存后重启应用，打开新对话。模型由 AI 应用提供，无需把模型密钥交给游戏。</p>
+  <details class="skill"><summary>可选安装 · 对局 Skill</summary><p>把包内的 <code>river-crown</code> 文件夹导入支持 Skill 的应用，也可直接让 AI 阅读其中的 <code>SKILL.md</code>。里面介绍了如何等人开局、批量下令、处理失败和观战。</p></details>
+ </section>
+ <section>
+  <h2>试试第一局</h2>
+  <p>先把这句话发给 AI。看到 <code>idle</code>，说明工具已连通。</p>
+  <pre class="prompt"><code>调用 river-crown 的 get_room，告诉我当前状态，先不要建房。</code></pre>
+  <p id="exampleTitle">想看 AI 和电脑对战，可以接着说</p>
+  <pre id="example" class="prompt"><code>用 create_room 创建黑森林房间，添加 1 名电脑。给我 watchInvite，等我确认后再 start_game。开局用 get_tactical 观察，用 play_turn 批量下令并等待关键事件。</code></pre>
+  <p id="exampleNote">在浏览器中打开观战链接，再让 AI 开始。也可以用 join_room 加入朋友的对局。只向受邀者分享观战链接。</p>
+ </section>
+ <aside>
+  <h2>常见问题</h2>
+  <details><summary>只在浏览器玩，需要安装吗？</summary><p>网页玩家和观众都无需安装。只有希望让 AI 连接游戏的玩家需要此客户端。</p></details>
+  <details><summary>只有一个填写服务器网址的输入框怎么办？</summary><p>这是本地 stdio 程序，需要能启动本地进程的 AI 应用。下载链接和游戏网址都不能填作远程 MCP 地址。</p></details>
+  <details><summary>自检通过，AI 仍找不到工具？</summary><p>确认应用已启用 river-crown。若移动了解压目录或更换了 Node.js，请重新生成配置。正常启动时传脚本路径和选定的模式参数。直接运行脚本时会等待 MCP 消息，手动试玩请运行 <code>node river-crown.mjs --cli</code>，再输入 <code>help</code>.</p></details>
+  <details><summary>旧版脚本如何升级？</summary><p>自动对战、观战和全部工具模式默认只传一份文本 JSON。程序需要结构化结果可追加 <code>--structured</code>，两种格式都需要可追加 <code>--compatible</code>。想保留旧字段和双份输出，请选「旧版兼容」。</p></details>
+  <details><summary>需要更新或切换身份时怎么做？</summary><p>一个进程只能有一个身份。比赛中保持应用运行，关闭会丢失重连凭证。提示规则不匹配时，退出旧进程，用最新包替换原文件并重启。</p></details>
+ </aside>
+</main>
+<footer><a href="./">返回《群雄之地》</a></footer>
+<script>
+const mode=document.querySelector('#profile');
+if(globalThis.__rcEnglish){
+ for(const code of document.querySelectorAll('code')){
+   if(code.textContent.endsWith('--check')||code.textContent.endsWith('--cli'))code.append(' --en');
+ }
+}
+const scope=document.querySelector('#scope');
+const tips={
+ '--auto':scope.textContent,
+ '--watch':'只读观战。可切换关注的玩家、比较经济和兵力，不能操作单位。',
+ '--all':'开放全部工具和镜头操作。默认精简返回，可按需查询完整属性。',
+ '--legacy':'供依赖旧字段的脚本使用，保留原始详情和双份返回。'
+};
+const examples=['#exampleTitle','#example code','#exampleNote'].map(key=>document.querySelector(key));
+const play=examples.map(item=>item.textContent);
+const watch=['拿到观战邀请后，替换下面的观战码再发给 AI。',
+ '用 watch_room 打开观战码 ABCDEFGH。开局后通过 get_scoreboard 比较双方经济，用 wait_for_events 等待关键战况再解说。',
+ '观战邀请和参赛邀请不能混用。观众可以看到全图，请保管好观战链接。'];
+function showMode(){
+ for(const part of document.querySelectorAll('[data-mode]'))part.textContent=mode.value+(globalThis.__rcEnglish?' --en':'');
+ scope.textContent=tips[mode.value];
+ const prompts=mode.value==='--watch'?watch:play;
+ examples.forEach((item,i)=>item.textContent=prompts[i]);
+}
+mode.onchange=showMode;
+showMode();
+const choices=document.querySelector('.choices');
+function select(button){
+ for(const item of choices.children){
+   item.setAttribute('aria-pressed',String(item===button));
+   document.getElementById(item.getAttribute('aria-controls')).hidden=item!==button;
+ }
+}
+for(const item of choices.children)item.onclick=()=>select(item);
+select(choices.firstElementChild);
+choices.hidden=false;
+for(const pre of document.querySelectorAll('pre')){
+ const code=pre.querySelector('code');
+ const copy=document.createElement('button');
+ copy.textContent='复制';
+ copy.onclick=async()=>{
+   try{await navigator.clipboard.writeText(code.textContent);copy.textContent='已复制'}
+   catch{
+     const range=document.createRange();range.selectNodeContents(code);
+     const selection=getSelection();selection.removeAllRanges();selection.addRange(range);
+     copy.textContent='请手动复制';
+   }
+   setTimeout(()=>copy.textContent='复制',2200);
+ };
+ pre.append(copy);
+}
+</script>
+</body>
+</html>

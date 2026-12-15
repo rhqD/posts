@@ -8,7 +8,7 @@ const lobes=[
 ];
 export const seaRows=[-158,0,158];
 export function coast(x:number,z:number){
- // Keep the last few metres of each landing flat across the travel lane.
+ // Keep the original beaches flat near coastal roads for saved map layouts.
  const row=Math.round(z/158)*158;
  if(Math.abs(row)<=158&&Math.abs(z-row)<10){
    const t=Math.max(0,(Math.abs(z-row)-3)/7);
@@ -25,21 +25,20 @@ export function coast(x:number,z:number){
  }
  return best
 }
-export type Crossing={left:number,right:number,z:number};
-export const ferries:Crossing[]=[];
+// These points anchor roads and resource clearings in tide-isles-1 saves.
+// They never connect land routes or reserve building plots.
+export const beaches:{left:number,right:number,z:number}[]=[];
 if(islands)for(const z of seaRows){
- // Match the walkable half-metre grid exactly. No hand-placed bridge or
- // independent collision mesh can drift away from the generated shoreline.
  for(const dir of [-1,1]){
    let a=0,b=dir*206;
    while(Math.abs(a)<160&&coast(a+dir*.5,z)>=.65)a+=dir*.5;
    while(Math.abs(b)>40&&coast(b-dir*.5,z)>=.65)b-=dir*.5;
    if((b-a)*dir<8)throw Error('Missing channel');
-   ferries.push({left:Math.min(a,b),right:Math.max(a,b),z})
+   beaches.push({left:Math.min(a,b),right:Math.max(a,b),z})
  }
 }
-export function landing(x:number,z:number,pad=5){
- return ferries.some(f=>Math.abs(z-f.z)<pad&&(Math.abs(x-f.left)<pad||Math.abs(x-f.right)<pad))
+export function beachClearing(x:number,z:number,pad=5){
+ return beaches.some(f=>Math.abs(z-f.z)<pad&&(Math.abs(x-f.left)<pad||Math.abs(x-f.right)<pad))
 }
 
 export const passes=[-202,0,202];

@@ -1,3 +1,4 @@
+import {historicEstate} from './landmarks';
 import * as T from 'three';
 import {Builder,material,sway,color} from './mesh';
 import {Mason,cottage,spire} from './towns';
@@ -312,7 +313,16 @@ function frontier(b:Mason,g:T.Group,k:Kind,age:number){
    if(age>=3)arms(b,0,h-.34,.19,.65)
  }
 }
-export function estate(kind:Kind,level=1){
+// Reuse the same foundations, scale and team banners as the generic estates.
+// A missing or unknown architectural key falls through to the standard model.
+function landmark(b:Mason,g:T.Group,kind:'hall'|'castle',level:number,style?:string){
+ if(!style||!['jin','mongol','xia','song'].includes(style))return false;
+ const fort=kind==='castle';
+ const top=historicEstate(b,style,fort,level);
+ streamers(g,0,top,style==='mongol'?-.55:-.16,fort?1.24:1);
+ return true
+}
+export function estate(kind:Kind,level=1,style?:string){
  const b=new Mason(),g=new T.Group(),spec=catalogue[kind];
  if(kind==='dock'){
    for(let i=-8;i<=8;i++)b.box(i%3?warm:0x946846,0,.18,i*.277,4.84,.22,.263);
@@ -336,6 +346,9 @@ export function estate(kind:Kind,level=1){
    b.mesh(g,masonry);return g
  }
  b.box(kind==='field'?0x78512d:0x887052,0,-.4,0,spec.w-.14,.92,spec.d-.14);
+ if((kind==='hall'||kind==='castle')&&landmark(b,g,kind,level,style)){
+   b.mesh(g,masonry);return g
+ }
  frontier(b,g,kind,level);
  if(kind==='hall')hall(b,g,level);
  if(kind==='house'&&level===1){

@@ -19,7 +19,7 @@ export class TableChart{
  readonly canvas=document.createElement('canvas');
  private c=this.canvas.getContext('2d')!;
  private texture=new T.CanvasTexture(this.canvas);
- readonly face=new T.Mesh(new T.PlaneGeometry(.392,.392),new T.MeshBasicMaterial({map:this.texture}));
+ readonly face=new T.Mesh(new T.PlaneGeometry(.392,.392),new T.MeshBasicMaterial({map:this.texture,depthWrite:false,depthTest:false}));
  private last=-Infinity;
  private refreshAt=0;
  private corner=new T.Vector3();
@@ -89,14 +89,14 @@ export class TableChart{
    for(const u of sim.units)if(!selected.has(u.id))unit(u);
    for(const u of sim.units)if(selected.has(u.id))unit(u);
  }
- draw(t:number,inverse:T.Matrix4){
+ draw(t:number,inverse:T.Matrix4,showChart:boolean){
    const life=(this.until-performance.now())/2000;
    this.marker.visible=life>0;
    if(life>0){
      this.marker.scale.setScalar(Math.max(.85,.038*inverse.getMaxScaleOnAxis())*(1+.2*Math.sin(life*21)));
      this.marker.material.opacity=Math.min(.98,life*3)
    }
-   if(t>=this.last&&t-this.last<100)return;
+   if(!showChart||t>=this.last&&t-this.last<100)return;
    this.last=t;
    const c=this.c,{sim,duel}=this.w;
    c.fillStyle='#0c2025';c.fillRect(0,0,size,size);
@@ -118,7 +118,7 @@ export class TableChart{
      if(s.kind==='hall'){c.fillStyle='#fff4d4';c.fillRect(x-4,z-4,8,8)}
    }
    this.units();
-   // Transform all four corners and indicate the board's orientation.
+   // Stable central reference for zoom and heading, independent of head movement.
    c.beginPath();
    for(let i=0;i<4;i++){
      const q=this.corner.set(i===0||i===3?-halfWidth:halfWidth,0,i<2?-halfDepth:halfDepth).applyMatrix4(inverse);

@@ -1,11 +1,15 @@
+import {largeUnit,markUnit,silhouette,veilColors} from './silhouette';
+import {selectionRings} from './selection';
+import {Flights} from './flights';
+import type {Pack} from './civilizations';
 import {colors} from './match';
 import * as T from 'three';
-import {boat,FerryFleet} from './ferry';
-import {grand,huge,islands,mapWidth,west} from './scale';
+import {boat} from './ferry';
+import {grand,huge,mapWidth,west} from './scale';
 import {View,canvas,townZoom} from './view';
 import {land,surface,clamp,smooth} from './map';
 import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale,gap} from './settlement';
-import {vessel,mounted,wheeled,rankNames,Role} from './roster';
+import {vessel,mounted,wheeled,rankNames,Role,allRoles,belongs} from './roster';
 import {maxAge} from './progression';
 import {Duel,span} from './duel';
 import {barrier,isWall,panelSize,planned} from './walls';
@@ -36,13 +40,23 @@ function vesselModel(role:Role,enemy=false,rank=0){
  }
  return shipModels.get(key)!.clone()
 }
+const hullShades=veilColors.map(color=>silhouette(color,largeUnit));
+function vesselView(u:Person){
+ const ship=vesselModel(u.role,u.enemy,u.rank),hull=ship.children[0] as T.Mesh<T.BufferGeometry,T.Material>;
+ const shade=new T.Mesh(hull.geometry,hullShades[0]);
+ markUnit(hull.material,largeUnit);
+ hull.renderOrder=1;shade.renderOrder=4;
+ hull.add(shade);
+ return {ship,shade,rank:u.rank}
+}
 const cache=new Map<string,T.Group>();
-export function model(k:string,v=0){
+export function model(k:string,v=0,pack?:Pack){
  if(k in catalogue&&!v)v=1;
- const id=k+v;
+ const style=k==='hall'||k==='castle'?pack?.buildings?.[k]:undefined;
+ const id=k+v+(style||'');
  if(!cache.has(id)){
    let g:T.Group;
-   if(k in catalogue)g=estate(k as Kind,v);
+   if(k in catalogue)g=estate(k as Kind,v,style);
    else if(k.startsWith('site-'))g=siteFrame(k.slice(5) as Kind);
    else if(k==='tree'){
      g=new T.Group();const b=new Builder();b.cyl(0x5d4028,0,1.2,0,.07,.168,2.55);
@@ -54,23 +68,23 @@ export function model(k:string,v=0){
  }
  return cache.get(id)!.clone()
 }
-function portraits(renderer:T.WebGLRenderer){
+function portraits(renderer:T.WebGLRenderer,pack?:Pack){
  const result:Record<string,string>={},scene=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,.01,120);
  const people=new Crowd(scene);
  const sun=new T.DirectionalLight(0xffedce,2.94);sun.position.set(-4,7,5);scene.add(sun,new T.HemisphereLight(0xfff7ef,0xceccca,1.94));
  renderer.setSize(192,192,false);renderer.setClearColor(0x000000,0);
- for(const k of [...Object.keys(catalogue),...Object.keys(roles),'tree','berry','rock','gold','deer','sheep','fish']){
+ for(const k of [...Object.keys(catalogue),...allRoles.filter(r=>belongs(r,pack?.id)),'tree','berry','rock','gold','deer','sheep','fish']){
   for(let level=1;level<=(k in catalogue?maxAge:k in roles?1+rankNames(k as Role).length:1);level++){
    const ship=k in roles&&vessel(k as Role),unit=k in roles&&!ship;
    let scale=1,focus=new T.Vector3(),g:T.Group|undefined;
    if(unit){
      const r=k as Role;people.portrait(r,level-1);
-     if(wheeled(r)){scale=r==='merchant'?1.45:r==='tower'?2.51:2.18;focus.y=r==='tower'?2:1.29}
+     if(wheeled(r)){scale=r==='trebuchet'?3.3:r==='merchant'?1.45:r==='tower'?2.51:2.18;focus.y=r==='trebuchet'?2.4:r==='tower'?2:1.29}
      else if(mounted(r)){focus.y=1.92;scale=1.05}
      else{focus.y=1.576;scale=k==='worker'?.421:.524}
    }else{
      people.begin(0);people.end();
-     g=ship?vesselModel(k as Role,false,level-1):model(k,k in catalogue?level:0);scene.add(g);
+     g=ship?vesselModel(k as Role,false,level-1):model(k,k in catalogue?level:0,pack);scene.add(g);
      const bounds=new T.Box3().setFromObject(g),mid=bounds.getSize(new T.Vector3());
      bounds.getCenter(focus);scale=Math.max(mid.x,mid.z,mid.y)*.63
    }
@@ -84,12 +98,12 @@ function portraits(renderer:T.WebGLRenderer){
  people.dispose();return result
 }
 type Stem={m:T.InstancedMesh,trunk:T.InstancedMesh,i:number,done:boolean};
-function factionModel(key:string,variant:number,enemy?:boolean,owner?:number){
- if(owner===undefined&&!enemy)return model(key,variant);
+function factionModel(key:string,variant:number,enemy?:boolean,owner?:number,pack?:Pack){
+ if(owner===undefined&&!enemy)return model(key,variant,pack);
  const dye=new T.Color(owner===undefined?'#c13126':colors[owner])
- const id='faction-'+owner+key+variant;
+ const id='faction-'+owner+key+variant+(pack?.id||'');
  if(!cache.has(id)){
-   const group=model(key,variant);
+   const group=model(key,variant,pack);
    group.traverse(mesh=>{
      if(!(mesh instanceof T.Mesh)||!mesh.geometry.attributes.color)return;
      const c=(mesh.geometry=mesh.geometry.clone()).attributes.color;
@@ -101,26 +115,27 @@ function factionModel(key:string,variant:number,enemy?:boolean,owner?:number){
  }
  return cache.get(id)!.clone()
 }
-// The XR tabletop culls in map coordinates before applying the metre-scale
+// The XR field culls in map coordinates before applying the metre-scale
 // transform. This keeps both eyes on the same simulation and animation frame.
 export interface TableViewport {
  target:T.Vector3; distance:number; camera:T.OrthographicCamera;
  contains:(x:number,z:number)=>boolean;
 }
 export class Valley{
- scene=new T.Scene();renderer=new T.WebGLRenderer({canvas:canvas('world'),alpha:true,antialias:true,powerPreference:'high-performance'});
+ scene=new T.Scene();renderer=new T.WebGLRenderer({canvas:canvas('world'),alpha:true,antialias:true,stencil:true,powerPreference:'high-performance'});
  effects=new FieldEffects(this.scene);
+ private flights?:Flights;
  crowd: Crowd;
  landscape:(distance:number)=>void;
  terrainRoots:T.Object3D[]=[];
- private ships=new Map<Person,T.Group>();
- private fleet=islands?new FerryFleet(this.scene):undefined;
+ private ships=new Map<Person,ReturnType<typeof vesselView>>();
  private dots?:T.InstancedMesh;
  private dotsRevision=-1;
  private fogPixels?:ImageData;
  view:View;sim:Settlement;sun=new T.DirectionalLight(0xffe2b3,3.55);light;trees;art:Record<string,string>;
  stems=new Map<number,Stem>();objects=new Map<number,T.Group>();quality=2;
  cleared=new Set<number>();mappedTrees=0;
+ private selection:T.InstancedMesh;
  rings:T.InstancedMesh;shadow:T.InstancedMesh;projection=new T.Vector3();ghost=new T.Group();ghostKey='';
  private readonly flag=new T.Group();
  get rally(){const s=this.focus;return s?.building&&!s.removed&&!s.enemy&&s.progress===1?s.rally:undefined}
@@ -132,7 +147,8 @@ export class Valley{
  mist?:T.CanvasTexture;fogRevision=-1;
  constructor(sim:Settlement,public duel?:Duel,classic=true,tableOnly=false){
   this.sim=sim;if(tableOnly)this.quality=0;
-  this.art=tableOnly?{}:portraits(this.renderer);this.crowd=new Crowd(this.scene);const {scene,sun,renderer}=this;
+  if(duel)this.flights=new Flights(this.scene,duel);
+  this.art=tableOnly?{}:portraits(this.renderer,sim.pack);this.crowd=new Crowd(this.scene);const {scene,sun,renderer}=this;
   renderer.shadowMap.type=T.PCFShadowMap;scene.background=new T.Color(0xc5d2d9);scene.fog=new T.Fog(0xbfcace,44,124);
   scene.add(new T.HemisphereLight(0xc8deff,0xa48a73,1.53),sun,sun.target);
   sun.shadow.bias=-.00024;sun.shadow.normalBias=.031;sun.shadow.radius=2;
@@ -149,6 +165,7 @@ export class Valley{
     this.mist=new T.CanvasTexture(map);this.mist.flipY=false;this.mist.generateMipmaps=false;this.mist.minFilter=T.LinearFilter
   }
   this.view=new View(sim.treeLayout);this.view.classic=classic;this.home(true);this.light=lightPass(renderer,this.mist);
+  this.selection=selectionRings(scene,440);
   this.rings=batch(scene,new T.RingGeometry(.962,1,64).rotateX(-Math.PI*.5),440,new T.MeshBasicMaterial({transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1,opacity:.88}),false);
   this.rings.renderOrder=5;this.rings.frustumCulled=false;
   const shade=document.createElement('canvas');shade.width=shade.height=64;
@@ -220,7 +237,7 @@ export class Valley{
    const scale=v.pixels;
    let best=1,hit:Entity|undefined;
    const check=(p:Entity,h:number,r:number,handicap:number)=>{
-     if('role' in p&&(p.voyage||vessel(p.role))){h=p.role==='fishing'?2.45:5;r=1.68}
+     if('role' in p&&vessel(p.role)){h=p.role==='fishing'?2.45:5;r=1.68}
      const b=this.point(p,.05),a=this.point(p,h);
      if(!a.visible||!b.visible)return;
      const t=clamp(((x-b.x)*(a.x-b.x)+(z-b.z)*(a.z-b.z))/Math.max(1,(a.x-b.x)**2+(a.z-b.z)**2),0,1);
@@ -282,9 +299,9 @@ export class Valley{
  }
  // A wall's upper rail can project several cells behind its foundation.
  // Use the picked panel for both the preview and the actual order.
- placement(k:Kind,ground:Point,rot:number,hit?:Entity){
+ placement(k:Kind,ground:Point,rot:number,hit?:Entity,from?:Site){
    const p=k==='gate'&&hit&&'kind' in hit&&barrier(hit.kind)?hit:ground;
-   const plan=this.sim.placement(k,p.x,p.z,rot);
+   const plan=this.sim.placement(k,p.x,p.z,rot,from);
    if(this.duel&&!this.duel.visible(plan))plan.reason='需在己方视野内建造';
    return plan
  }
@@ -296,24 +313,25 @@ export class Valley{
    const level=this.sim.age;
    if(this.ghostKey!==k+level){
      this.ghost.clear();this.ghostKey=k+level;
-     const m=model(k,level);m.traverse(o=>{if(o instanceof T.Mesh){o.material=this.ghostColor;o.castShadow=false}});
+     const m=model(k,level,this.sim.pack);m.traverse(o=>{if(o instanceof T.Mesh){o.material=this.ghostColor;o.castShadow=false}});
      this.ghost.add(m);
    }
    this.ghost.scale.x=(p.span??panelSize.w)/panelSize.w;
    this.ghostColor.color.set(valid?0x7ae8a0:0xfa5447);
    this.ghost.position.set(p.x,ground(p)+.14,p.z);this.ghost.rotation.y=rot*Math.PI*.5;
  }
- ring(u:Point,r:number,color:number,d=r){
-   const i=this.rings.count++;
-   const {x,z}=u;
-   if(land(x,z)<0){
-     this.tempM.makeScale(r,1,d).setPosition(x,.11,z);
-     this.rings.setMatrixAt(i,this.tempM);this.rings.setColorAt(i,new T.Color(color));return
+ ring({x,z}:Point,r:number,color:number|'selected',d=r,afloat=false){
+   const mesh=color==='selected'?this.selection:this.rings;
+   if(mesh.count>=mesh.instanceMatrix.count)return;
+   const y=afloat?0:surface(x,z);
+   if(y<=0)this.tempM.makeScale(r,1,d).setPosition(x,.11,z);
+   else{
+     const dx=(surface(x+r,z)-surface(x-r,z))*.5,dz=(surface(x,z+d)-surface(x,z-d))*.5;
+     this.tempM.set(r,0,0,x,dx,1,dz,y+.076,0,0,d,z,0,0,0,1);
    }
-   const dx=(surface(x+r,z)-surface(x-r,z))*.5,dz=(surface(x,z+d)-surface(x,z-d))*.5;
-   this.tempM.set(r,0,0,x,dx,1,dz,ground(u)+.076,0,0,d,z,0,0,0,1);
-   this.rings.setMatrixAt(i,this.tempM);
-   this.rings.setColorAt(i,new T.Color(color));
+   mesh.setMatrixAt(mesh.count,this.tempM);
+   if(color!=='selected')mesh.setColorAt(mesh.count,new T.Color(color));
+   mesh.count++
  }
  fall(s:Site){
    const stem=this.stems.get(s.treeIndex),tree=this.sim.treeLayout[s.treeIndex];
@@ -366,7 +384,7 @@ export class Valley{
      this.fall(s);
      if(this.cleared.has(s.treeIndex))sim.index.falling.delete(s)
    }
-   this.shadow.count=this.rings.count=0;
+   this.shadow.count=this.rings.count=this.selection.count=0;
    const rally=this.rally;
    this.flag.visible=!!rally&&(!table||table.contains(rally.x,rally.z));
    if(rally&&this.flag.visible){
@@ -414,7 +432,7 @@ export class Valley{
        scene.remove(g);g=undefined
      }
      if(!g){
-       g=factionModel(s.kind,era,s.enemy,s.owner);g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
+       g=factionModel(s.kind,era,s.enemy,s.owner,s.building?(this.duel?.sideFor(s)??sim).pack:undefined);g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
        g.rotation.y=s.building?s.rotation*Math.PI*.5:s.id*4.32;
        if(s.span!==undefined)g.scale.x=s.span/panelSize.w;
        if(s.building&&s.progress<1){
@@ -453,7 +471,7 @@ export class Valley{
        }else head.rotation.x=(s.kind==='sheep'?.48:.23)*(1+Math.cos(sim.time*1.17+s.id*46));
        g.rotation.y=s.id*4.32+.23*Math.sin((s.struck||sim.time)*.618+s.id)
      }else if(!s.building)g.scale.setScalar(.51+.49*s.amount/s.max);
-     if(s===this.focus||s===this.hover||table&&s.enemy)this.ring(s,Math.max(.89,s.w*.66),s.enemy?0xff5247:s===this.focus?0xffde8b:0xecf8e0,Math.max(.84,s.d*.68));
+     if(s===this.focus||s===this.hover||table&&s.enemy)this.ring(s,Math.max(.89,s.w*.66),s.enemy?(this.duel?.ally(s)?0x65d99e:0xff5247):s===this.focus?0xffde8b:0xecf8e0,Math.max(.84,s.d*.68));
      stamp(this.shadow,this.shadow.count++,s.x,ground(s)+.055,s.z,0,s.w*1.04,1,s.d);
    }
    this.plans.end();
@@ -465,13 +483,13 @@ export class Valley{
    for(const s of [this.focus,this.hover])if(s&&'kind'in s&&s.kind==='tree'&&!s.removed)this.ring(s,.88,0xffe092);
    const units=this.duel?[...sim.units,...this.duel.otherUnits]:sim.units;
    const uniformDistance=table?distance*.57:v.fixed?v.distance:0;
-   this.crowd.begin(units.length,camera,table?2:this.quality,uniformDistance);
+   const show=v.silhouettes&&(table?distance<=325:!v.wide);
+   this.crowd.begin(units.length,camera,table?2:this.quality,uniformDistance,show);
    const clock=Math.max(0,sim.time-(1-alpha)*.05),delta=Math.max(0,clock-this.lastTime);this.lastTime=clock;
-   for(const [u,g] of this.ships){
-     if(!units.includes(u)||g.userData.rank!==u.rank){scene.remove(g);this.ships.delete(u)}
-     else g.visible=false
+   for(const [u,{ship,rank}] of this.ships){
+     if(!units.includes(u)||rank!==u.rank){scene.remove(ship);this.ships.delete(u)}
+     else ship.visible=false
    }
-   this.fleet?.begin();
    this.effects.begin(clock,camera,table?0:this.quality,this.renderer.domElement.height,uniformDistance);
    for(const u of units){
      if(u.shelter||u.enemy&&!this.duel?.visible(u)){
@@ -481,30 +499,39 @@ export class Valley{
      if(table&&!table.contains(u.x,u.z))continue;
      const h=this.history.get(u),f=h&&Math.abs(h.x-u.x)+Math.abs(h.z-u.z)<1.5?1-alpha:0;
      const x=u.x+(h?h.x-u.x:0)*f,z=u.z+(h?h.z-u.z:0)*f,y=surface(x,z);
-     if(u.voyage&&this.fleet){
-       this.fleet.passenger(u,x,z,clock);
-       if(this.selected.has(u.id)||this.hover===u)this.ring({x,z},2.8,0xffe392,1.42);
-       continue
-     }
      const yaw=u.angle+(h?Math.atan2(Math.sin(h.yaw-u.angle),Math.cos(h.yaw-u.angle)):0)*f;
+     const selected=!u.enemy&&this.selected.has(u.id);
+     const side=!u.enemy?0:this.duel?.ally(u)?1:2;
      if(vessel(u.role)){
-       let ship=this.ships.get(u);
-       if(!ship){ship=vesselModel(u.role,u.enemy,u.rank);ship.userData.rank=u.rank;this.ships.set(u,ship);scene.add(ship)}
+       let model=this.ships.get(u);
+       if(!model){model=vesselView(u);this.ships.set(u,model);scene.add(model.ship)}
+       const {ship,shade}=model;
+       shade.material=hullShades[side];
+       shade.visible=show;
        ship.visible=true;ship.position.set(x,.04+.045*Math.sin(clock*2.65+u.id),z);
        ship.rotation.set(.022*Math.cos(clock*3),yaw,.04*Math.sin(clock*2.4+u.id),'YXZ');
-       if(this.selected.has(u.id)||this.hover===u||u.enemy)this.ring({x,z},u.role==='fishing'?1.8:2.75,u.enemy?0xfb5b43:0xffda79);
+       const radius=u.role==='fishing'?1.8:2.75;
+       if(selected||this.hover===u||u.enemy){
+         const color=selected?'selected':u.enemy?(side===1?0x65d99e:0xfb5b43):0xe9f6f9;
+         this.ring({x,z},radius,color,radius,true)
+       }
        continue
      }
      const stride=u.stride+(h?h.stride-u.stride:0)*f;
      if(h)h.weight+=(+u.moving-h.weight)*(1-Math.exp(-delta*22));
      const job=u.target&&!u.moving?sim.site(u.target):undefined;
-     if(!this.crowd.draw(u,clock,x,y,z,yaw,stride,h?h.weight:+u.moving,job))continue;
+     if(!this.crowd.draw(u,clock,x,y,z,yaw,stride,h?h.weight:+u.moving,job,side))continue;
      if(delta>0)this.effects.visit(u,job,x,y,z,yaw,stride);
      const big=mounted(u.role)||wheeled(u.role);
      stamp(this.shadow,this.shadow.count++,x,y+.047,z,yaw,big?1.04:.78,1,big?1.96:.66);
-     if(u.enemy||this.selected.has(u.id)||this.hover===u)this.ring({x,z},big?1.1:.64,u.owner!==undefined?+colors[u.owner].replace("#","0x"):u.enemy?0xfa5340:this.selected.has(u.id)?0xffe392:0xe9f6f9)
+     const radius=big?1.1:.64;
+     if(selected)this.ring({x,z},radius,'selected')
+     else if(u.enemy)this.ring({x,z},radius,u.owner!==undefined?Number(colors[u.owner].replace('#','0x')):0xfa5340)
+     else if(this.hover===u)this.ring({x,z},radius,0xe9f6f9)
    }
-   this.fleet?.end();this.crowd.end();this.effects.end();
+   this.crowd.end();this.effects.end();this.flights?.draw(clock,table);
+   this.selection.visible=this.selection.count>0;
+   if(this.selection.visible)this.selection.instanceMatrix.needsUpdate=true;
    for(const m of [this.rings,this.shadow]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
    if(table){
      sun.target.position.copy(target);

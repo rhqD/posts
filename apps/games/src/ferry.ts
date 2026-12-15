@@ -1,35 +1,6 @@
-import * as T from 'three';
 import {Builder,color} from './mesh';
-import {ferries} from './geography';
-import {land} from './map';
-import type {Person} from './settlement';
 
 const oak=0x845335,tar=0x422a21,brass=0xc89749,rope=0x664934;
-export function piers(scene:T.Scene){
- for(const {left,right,z} of ferries)for(const dir of [1,-1]){
-   const quay=new Builder(),x=dir>0?left:right;
-   // Short timber stages with an open centre for landing.
-   for(const s of [-1,1]){
-     for(let j=-4;j<=7;j++){
-       const dx=j*.48;
-       quay.box(color(oak,1+.13*Math.cos(j*4)),dx,.74,s*2.35,.46,.22,1.25)
-     }
-     for(const dx of [-1.9,.5,3.35]){
-       quay.cyl(tar,dx,.04,s*2.88,.17,.21,2.8,8);
-       quay.cyl(brass,dx,1.34,s*2.88,.185,.185,.13,8);
-       if(dx>0)quay.beam(rope,[dx,1.28,s*2.88],[dx-(dx<1?2.4:2.85),1.28,s*2.88],.043)
-     }
-     const lantern=s*2.86;
-     quay.cyl(tar,3.35,1.84,lantern,.082,.115,1.3);
-     quay.box(0xffce65,3.35,2.42,lantern,.33,.51,.33);
-     quay.cyl(0x35434a,3.35,2.82,lantern,.03,.38,.36,4,0,Math.PI/4);
-     quay.rock(0x888074,-2.4,land(x-dir*2.4,z+lantern)-.12,lantern,.67,.65,.75)
-   }
-   for(let i=0;i<6;i++)quay.box(i%2?oak:0x976042,-1.9+i*.41,.78,0,.395,.17,3.58);
-   const pier=quay.mesh(scene);pier.position.set(x,0,z);pier.rotation.y=dir===1?0:Math.PI
- }
-}
-
 export function boat(red:boolean,role='transport',rank=0){
  const b=new Builder(),team=red?0x9c291b:0x1e5394,linen=role==='trader'?0xebaf54:role==='galley'?0xbacbd2:0xf6dda1;
  // Tapered clinker hull and gunwales, local bow along +Z.
@@ -89,32 +60,4 @@ export function boat(red:boolean,role='transport',rank=0){
    b.rock(0x99c5b3,s*(.75+t*1.11),.018,1-5*t,.12-.048*t,.03,.32,.39*s)
  }
  return b.geometry()
-}
-
-// One hull per shared departure, even when an entire formation is aboard.
-export class FerryFleet{
- private hulls=[boat(false),boat(true)];
- private pool:T.Mesh[]=[];
- private trips=new Set<string>();
- private count=0;
- constructor(private scene:T.Scene){}
- begin(){this.trips.clear();this.count=0}
- passenger(u:Person,x:number,z:number,t:number){
-   const {from,to,depart}=u.voyage!;
-   const key=[from,to,depart,!!u.enemy].join('/');
-   if(this.trips.has(key))return false;
-   this.trips.add(key);
-   const geo=this.hulls[+!!u.enemy];
-   let mesh=this.pool[this.count++];
-   if(!mesh){
-     mesh=new T.Mesh(geo,new T.MeshLambertMaterial({vertexColors:true}));
-     mesh.castShadow=mesh.receiveShadow=true;this.scene.add(mesh);this.pool.push(mesh)
-   }
-   mesh.visible=true;mesh.geometry=geo;
-   const s=Math.sign(to-from);
-   mesh.position.set(Math.max(Math.min(from,to)+2.6,Math.min(Math.max(from,to)-2.6,x)),.052+.039*Math.sin(t*3.6),z);
-   mesh.rotation.set(.025*Math.cos(t*3),s*Math.PI/2,.033*Math.sin(t*2.6),'YXZ');
-   return true
- }
- end(){for(let i=this.count;i<this.pool.length;i++)this.pool[i].visible=false}
 }

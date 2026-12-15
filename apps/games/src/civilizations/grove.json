@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "version": 1,
+  "id": "grove",
+  "zh": {
+    "name": "西夏",
+    "focus": "远程",
+    "description": "远程步兵少耗 10% 木材，射程 +0.5",
+    "unit": "贺兰弓手",
+    "detail": "机动射手，擅长牵制步兵和追击辅助单位",
+    "place": "贺兰山麓",
+    "seal": "夏",
+    "trait": "居高临下 · 远程步兵比目标高至少 0.45 时，对陆地单位伤害 +1。"
+  },
+  "en": {
+    "name": "Western Xia",
+    "focus": "Archery",
+    "description": "Foot archers and skirmishers cost 10% less wood and gain +0.5 range.",
+    "unit": "Helan Archers",
+    "detail": "Mobile archers who harass infantry and pursue support units.",
+    "place": "Helan Foothills",
+    "seal": "X",
+    "trait": "High ground · Foot archers and skirmishers deal +1 damage to land units at least 0.45 below them."
+  },
+  "color": "#8a5a28",
+  "families": [
+    "ranged"
+  ],
+  "discount": {
+    "resource": "wood",
+    "percent": 10
+  },
+  "buildings": {
+    "hall": "xia",
+    "castle": "xia"
+  },
+  "unique": {
+    "id": "miststalker",
+    "family": "ranged",
+    "cost": [
+      25,
+      50,
+      35,
+      0
+    ],
+    "time": 27,
+    "hp": 68,
+    "speed": 3.52,
+    "power": 9,
+    "reach": 6.4,
+    "interval": 0.82,
+    "bonus": [
+      "foot",
+      "support"
+    ],
+    "armor": [
+      0,
+      1
+    ],
+    "structure": 0.4,
+    "model": "highland"
+  },
+  "traits": {
+    "highGround": {
+      "height": 0.45,
+      "power": 1
+    }
+  },
+  "bonuses": {
+    "range": 0.5
+  }
+}

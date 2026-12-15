@@ -45,3 +45,64 @@ body:has(#online) #hud{display:none}
  #online :is(button,select,input){padding-inline:6px}
  #online #roomSeats b,#online button:not(.primary){font-size:13px}
 }
+.watchInvite{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#ecd196;letter-spacing:.03em;font-size:13px}
+#prefs .watchInvite{padding:8px 0}
+#prefs #copyWatch{border:1px solid #a48250;background:#253c40;color:#ffdda7;border-radius:4px;padding:6px 10px}
+#prefs #watchCount{margin:6px 0}
+#online #watchRoom,#online #joinRoom{min-width:62px}
+#online #watchRoom{color:#f0d194}
+.spectating :is(#dashboard,#idle,#ageTrack,#goal,#techLink,#rosterLink,#armyPick,#newTown),.atlas #spectators{display:none!important}
+#spectators{position:absolute;left:50%;transform:translateX(-50%);bottom:var(--g);padding:10px 13px;max-width:calc(100vw - 2 * var(--map) - 90px);width:max-content}
+.watchTitle{display:flex;align-items:center;justify-content:space-between;gap:16px;font-size:11px;color:#c7cbc0;margin-bottom:7px}
+.watchTitle b{font:700 14px var(--serif);color:#edcf94;letter-spacing:.13em}
+.watchSeats{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin}
+.watchSeats button{display:grid;text-align:left;gap:4px;border:1px solid #bca17050;border-left:3px solid var(--seat);background:#07171cbf;color:#dcd7c7;border-radius:3px;padding:7px 10px;flex:1 0 108px;min-width:0}
+.watchSeats button[aria-pressed=true],.watchSeats button:hover{background:#394138;border-color:#e0c28b;border-left-color:var(--seat)}
+.watchSeats strong{font-size:13px;max-width:105px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--seat)}
+.watchSeats small{font-size:11px;white-space:nowrap}
+@media(max-width:900px){
+ #spectators{left:auto;right:var(--g);transform:none;max-width:calc(100vw - var(--map) - 54px)}
+ .watchTitle span{display:none}
+}
+@media(max-width:620px){
+ #spectators{left:var(--g);right:var(--g);width:auto;max-width:none;padding:7px}
+ .spectating .map{bottom:110px}
+}
+@media(min-width:901px) and (max-width:1660px){
+ .watchSeats:has(button:nth-child(5)){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+
+#online .realmButton{display:flex;width:100%;margin-top:12px;text-align:left}
+#online .realmButton small{margin:0}
+#online #roomSeats .playerRealm{min-width:0;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+#online #roomSeats .playerRealm button{color:#ffda90;padding:2px 5px;white-space:nowrap;font-size:12px}
+#online #roomSeats .playerRealm button:disabled{opacity:1;border-color:transparent;background:none;cursor:default}
+
+/* Multiplayer controls stay outside the modal settings so the match remains playable. */
+#chatToggle,#pactToggle{display:inline-flex;pointer-events:auto;color:#f8d793;margin:7px 0 0 6px;font-size:12px;padding:7px 11px;vertical-align:baseline}
+#chatToggle[aria-expanded=true],#pactToggle[aria-expanded=true],#pactToggle.pending{color:#fff2bd;background:#30574f;border-color:#f3c574}
+#hud>#battleTalk,#hud>#talkFlash{position:absolute;left:var(--g);top:calc(var(--g) + 76px);z-index:12;width:min(365px,95vw);background:linear-gradient(155deg,#173334fa,#0b181df7);border:1px solid #c6a260a6;border-radius:6px;box-shadow:0 10px 32px #0006;color:#f2eada;font:14px/1.45 system-ui;user-select:text;overflow-wrap:anywhere}
+#hud>#talkFlash{top:auto;bottom:32%;width:fit-content;max-width:min(395px,96vw);padding:8px 12px;border-left:3px solid #d6b369;pointer-events:none;z-index:11}
+#battleTalk[hidden],#battleTalk [hidden],#talkFlash[hidden]{display:none!important}
+#battleTalk{display:flex;flex-direction:column;max-height:70dvh}
+#battleTalk>div:first-child,#battleTalk form,#pactList>div{display:flex;gap:8px;align-items:center;padding:9px 13px}
+#battleTalk>div:first-child{justify-content:space-between;color:#f3d392;border-bottom:1px solid #ccaa684a}
+#battleTalk>div:first-child button{font:22px/1 system-ui;width:26px;height:26px;color:#ecd399}
+#battleTalk .roomLog{height:min(185px,31dvh);padding:10px 13px;overflow:auto;scrollbar-width:thin}
+.roomLog>div{line-height:1.65;unicode-bidi:plaintext;font-size:13px}
+.roomLog b{font-weight:600;unicode-bidi:isolate}
+#battleTalk form{border-top:1px solid #ccaa6830}
+#battleTalk input{flex:1;min-width:0;background:#061418;border:1px solid #8d794f;color:#fff7e5;border-radius:4px;padding:9px;font:inherit}
+#battleTalk form button,#pactList button{border:1px solid #b49760a6;border-radius:4px;color:#ffe3a2;background:#304342;padding:7px 10px;font:13px system-ui;flex:none}
+#battleTalk form button:hover,#pactList button:hover,#pactList [data-alliance=accept]{color:#ffecba;background:#385d4c;border-color:#d1b274}
+#pactList{overflow:auto;scrollbar-width:thin}
+#pactList>div{border-bottom:1px solid #ccaa682b}
+#pactList>div>div{flex:1;min-width:0}
+#pactList small{display:block;color:#cee0d6}
+#pactList button.confirm{background:#6b3023;color:#fff2dd}
+#pactList p{margin:11px 13px;color:#c7d0c6;font-size:12px}
+@media(max-width:925px){
+ #chatToggle,#pactToggle{font-size:11px;padding:4px 7px}
+ #hud>#battleTalk{top:58px;max-height:calc(100dvh - 68px)}
+ #battleTalk input{font-size:16px}
+}

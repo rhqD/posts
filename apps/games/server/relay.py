@@ -1,6 +1,12 @@
 """Private room relay. Nothing here runs the simulation or reads home data."""
 import asyncio
+import zlib
+from collections import Counter, deque
+from itertools import islice
+from array import array
+from bisect import bisect_right
 import json
+from pathlib import Path
 import os
 import re
 import secrets
@@ -8,16 +14,40 @@ from time import monotonic
 
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
+from websockets.extensions.permessage_deflate import ServerPerMessageDeflateFactory
 
+from pressure import CGROUP, Pressure, Sampler
+
+def read_civilizations():
+    ids = json.loads(Path(__file__).with_name("civilizations.json").read_text(encoding="utf8"))
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 64 or
+            any(not isinstance(k, str) or not re.fullmatch(r"[a-z][a-z0-9]{1,31}", k) for k in ids) or
+            len(set(ids)) != len(ids)):
+        raise ValueError("Invalid civilizations.json")
+    return tuple(ids)
+
+
+CIVILIZATIONS = read_civilizations()
 MAPS = ("grand", "highland", "forest", "islands")
 OPS = set("orders attack escort board build wall stop hold deposit unload rally formation "
           "cancel release toggleGate startUpgrade cancelUpgrade startTopic study recruit "
-          "undoTraining trade resign".split())
+          "undoTraining trade resign alliance".split())
 ROOMS = {}
+PRESSURE = Pressure()
+REJECTIONS = Counter()
+RETRY_SECONDS = 30
+# Nginx allows 64 connections. Leave eight for reconnects and handshakes.
+PLAYER_SLOTS = 32
+VIEWER_SLOTS = 24
 MAX_SEATS = 8
+MAX_WATCHERS = 8
 GRACE = 120
 # 10 bundles / second, exactly two 50ms simulation ticks per bundle.
 PERIOD = .1
+WATCH_DELAY = 2.0
+WATCH_BATCH = 5
+# Only the spectator transport and UI differ between these builds.
+WATCH_BUILDS = frozenset({"9fb1af296cae7eaa", "e94a8a0b9f5e298b"})
 
 
 def pack(msg):
@@ -31,6 +61,10 @@ def label(s, n):
 def valid(c):
     if not isinstance(c, dict) or not isinstance(c.get("op"), str) or c["op"] not in OPS:  # closed command vocabulary
         return False
+    if c["op"] == "alliance":
+        return (c.keys() == {"op", "target", "key"} and type(c["target"]) is int
+                and 0 <= c["target"] < MAX_SEATS
+                and c["key"] in ("offer", "accept", "decline", "cancel", "break"))
     if c.keys() - {"op", "ids", "p", "q", "key", "n", "target", "append"}:
         return False
     ids = c.get("ids", [])
@@ -58,61 +92,190 @@ def valid(c):
     return True
 
 
-class Seat:
-    def __init__(self, name, team, bot=False):
-        self.name, self.team, self.bot = name, team, bot
-        self.key = secrets.token_urlsafe(24)
-        self.ws = None
-        self.ready = bot
-        self.away = monotonic()
-        self.resigned = False
-        self.loaded = False
-        self.pending = []
+class Busy(ValueError):
+    """A temporary rejection. Old clients can still display its text."""
+    def __init__(self, reason, text):
+        super().__init__(text)
+        REJECTIONS[reason] += 1
 
-    def info(self):
-        return dict(name=self.name, team=self.team, bot=self.bot, ready=self.ready,
-                    online=self.bot or self.ws is not None, resigned=self.resigned)
+    def packet(self, kind="error"):
+        return dict(type=kind, text=str(self), code="SERVER_BUSY", retryAfterSeconds=RETRY_SECONDS)
+
+
+def check_load(action):
+    mode = PRESSURE.mode
+    if mode == "reconnect_only" or (mode == "no_new_games" and action != "join"):
+        if action == "start":
+            raise Busy(mode, "服务器繁忙，房间已保留。请 30 秒后再开始对局。")
+        raise Busy(mode, "联机服务器繁忙，请 30 秒后重试。你仍然可以体验单机模式。")
+
+
+def capacity():
+    people = [p for r in ROOMS.values() for p in r.seats if not p.bot]
+    return dict(rooms=len(ROOMS), games=sum(r.started for r in ROOMS.values()),
+                slots=len(people), connected=sum(bool(p.ws) for p in people),
+                viewers=sum(len(r.watchers) for r in ROOMS.values()),
+                historyBytes=sum(r.bytes for r in ROOMS.values()),
+                limits=dict(slots=PLAYER_SLOTS, viewers=VIEWER_SLOTS),
+                pressure=PRESSURE.report(), rejected=dict(REJECTIONS))
+
+
+def admit(hello):
+    code = hello["code"]
+    if hello["type"] == "watch":
+        room = next((r for r in ROOMS.values() if r.watch_code == code), None)
+        check_load("watch")
+        if room and capacity()["viewers"] >= VIEWER_SLOTS:
+            raise Busy("viewers", "观战人数已满，请 30 秒后重试。你仍然可以体验单机模式。")
+    else:
+        if not code and hello.get("token"):
+            raise ValueError("重连凭证无效")
+        # Room count is observational only. A valid token reclaims an
+        # existing seat. Invalid tokens cannot allocate a seat in Room.join.
+        if not hello.get("token"):
+            check_load("join" if code else "create")
+            if capacity()["slots"] >= PLAYER_SLOTS:
+                raise Busy("players", "玩家席位暂满，请 30 秒后重试。你仍然可以体验单机模式。")
+        room = ROOMS.get(code) if code else Room(hello["version"])
+    if not room:
+        raise ValueError("房间不存在或已结束")
+    return room, room.join(hello)
+
+
+class Peer:
+    ws = None
+    batched = False
 
     def post(self, msg):
         if self.ws:
-            # asyncio callbacks run serially; no awaits between indexing a command
-            # and publishing the bundle. Never stall everyone on a slow reader.
+            # No awaits between indexing a command and publishing the bundle.
+            # A slow reader must never stall everyone else.
             try:
                 self.outbox.put_nowait(msg)
             except asyncio.QueueFull:
                 self.ws.transport.abort()
 
 
+class Seat(Peer):
+    def __init__(self, name, team, bot=False):
+        self.name, self.team, self.bot = name, team, bot
+        self.civilization = CIVILIZATIONS[(team - 1) % len(CIVILIZATIONS)]
+        self.key = secrets.token_urlsafe(24)
+        self.ws = None
+        self.ready = bot
+        self.away = monotonic()
+        self.resigned_at = None
+        self.loaded = False
+        self.pending = []
+
+    @property
+    def resigned(self):
+        return self.resigned_at is not None
+
+    def info(self, through=None):
+        resigned = self.resigned and (through is None or self.resigned_at <= through)
+        return dict(name=self.name, team=self.team, bot=self.bot, civilization=self.civilization, ready=self.ready,
+                    online=self.bot or self.ws is not None, resigned=resigned)
+
+
+def new_code(exclude=None):
+    while True:
+        code = ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(8))
+        if code != exclude and all(code not in (room.code, room.watch_code) for room in ROOMS.values()):
+            return code
+
+
 class Room:
     def __init__(self, version):
-        while True:
-            self.code = ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(8))
-            if self.code not in ROOMS:
-                break
+        self.code = new_code()
+        self.watch_code = new_code(self.code)
+        self.watchers = set()
         self.version = version
         self.map = MAPS[0]
         self.seats = []
         self.started = False
         self.first = self.changed = monotonic()
         self.turn = self.bytes = 0
+        self.delayed = deque()
+        self.visible = 0
+        self.batch = []
+        self.finished = False
+        self.archive = []
+        self.chunk_size = 0
         self.log = []
+        self.log_turns = array('I')
         self.hashes = {}
         self.fail = ""
         self.completed = set()
         ROOMS[self.code] = self
 
     def cast(self, msg):
-        for p in self.seats:
+        for p in [*self.seats, *self.watchers]:
             p.post(msg)
 
-    def info(self):
-        return dict(type="room", code=self.code, map=self.map, started=self.started,
-                    seats=[p.info() for p in self.seats])
+    def through(self, peer):
+        if peer not in self.watchers:
+            return self.turn
+        return self.visible - len(self.batch) if peer.batched else self.visible
 
-    def announce(self):
-        info = self.info()
+    def info(self, peer):
+        observer = peer in self.watchers
+        cutoff = self.through(peer) if observer else None
+        info = dict(type="room", code=self.watch_code if observer else self.code,
+                    watching=observer, watchers=len(self.watchers), map=self.map,
+                    started=self.started, seats=[p.info(cutoff) for p in self.seats])
+        if not observer and self.seats[0] is peer:
+            info["watchCode"] = self.watch_code
+        return info
+
+    def announce(self, players_only=False):
         for i, seat in enumerate(self.seats):
-            seat.post(dict(info, you=i))
+            seat.post(dict(self.info(seat), you=i))
+        if not players_only:
+            for viewer in self.watchers:
+                viewer.post(dict(self.info(viewer), you=-1))
+
+    def publish(self, frame, batched, first):
+        # A resignation also changes room metadata. Release it only after
+        # the corresponding turn has been queued for this group.
+        update = any(p.resigned and first <= p.resigned_at <= self.visible for p in self.seats)
+        for viewer in self.watchers:
+            if viewer.batched == batched:
+                viewer.post(frame)
+                if update:
+                    viewer.post(dict(self.info(viewer), you=-1))
+
+    def flush_batch(self):
+        if not self.batch:
+            return
+        first = self.visible - len(self.batch) + 1
+        batch, self.batch = self.batch, []
+        if any(v.batched for v in self.watchers):
+            # [firstTurn, actions, actions, ...] preserves empty turns too.
+            rows = (frame[frame.index(b",")+1:-1] for frame in batch)
+            packet = b"[" + str(first).encode() + b"," + b",".join(rows) + b"]"
+            self.publish(packet, True, first)
+
+    def release_watch(self, now):
+        # Advance both replay cutoffs even with zero spectators. A late
+        # join must never see an unreleased turn or receive it twice.
+        while self.delayed and self.delayed[0][0] <= now:
+            _, self.visible, frame = self.delayed.popleft()
+            self.batch.append(frame)
+            if self.watchers:
+                self.publish(frame, False, self.visible)
+            if len(self.batch) == WATCH_BATCH:
+                self.flush_batch()
+
+    def retire(self, reason=""):
+        ROOMS.pop(self.code, None)
+        self.delayed.clear()
+        self.batch.clear()
+        self.archive.clear()
+        self.log.clear()
+        self.log_turns = array('I')
+        # Return network slots on the result screen, even if the tab stays open.
+        self.cast(dict(type="retired", text=reason))
 
     def update(self):
         self.changed = monotonic()
@@ -128,8 +291,18 @@ class Room:
     def join(self, hello):
         if self.fail:
             raise ValueError(self.fail)
-        if self.version != hello.get("version"):
+        version = hello.get("version")
+        if version != self.version and not (self.version in WATCH_BUILDS and version in WATCH_BUILDS):
             raise ValueError("游戏版本不同，请所有玩家刷新页面后重新建房")
+        if hello.get("type") == "watch":
+            if hello.get("code") != self.watch_code or hello.get("token"):
+                raise ValueError("观战码无效")
+            if len(self.watchers) >= MAX_WATCHERS:
+                raise Busy("roomViewers", "观战人数已满")
+            viewer = Peer()
+            viewer.batched = hello.get("batch") is True
+            self.watchers.add(viewer)
+            return viewer
         key = hello.get("token")
         if key:
             for p in self.seats:
@@ -141,8 +314,10 @@ class Room:
         if self.started:
             raise ValueError("对局已开始，须从原标签页重连")
         if len(self.seats) >= MAX_SEATS:
-            raise ValueError("房间已满")
+            raise Busy("roomPlayers", "房间已满")
         p = Seat(label(hello.get("name"), 12) or "领主", self.next_team())
+        if hello.get("civilization") in CIVILIZATIONS:
+            p.civilization = hello["civilization"]
         self.seats.append(p)
         self.update()
         return p
@@ -151,14 +326,17 @@ class Room:
         return next((t for t in range(1, 9) if all(s.team != t for s in self.seats)), 1)
 
     def receive(self, p, msg):
+        if p not in self.seats:
+            return  # spectators never participate in room control, checks or commands
         typ = msg.get("type")
         i = self.seats.index(p)
-        if self.fail:
+        if self.fail or self.finished:
             return
         if typ == "say":
             text = label(msg.get("text"), 100)
             if text:
-                self.cast(dict(type="say", who=i, text=text))
+                for seat in self.seats:
+                    seat.post(dict(type="say", who=i, text=text))
             return
         if self.started:
             if typ == "loaded":
@@ -166,10 +344,15 @@ class Room:
             elif typ == "cmd" and p.loaded and not p.resigned:
                 c = msg.get("c")
                 if valid(c) and len(p.pending) < 6:
+                    if c["op"] == "alliance":
+                        j = c["target"]
+                        if (j >= len(self.seats) or self.seats[j].bot or self.seats[j].resigned
+                                or self.seats[j].team == p.team):
+                            return
                     p.pending.append(c)
                     if c["op"] == "resign":
-                        p.resigned = True
-                        self.announce()
+                        p.resigned_at = self.turn + 1
+                        self.announce(players_only=True)
             elif typ == "ended":
                 self.completed.add(i)
             elif typ == "check":
@@ -180,6 +363,15 @@ class Room:
                     checks.setdefault(i, value)
                     if len(set(checks.values())) > 1:
                         self.stop(f"第 {t*2} 步出现不同结果，对局已停止。请所有人刷新后重新建房")
+            return
+        if typ == "civilization":
+            n, choice = msg.get("seat", i), msg.get("civilization")
+            if type(n) is not int or not 0 <= n < len(self.seats) or choice not in CIVILIZATIONS:
+                return
+            target = self.seats[n]
+            if (n == i or (i == 0 and target.bot)) and target.civilization != choice:
+                target.civilization = choice
+                self.update()
             return
         if typ == "ready":
             p.ready = not p.ready
@@ -210,6 +402,12 @@ class Room:
             if not all(s.bot or (s.ws and (s.ready or s is p)) for s in self.seats):
                 p.post(dict(type="hint", text="请等所有真人玩家准备就绪"))
                 return
+            try:
+                check_load("start")
+            except Busy as reason:
+                # Keep the host, guests, readiness and invitation intact.
+                p.post(reason.packet("hint"))
+                return
             self.started = True
             self.first = monotonic()
             self.announce()
@@ -218,14 +416,24 @@ class Room:
             return
         self.update()
 
+    def finish(self):
+        self.finished = True
+        if not self.watchers or not self.delayed:
+            self.flush_batch()
+            self.retire()
+
     def advance(self, now):
+        self.release_watch(now)
+        if self.finished:
+            self.finish()
+            return
         humans = [p for p in self.seats if not p.bot]
         live = [p for p in humans if p.ws]
         if not live and all(now-p.away > GRACE for p in humans):
-            ROOMS.pop(self.code, None)
+            self.retire("玩家已全部离开")
             return
         if self.fail:
-            ROOMS.pop(self.code, None)
+            self.retire(self.fail)
             return
         if not self.started:
             missing = [p for p in humans if not p.ws and now-p.away > 25]
@@ -240,8 +448,9 @@ class Room:
             return
         if not live:
             return
-        if all(self.seats.index(p) in self.completed for p in humans):
-            ROOMS.pop(self.code, None)
+        if all(self.seats.index(p) in self.completed or
+               (not p.ws and now-p.away > GRACE) for p in humans):
+            self.finish()
             return
         if not self.turn and now-self.first < 45 and not all(p.loaded and p.ws for p in humans):
             return
@@ -251,23 +460,62 @@ class Room:
         actions = []
         for i, p in enumerate(self.seats):
             if not p.bot and not p.ws and not p.resigned and now-p.away > GRACE:
-                p.resigned = True
+                p.resigned_at = self.turn + 1
                 p.pending.append(dict(op="resign"))
-                self.announce()
+                self.announce(players_only=True)
             actions.extend([i, c] for c in p.pending)
             p.pending.clear()
         self.turn += 1
+        # Send and retain a single immutable UTF-8 payload. Decoded dicts
+        # and Python integers for every unit ID multiply long-game RAM use.
+        frame = pack([self.turn, actions]).encode()
         if actions:
-            packet = [self.turn, actions]
-            self.bytes += len(pack(packet).encode()) + 64
-            self.log.append(packet)
-        self.cast([self.turn, actions])
+            self.bytes += len(frame) + 64
+            self.log.append(frame)
+            self.log_turns.append(self.turn)
+            # Many small rooms can accumulate long histories simultaneously.
+            # Keep the active tail cheap and compress older immutable frames.
+            self.chunk_size += len(frame)
+            if self.chunk_size >= 32 * 1024:
+                self.archive.append((self.turn, zlib.compress(b"\n".join(self.log), 1)))
+                self.chunk_size = 0
+                self.log = []
+                self.log_turns = array('I')
+        for p in self.seats:
+            p.post(frame)
+        self.delayed.append((now + WATCH_DELAY, self.turn, frame))
+
+    def replay(self, after, through=None):
+        if through is None:
+            through = self.turn
+        # Freeze both parts before the handshake yields. Inflate just one
+        # block at a time. The first number in each encoded array is its turn.
+        blocks = [data for last, data in self.archive if last > after]
+        tail = self.log[bisect_right(self.log_turns, after):bisect_right(self.log_turns, through)]
+
+        def frames():
+            for data in blocks:
+                for frame in zlib.decompress(data).splitlines():
+                    turn = int(frame[1:frame.index(b",")])
+                    if turn > through:
+                        return
+                    if turn > after:
+                        yield frame
+            yield from tail
+        return frames()
 
 
 async def sender(ws, queue):
     try:
         while True:
-            await ws.send(pack(await queue.get()))
+            msg = await queue.get()
+            if isinstance(msg, bytes):
+                await ws.send(msg, text=True)
+                continue
+            await ws.send(pack(msg))
+            if isinstance(msg, dict) and msg.get("type") == "retired":
+                await ws.close()
+                return
     except ConnectionClosed:
         pass
 
@@ -278,38 +526,40 @@ async def client(ws):
         if ws.request.path != "/play":
             return
         hello = json.loads(await asyncio.wait_for(ws.recv(), 10))
-        if not isinstance(hello, dict) or hello.get("type") != "join":
+        if not isinstance(hello, dict) or hello.get("type") not in ("join", "watch"):
             return
         code = hello.get("code")
-        if not isinstance(code, str) or not re.fullmatch('[a-f0-9]{16}', str(hello.get("version"))):
+        if (not isinstance(code, str) or not isinstance(hello.get("version"), str)
+                or not re.fullmatch("[a-f0-9]{16}", hello["version"])):
             raise ValueError("游戏版本无效")
-        if not code and bool(hello.get("token")):
-            raise ValueError("重连凭证无效")
-        if not code and len(ROOMS) >= 4:
-            raise ValueError("房间暂满，请稍后再试")
-        room = ROOMS.get(code) if code else Room(hello["version"])
-        if not room:
-            raise ValueError("房间不存在或已结束")
-        seat = room.join(hello)
+        observer = hello["type"] == "watch"
+        room, seat = admit(hello)
         seat.ws = ws
         seat.outbox = asyncio.Queue(160)
+        through = room.through(seat)
         start = hello.get("after", 0)
-        if type(start) is not int or not 0 <= start <= room.turn:
+        if type(start) is not int or not 0 <= start <= through:
             start = 0
         # Freeze the replay boundary before yielding. Live bundles are queued
         # behind this handshake. Empty turns are regenerated by the client.
-        head = dict(type="welcome", token=seat.key, you=room.seats.index(seat),
-                    state=room.info(), through=room.turn)
-        replay = [row for row in room.log if row[0] > start]
+        head = dict(type="welcome", you=-1 if observer else room.seats.index(seat),
+                    state=room.info(seat), through=through)
+        if not observer:
+            head["token"] = seat.key
+        else:
+            head.update(watchDelayMs=int(WATCH_DELAY * 1000), watchBatch=WATCH_BATCH if seat.batched else 1)
+        replay = room.replay(start, through)
         room.announce()
         await ws.send(pack(head))
-        for n in range(0, len(replay), 32):
-            await ws.send(pack(dict(type="replay", rows=replay[n:n+32])))
+        while rows := list(islice(replay, 32)):
+            batch = b'{"type":"replay","rows":[' + b','.join(rows) + b']}'
+            await ws.send(batch, text=True)
+            await asyncio.sleep(0)
         await ws.send(pack(dict(type="caught")))
         writer = asyncio.create_task(sender(ws, seat.outbox))
         budget, last = 24, monotonic()
         async for raw in ws:
-            if seat.ws is not ws or seat not in room.seats:
+            if seat.ws is not ws or observer or seat not in room.seats:
                 return
             now = monotonic()
             budget, last = min(24, budget+(now-last)*12)-1, now
@@ -324,13 +574,20 @@ async def client(ws):
     except ValueError as reason:
         if not seat:
             try:
-                await ws.send(pack(dict(type="error", text=str(reason) if type(reason) is ValueError else "无效请求")))
+                if isinstance(reason, Busy):
+                    await ws.send(pack(reason.packet()))
+                else:
+                    await ws.send(pack(dict(type="error", text=str(reason) if type(reason) is ValueError else "无效请求")))
             except ConnectionClosed:
                 pass
     finally:
         if writer:
             writer.cancel()
-        if seat and seat.ws is ws and seat in room.seats:
+        if seat and seat in room.watchers:
+            room.watchers.remove(seat)
+            if room.code in ROOMS:
+                room.announce()
+        elif seat and seat.ws is ws and seat in room.seats:
             seat.ws = None
             seat.away = monotonic()
             if not room.started:
@@ -339,6 +596,9 @@ async def client(ws):
 
 
 def health(connection, request):
+    if request.path == "/capacity":
+        # Loopback only. Nginx exposes /play and /healthz, never /capacity.
+        return connection.respond(200, pack(capacity())+"\n")
     if request.path == "/healthz":
         return connection.respond(200, "ready\n")
     if request.path != "/play":
@@ -349,12 +609,23 @@ async def main():
     origin = os.environ.get("ORIGIN", "https://games.renhanquan.com")
     port = int(os.environ.get("PORT", "8791"))
     async with serve(client, "127.0.0.1", port, origins=[origin], process_request=health, max_size=3072,
-                     max_queue=12, compression=None, ping_interval=15, ping_timeout=20, close_timeout=2):
+                     max_queue=12, compression=None, ping_interval=15, ping_timeout=20, close_timeout=2,
+                     extensions=[ServerPerMessageDeflateFactory(
+                         server_max_window_bits=11, compress_settings={"memLevel": 4, "level": 1})]):
         print("River Crown listening", port, flush=True)
-        deadline = monotonic()
+        # Read local counters once per second, never on the connection path.
+        sampler = Sampler() if CGROUP.is_dir() else None
+        if sampler:
+            sampler.sample(0)
+        last_sample = deadline = monotonic()
         while True:
             deadline = max(deadline+PERIOD, monotonic())
             await asyncio.sleep(deadline-monotonic())
+            now = monotonic()
+            if sampler and now-last_sample >= 1:
+                elapsed = now-last_sample
+                PRESSURE.update(elapsed, sampler.sample(elapsed))
+                last_sample = now
             for room in list(ROOMS.values()):
                 room.advance(monotonic())
 

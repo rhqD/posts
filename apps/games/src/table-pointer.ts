@@ -1,10 +1,10 @@
 import * as T from 'three';
 import {boundary} from './scale';
-import {clamp,surface,smooth} from './map';
+import {clamp,surface} from './map';
 import {planned} from './walls';
 import {gap,treeScale,Person,Point} from './settlement';
 import {mounted,vessel,wheeled} from './roster';
-import {halfDepth as D,halfWidth as W} from './table-frame';
+import type {TreeClearance} from './table-frame';
 import {TableOrders} from './table-orders';
 import type {Target} from './table-orders';
 import {TablePanel} from './table-panel';
@@ -86,8 +86,9 @@ export class TablePointer{
  private leftHeld=false;
  private cancelUntilRelease=false;
  constructor(private w:Valley,private orders:TableOrders,private panel:TablePanel,
-  private anchor:T.Group,private frameInverse:T.Matrix4,private map:T.Group,private inverse:T.Matrix4){
-   this.overlay.add(this.root);this.root.add(this.rect);
+  private anchor:T.Group,private frameInverse:T.Matrix4,private map:T.Group,private inverse:T.Matrix4,
+  private contains:(x:number,z:number)=>boolean,private clearance:TreeClearance){
+   this.overlay.add(this.root);this.root.add(this.rect,this.panel.root);
    this.rect.visible=false;this.rect.frustumCulled=false
  }
  cancel(){
@@ -117,8 +118,6 @@ export class TablePointer{
    let best=d+.6,target:Entity|undefined;
    const mark=(e:Entity,t:number)=>{
      if(t<0||t>=best)return;
-     r.at(t,q).applyMatrix4(this.map.matrix);
-     if(Math.abs(q.x)>W||Math.abs(q.z)>D)return;
      target=e;best=t
    };
    const capsule=(e:Entity,y:number,h:number,width:number)=>{
@@ -129,8 +128,7 @@ export class TablePointer{
    const units=(list:Person[])=>{
      for(const u of list){
        if(u.shelter||u.enemy&&!duel?.visible(u))continue;
-       a.set(u.x,0,u.z).applyMatrix4(this.map.matrix);
-       if(Math.abs(a.x)>W||Math.abs(a.z)>D)continue;
+       if(!this.contains(u.x,u.z))continue;
        const radius=vessel(u.role)?1.38:mounted(u.role)||wheeled(u.role)?.81:.5;
        capsule(u,floor(u.x,u.z),chest(u)*1.63,Math.max(radius,Math.min(1.05,.025/scale)))
      }
@@ -140,11 +138,10 @@ export class TablePointer{
    for(const s of sim.nearby(v,reach)){
      if(s.removed||Math.abs(s.x-v.x)>reach||Math.abs(s.z-v.z)>reach)continue;
      if(duel&&(!duel.known(s)||s.enemy&&!duel.visible(s)))continue;
-     a.set(s.x,0,s.z).applyMatrix4(this.map.matrix);
-     if(Math.abs(a.x)>=W||Math.abs(a.z)>=D)continue;
+     if(!this.contains(s.x,s.z))continue;
      const y=floor(s.x,s.z);
      if(s.kind==='tree'){
-       const size=treeScale(s)*smooth(0,.105,Math.min(W-Math.abs(a.x),D-Math.abs(a.z)))*(.48+.52*smooth(0,.32,D-a.z));
+       const size=treeScale(s)*this.clearance.factor(s.x,s.z);
        if(size>.08)capsule(s,y,4.6*size,Math.max(.39,1.05*size))
      }else if(planned(s)){
        if(!s.enemy&&gap(v,s)<.08)mark(s,d)
@@ -175,9 +172,8 @@ export class TablePointer{
    r.at(d,v);
    if(d<0)return;
    const e=this.orders.groundOnly?undefined:this.pick(d,scale);
-   if(!e&&(Math.abs(v.x)>boundary||Math.abs(v.z)>boundary))return;
+   if(!e&&(Math.abs(v.x)>boundary||Math.abs(v.z)>boundary||!this.contains(v.x,v.z)))return;
    if(!e)r.at(d,this.end).applyMatrix4(this.map.matrix);
-   if(Math.abs(this.end.x)>W||Math.abs(this.end.z)>D)return;
    beam.show(ray,this.end,e?.enemy?0xff664f:add?aqua:e?0x94ffbe:gold);
    return {point:{x:clamp(v.x,-boundary+.5,boundary-.5),z:clamp(v.z,-boundary+.5,boundary-.5)},entity:e,flat:this.flat}
  }
@@ -192,7 +188,7 @@ export class TablePointer{
    for(const u of this.w.sim.units){
      if(u.shelter)continue;
      const v=this.a.set(u.x,floor(u.x,u.z)+chest(u),u.z).applyMatrix4(this.map.matrix);
-     if(Math.abs(v.x)>W||Math.abs(v.z)>D||v.y>=g.origin.y)continue;
+     if(v.y>=g.origin.y||!this.contains(u.x,u.z))continue;
      v.sub(g.origin).multiplyScalar(-g.origin.y/v.y).add(g.origin);
      if(v.x>=loX&&v.x<=hiX&&v.z>=loZ&&v.z<=hiZ)selected.push(u)
    }
@@ -220,7 +216,7 @@ export class TablePointer{
    let hover=-1,hit:Hit|undefined,chartPoint:Point|undefined;
    const valid=right&&this.pose(frame,right);
    if(valid){
-     const slot=this.panel.intersect(this.ray,this.end);
+     const slot=this.panel.root.visible?this.panel.intersect(this.ray,this.end):undefined;
      if(slot!==undefined){
        if(typeof slot==='number')hover=slot;else chartPoint=slot;
        this.right.show(this.ray,this.end,chartPoint?aqua:gold)
@@ -250,7 +246,7 @@ export class TablePointer{
        if(chartPoint)this.orders.mapOrder(chartPoint);
        else if(hit)this.orders.direct(hit);
        else if(hover>=0)this.panel.activate(hover,this.panel.button(hover));
-       else this.orders.note('请用右手指向沙盘内的目标');
+       else this.orders.note('请用右手指向战场上的目标');
        this.panel.invalidate()
      }
    }else this.gesture=undefined;
@@ -258,6 +254,6 @@ export class TablePointer{
    this.rightDown=r;
    this.orders.hover(hit,this.gesture&&'start'in this.gesture?this.gesture.point:undefined);
    this.cursor.show(hit&&!this.rect.visible?this.orders.cursor(hit):'',this.right.dot.position);
-   this.panel.draw(t,hover,this.rect.visible?'松开右扳机完成框选':chartPoint&&!command?this.orders.mapHint:this.orders.hint(hit))
+   if(this.panel.root.visible)this.panel.draw(t,hover,this.rect.visible?'松开右扳机完成框选':chartPoint&&!command?this.orders.mapHint:this.orders.hint(hit))
  }
 }

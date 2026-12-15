@@ -1,16 +1,19 @@
+import {RoomComms} from './comms'
+import {civilization,packs,textOf} from './civilizations'
+import {preferred,realmButton,remember} from './realm-picker'
 import {battlefield} from './scale'
 import {Match,colors,Seat,Cmd,RemoteOrders} from './match'
 
 declare const RULESET:string
 type Player=Seat & {online:boolean,ready:boolean,resigned:boolean}
-type State={started:boolean,code:string,map:string,seats:Player[]}
+type State={started:boolean,code:string,map:string,seats:Player[],watching:boolean,watchers:number,watchCode?:string}
 type Batch=[number,[number,Cmd][]]
 const maps:Record<string,string>={grand:'长河群山 · 16×16',highland:'苍原长川 · 32×32',forest:'黑森林 · 32×32',islands:'海岛 · 32×32'}
 const elem=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
 const slotKey=(code:string)=>'river-crown.room.'+code
 const base='./play.html?map=grand#online'
 const server=['localhost','127.0.0.1'].includes(location.hostname)?'ws://127.0.0.1:8791/play':'wss://battle.renhanquan.com/play'
-const url=(map:string,code:string)=>'./play.html?map='+map+'#online='+code
+const url=(map:string,code:string,watch=false)=>'./play.html?map='+map+(watch?'#online-watch=':'#online=')+code
 const button=(text:string,run:()=>void)=>{
  const b=document.createElement('button');b.textContent=text;b.onclick=run;return b
 }
@@ -21,6 +24,8 @@ export class RoomLink{
  private socket?:WebSocket
  private state!:State
  private me=-1
+ private viewer=false
+ private retired=false
  private ended=false
  private armed=false
  private delay=700
@@ -33,13 +38,34 @@ export class RoomLink{
  private root=document.createElement('div')
  private room=document.createElement('div')
  private nickname=''
+ private choice=preferred()
  private status=document.createElement('div')
- private log=document.createElement('div')
- private speech=document.createElement('input')
- private chat=document.createElement('form')
+ readonly comms=new RoomComms(text=>this.post({type:'say',text}),c=>this.command(c))
+ private command(c:Cmd){
+   if(this.viewer||!this.armed||this.offset>40||this.match!.lost.has(this.me))return false
+   return this.post({type:'cmd',c})
+ }
  private onStart:(session:RoomLink)=>void
  match?:Match
  get seat(){return this.me}
+ get watching(){return this.viewer}
+ get watchers(){return this.state.watchers??0}
+ watchInvite(){
+   const row=document.createElement('div')
+   row.className='joinLine watchInvite'
+   const code=this.state.watchCode
+   if(!code)return row
+   const note=document.createElement('span')
+   note.id='watchCode';note.textContent='观战码 '+code
+   const copy=button('复制观战链接',async()=>{
+     const invite=new URL(url(this.state.map,code,true),location.href).href
+     try{await navigator.clipboard.writeText(invite);copy.textContent='已复制观战链接'}
+     catch{window.prompt('复制观战链接',invite)}
+   })
+   copy.id='copyWatch'
+   row.append(note,copy)
+   return row
+ }
  get number(){return this.code}
  get offset(){return this.through*2-(this.match?.frame??0)}
  constructor(onStart:(session:RoomLink)=>void){
@@ -50,31 +76,34 @@ export class RoomLink{
      <div class="waiting"><label>领主名<input id="onlineName" placeholder="输入昵称" maxlength="12"></label>
      <button id="createRoom" class="primary">创建房间</button>
      <div class="or">或者加入朋友的房间</div>
-     <div class="joinLine"><input id="inviteCode" maxlength="8" aria-label="房间号" autocapitalize="characters" autocomplete="off" placeholder="8 位房间号"><button id="joinRoom">加入</button></div>
-     <p>私人房间支持自由混战、分队和电脑对手。电脑与 Quest 3 可以同场对战。</p></div></section>`
-   this.status.className='roomStatus';this.status.role='status';this.log.className='roomLog'
-   this.speech.maxLength=100;this.speech.placeholder='房间消息';this.speech.setAttribute('aria-label','房间消息')
-   this.chat.append(this.speech,button('发送',()=>{}))
-   this.chat.onsubmit=e=>{e.preventDefault();if(this.speech.value.trim())this.post({type:'say',text:this.speech.value});this.speech.value=''}
+     <div class="joinLine"><input id="inviteCode" maxlength="8" aria-label="房间号" autocapitalize="characters" autocomplete="off" placeholder="房间号或观战码"><button id="joinRoom">加入</button><button id="watchRoom">观战</button></div>
+     <p>用房间号加入对战，或向房主索取观战码。观战可以查看全图，不占玩家席位。</p></div></section>`
+   this.status.className='roomStatus';this.status.role='status'
    this.root.querySelector('section')!.append(this.room,this.status)
    document.body.append(this.root,this.banner)
    const name=elem<HTMLInputElement>('onlineName'),code=elem<HTMLInputElement>('inviteCode')
-   code.value=location.hash.match(/^#online=([A-Z0-9]{8})$/)?.[1]||''
+   elem('createRoom').before(realmButton(this.choice,p=>{this.choice=p;remember(p)}))
+   const watch=location.hash.startsWith('#online-watch=')
+   code.value=location.hash.match(/^#online(?:-watch)?=([a-z0-9]{8})$/i)?.[1].toUpperCase()||''
    try{name.value=localStorage.getItem('river-crown.nick')||''}catch{}
-   const connect=(join:boolean)=>{
+   const connect=(join:boolean,observer=false)=>{
+     if(this.ended||this.socket&&this.socket.readyState<2)return
+     this.viewer=observer
      this.code=join?code.value.trim().toUpperCase():''
-     if(join&&!/^[A-Z2-9]{8}$/.test(this.code)){this.status.textContent='请输入 8 位房间号';return}
+     if(join&&!/^[A-Z2-9]{8}$/.test(this.code)){this.status.textContent=observer?'请输入 8 位观战码':'请输入 8 位房间号';return}
      this.nickname=name.value.trim()||'领主'
-     try{localStorage.setItem('river-crown.nick',this.nickname)}catch{}
-     if(this.code)this.token=sessionStorage.getItem(slotKey(this.code))||''
+     if(!observer)try{localStorage.setItem('river-crown.nick',this.nickname)}catch{}
+     this.token=this.code&&!observer?sessionStorage.getItem(slotKey(this.code))||'':''
      this.connect()
    }
    elem('createRoom').onclick=()=>connect(false);elem('joinRoom').onclick=()=>connect(true)
-   code.onkeydown=e=>{if(e.key==='Enter')connect(true)}
-   if(code.value&&sessionStorage.getItem(slotKey(code.value)))connect(true)
+   elem('watchRoom').onclick=()=>connect(true,true)
+   code.onkeydown=e=>{if(e.key==='Enter')connect(true,watch)}
+   if(code.value&&(watch||sessionStorage.getItem(slotKey(code.value))))connect(true,watch)
    else if(code.value)name.focus()
  }
- private post(msg:object){
+ private post(msg:{type:string,[key:string]:unknown}){
+   if(this.viewer&&msg.type!=='watch')return false
    if(this.ended||this.socket?.readyState!==1)return false
    this.socket.send(JSON.stringify(msg));return true
  }
@@ -93,29 +122,40 @@ export class RoomLink{
    this.message(this.token?'正在重新连接…':'正在连接游戏服…')
    const ws=this.socket=new WebSocket(server)
    let accepted=false
-   ws.onopen=()=>this.post({type:'join',name:this.nickname,code:this.code,token:this.token,version:RULESET,after:this.through})
+   ws.onopen=()=>this.post(this.viewer?{type:'watch',batch:true,code:this.code,version:RULESET,after:this.through}:{type:'join',name:this.nickname,civilization:this.choice.id,code:this.code,token:this.token,version:RULESET,after:this.through})
    ws.onclose=e=>{
-     if(this.ended||ws!==this.socket)return
+     if(this.ended||this.retired||ws!==this.socket)return
      this.armed=false
      if(e.code===4003||e.code===4008||e.code===4001){this.fail('已离开房间');return}
-     if(!this.token){this.message('无法连接游戏服，请稍后重试');return}
-     this.message('连接中断，正在重连 · 席位保留 '+(this.state.started?120:25)+' 秒')
+     if(!this.token&&!(this.viewer&&this.state)){this.message('无法连接游戏服，请稍后重试');return}
+     this.message(this.viewer?'连接中断，正在恢复观战…':'连接中断，正在重连 · 席位保留 '+(this.state.started?120:25)+' 秒')
      setTimeout(()=>this.connect(),this.delay);this.delay=Math.min(8000,this.delay*1.6)
    }
    ws.onmessage=e=>{
      if(this.ended||ws!==this.socket)return
      const m=JSON.parse(e.data)
      if(Array.isArray(m)){
-       if(m[0]!==this.through+1){this.fail('指令序列中断，请刷新重连');return}
-       if(m[1].length)this.rows.set(m[0],m[1])
-       this.through=m[0];return
+       if(m[0]!==this.through+1||m.length<2||m.length>(this.viewer?6:2)||!m.slice(1).every(Array.isArray)){
+         this.fail('指令序列中断，请刷新重连');return
+       }
+       for(let i=1;i<m.length;i++){
+         this.through++
+         if(m[i].length)this.rows.set(this.through,m[i])
+       }
+       return
      }
      if(m.type==='error'){this.fail(m.text);return}
+     if(m.type==='retired'){
+       if(m.text)this.fail(m.text)
+       else this.retired=true // Keep playing the already queued turns through the result.
+       return
+     }
      if(m.type==='welcome'){
-       this.state=m.state;this.me=m.you;this.code=m.state.code;this.token=m.token
+       if(!!m.state.watching!==this.viewer){this.fail('观战身份不符');return}
+       this.state=m.state;this.me=m.you;this.code=m.state.code;this.token=m.token||''
        this.pending=m.through;this.delay=700;accepted=true
-       sessionStorage.setItem(slotKey(this.code),this.token)
-       history.replaceState(null,'','#online='+this.code)
+       if(!this.viewer)sessionStorage.setItem(slotKey(this.code),this.token)
+       history.replaceState(null,'',(this.viewer?'#online-watch=':'#online=')+this.code)
        this.message('');return
      }
      if(!accepted)return
@@ -124,47 +164,49 @@ export class RoomLink{
        this.through=this.pending;this.armed=true
        const resuming=!!this.match
        this.update()
-       if(resuming)this.post({type:'loaded'})
+       if(resuming&&!this.viewer)this.post({type:'loaded'})
        return
      }
      if(m.type==='room'){
        this.me=m.you;this.state=m;this.update();return
      }
      if(m.type==='hint')this.message(m.text)
-     if(m.type==='say'){
-       const line=document.createElement('div')
-       line.textContent=(this.state.seats[m.who]?.name||'')+'　'+m.text
-       this.log.append(line);if(this.log.childElementCount>25)this.log.firstElementChild!.remove()
-       this.log.scrollTop=this.log.scrollHeight
-       if(this.match)this.match.blue.tell(line.textContent)
-     }
+     if(m.type==='say'&&!this.viewer)this.comms.receive(m.who,this.state.seats[m.who]?.name||'',m.text)
    }
  }
  private update(){
    const s=this.state
    if(s.started){
      if(this.match){this.teamList();return}
-     if(s.map!==battlefield){this.ended=true;location.replace(url(s.map,this.code));return}
+     if(s.map!==battlefield){this.ended=true;location.replace(url(s.map,this.code,this.viewer));return}
      try{
-       this.match=new Match(s.seats,this.me)
-       new RemoteOrders(this.match,c=>{
-         if(!this.armed||this.offset>40||this.match!.lost.has(this.me))return false
-         return this.post({type:'cmd',c})
-       })
+       this.match=new Match(s.seats,this.viewer?0:this.me)
+       if(this.viewer)this.match.revealForSpectator()
+       new RemoteOrders(this.match,c=>this.command(c))
        this.onStart(this)
        this.root.remove()
        this.teamList()
-       this.message('等待所有玩家进入战场…')
+       this.message(this.viewer?'正在同步观战进度…':'等待所有玩家进入战场…')
      }catch(e){console.error(e);this.fail('战场载入失败，请刷新页面');return}
-     this.post({type:'loaded'})
+     if(!this.viewer)this.post({type:'loaded'})
      return
    }
    const host=this.me===0
    this.root.querySelector('.waiting')?.remove()
-   this.room.innerHTML=`<div class="joinLine"><strong id="roomCode"></strong><button id="copyInvite">复制邀请链接</button></div>
+   const typing=document.activeElement===this.comms.input
+   this.room.innerHTML=`<div class="joinLine"><strong id="roomCode"></strong><button id="copyInvite">复制参战链接</button></div>
      <div class="joinLine"><select aria-label="地图" id="roomMap"></select><button id="addBot">添加电脑</button></div>
      <div id="roomSeats"></div><p>同队共享视野和城门，经济独立。不同队伍互为对手，摧毁各方初始主城获胜。开局后可在原标签页刷新重连。</p>`
-   elem('roomCode').textContent='房间 '+this.code+'　·　'+s.seats.length+' / 8'
+   elem('roomCode').textContent=this.viewer?'观战 · 等待开局':'房间 '+this.code+'　·　'+s.seats.length+' / 8'
+   if(this.viewer){
+     elem('copyInvite').hidden=true
+     elem('addBot').hidden=true
+   }
+   if(s.watchCode)elem('roomCode').parentElement!.after(this.watchInvite())
+   const count=document.createElement('p')
+   count.id='watchCount'
+   count.textContent='观战 '+this.watchers+' / 8　·　'+(host?'观众可看全图，请只把观战链接发给观众。':'观众不占玩家席位。')
+   elem('roomSeats').before(count)
    elem('copyInvite').onclick=async()=>{
      const invite=new URL(url(s.map,this.code),location.href).href
      try{await navigator.clipboard.writeText(invite);this.message('邀请链接已复制')}
@@ -184,21 +226,48 @@ export class RoomLink{
      team.ariaLabel='玩家 '+(i+1)+' 队伍'
      team.onchange=()=>this.post({type:'team',seat:i,team:+team.value})
      tag.textContent=!p.online?'离线':!i?'房主':p.bot?'电脑':p.ready?'已准备':'等待'
-     row.append(name,team,tag)
+     const title=document.createElement('div'),pack=civilization(p.civilization)
+     title.className='playerRealm';title.append(name)
+     if(pack){
+       const realm=button(textOf(pack).name,()=>{})
+       realm.dataset.seat=String(i)
+       realm.title=textOf(pack).unit+' · '+textOf(pack).description+' · '+textOf(pack).trait
+       realm.disabled=this.viewer||!(i===this.me||host&&p.bot)
+       if(!realm.disabled){
+         realm.textContent+=' ▾'
+         realm.onclick=()=>realmButton(pack,item=>{
+           if(item.id===pack.id)return
+           if(i===this.me){this.choice=item;remember(item)}
+           this.post({type:'civilization',seat:i,civilization:item.id})
+         }).click()
+       }
+       title.append(realm)
+     }
+     row.append(title,team,tag)
      if(host&&i!==0)row.append(button('移除',()=>this.post({type:'remove',seat:i})))
      elem('roomSeats').append(row)
    }
+   if(this.viewer){
+     this.room.append(link('退出观战',base))
+     return
+   }
    const go=button(host?'开始对战':s.seats[this.me]?.ready?'取消准备':'准备就绪',()=>this.post({type:host?'start':'ready'}))
    go.className='primary';go.id='roomStart'
-   this.room.append(this.log,this.chat,go,link('离开房间',base))
+   this.room.append(this.comms.log,this.comms.form,go,link('离开房间',base))
+   if(typing)this.comms.input.focus()
  }
  private teamList(){
    const info=elem('onlineSeats')
    if(!info)return
+   this.comms.refresh()
    info.replaceChildren()
+   const count=document.getElementById('watchCount')
+   if(count)count.textContent='观战 '+this.watchers+' / 8'
    for(const [i,p] of this.state.seats.entries()){
      const line=document.createElement('div')
-     line.style.color=colors[i];line.textContent=(i+1)+'　'+p.name+'　·　队伍 '+p.team+'　'+(this.match?.lost.has(i)?'已出局':!p.online?'断线':p.bot?'电脑':i===this.me?'我':'在线')
+     const pack=civilization(p.civilization)
+     line.style.color=colors[i];line.textContent=(i+1)+'　'+p.name+(pack?' · '+textOf(pack).name:'')+'　·　队伍 '+p.team+'　'+(this.match?.lost.has(i)?'已出局':!p.online?'断线':p.bot?'电脑':i===this.me?'我':'在线')
+     if(!this.viewer&&this.match?.relation(this.me,i)==='ally')line.append(' · 盟友')
      info.append(line)
    }
  }
@@ -213,7 +282,10 @@ export class RoomLink{
    }
    let time=Math.min(.2,credit+elapsed)
    const start=performance.now()
-   while(this.offset>0&&(time>=.05||this.offset>3)&&performance.now()-start<14&&!m.winner){
+   // Five spectator turns contain ten simulation steps. Play them at
+   // normal speed and only fast-forward backlog beyond one batch + jitter.
+   const catchUp=this.viewer?12:3
+   while(this.offset>0&&(time>=.05||this.offset>catchUp)&&performance.now()-start<14&&!m.winner){
      before()
      const n=Math.floor(m.frame/2)+1
      if(!(m.frame%2)){
@@ -221,8 +293,8 @@ export class RoomLink{
        this.rows.delete(n)
      }
      m.tick(.05)
-     if(m.winner)this.post({type:"ended"})
-     if(m.frame%100===0&&this.offset<30)this.post({type:'check',at:m.frame/2,hash:m.checksum()})
+     if(!this.viewer&&m.winner)this.post({type:"ended"})
+     if(!this.viewer&&m.frame%100===0&&this.offset<30)this.post({type:'check',at:m.frame/2,hash:m.checksum()})
      if(m.frame%20===0)this.teamList()
      time=Math.max(0,time-.05)
    }

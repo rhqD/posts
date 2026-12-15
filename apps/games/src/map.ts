@@ -1,5 +1,5 @@
 import {grand,huge,boundary,west,eastern,chunkSize,forestMap,islands} from './scale';
-import {coast,ferries,passes,passGap,spine,landing} from './geography';
+import {coast,beaches,passes,passGap,spine,beachClearing} from './geography';
 export const tau = Math.PI*2, R=55, BATTLE=-15;
 export const clamp=(x:number,a:number,b:number)=>Math.max(a,Math.min(x,b));
 export const mix=(a:number,b:number,f:number)=>a+(b-a)*f;
@@ -234,7 +234,7 @@ function forestRoads(){
  indexRoads()
 }
 function islandRoads(){
- for(const {left,right,z} of ferries){
+ for(const {left,right,z} of beaches){
    const d=left<-70?-1:1,main=d<0?left:right,outer=d<0?right:left;
    lane(main,z,158*d,z+6*d,206*d,z);
    lane(outer,z,0,z);
@@ -295,7 +295,7 @@ function longValley(){
    for(let n=0;n<16;n++){
      const x=(i-reach)*27+r()*19-9.5,z=(j-reach)*27+r()*19-9.5;
      if(forestMap&&(Math.abs(x-spine(z))<48||passGap(z)<13&&Math.abs(x)<90))continue;
-     if(islands&&(landing(x,z,9)||Math.abs(x)<30&&Math.abs(z-158*Math.round(z/158))<18))continue;
+     if(islands&&(beachClearing(x,z,9)||Math.abs(x)<30&&Math.abs(z-158*Math.round(z/158))<18))continue;
      if(away(x,z)<21||bank(x,z)<5||roadDist(x,z)<3.4||highlands(x,z)>.42)continue;
      for(let k=0;k<3;k++)deposits.push([kind,x+1.38*Math.sin(k*tau/3),z+1.38*Math.cos(k*tau/3)]);
      break
@@ -318,7 +318,7 @@ function longValley(){
    trees.push([x,z,scale,kind,r()*tau]);stone.push({x,z,r:.39*scale});reserve(x,z,1.54)
  }
  function plant(x:number,z:number,near=false){
-   if(islands&&landing(x,z,5)||forestMap&&Math.abs(x-spine(z))<54&&passGap(z)<0)return;
+   if(islands&&beachClearing(x,z,5)||forestMap&&Math.abs(x-spine(z))<54&&passGap(z)<0)return;
    // Keep the approaches visible from the fixed diagonal camera. Both
    // settlements also need a clear apron for new units and construction.
    if(huge&&!near){
@@ -373,7 +373,7 @@ function longValley(){
  if(forestMap||islands){
    for(let j=0;j<85000;j++){
      const x=(2*r()-1)*boundary,z=(2*r()-1)*boundary;
-     if(Math.abs(bank(x,z))<1.12&&!landing(x,z))rubble.push([x,z,.16+r()**3*1.2])
+     if(Math.abs(bank(x,z))<1.12&&!beachClearing(x,z))rubble.push([x,z,.16+r()**3*1.2])
    }
    return
  }

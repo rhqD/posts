@@ -69,6 +69,30 @@ for(const map of ['grand','highland','islands','forest']){
  console.log(map,'8 seats, owners, independent commands, team fog and gates, combat, victory and replay OK')
 }
 {
+ const {Match}=await load('islands')
+ const list=[seats[0],{...seats[1],bot:true}]
+ const a=new Match(list,0),b=new Match(list,1)
+ for(const m of [a,b]){
+   const s=m.players[0],u=s.units[0]
+   m.apply(0,{op:'orders',ids:[u.id],key:'move',p:{x:0,z:0}})
+   assert.equal(u.job,'idle')
+   const bot=m.players[1]
+   const crossing=()=>bot.units.find(u=>u.role==='transport'&&u.moving&&bot.garrison(u).length)
+   for(let i=0;i<450&&!crossing();i++)run(m,20)
+   const ship=crossing()
+   assert(bot.buildings.some(b=>b.kind==='dock'&&b.progress===1))
+   assert(ship?.moving&&bot.garrison(ship).length>0)
+ }
+ assert.equal(a.checksum(),b.checksum())
+ for(const m of [a,b]){
+   const landed=()=>m.players[1].active.some(u=>u.role==='guard'&&u.x<0)
+   for(let i=0;i<180&&!landed();i++)run(m,20)
+   assert(landed())
+ }
+ assert.equal(a.checksum(),b.checksum())
+ console.log('Bot builds dock, boards troops, sails and lands in lockstep')
+}
+{
  const {Match}=await load('grand')
  const list=seats.map((p,i)=>({...p,team:i+1,bot:i>=2}))
  const a=new Match(list,0),b=new Match(list,1)

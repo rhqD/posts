@@ -3,10 +3,10 @@ import {address,index,gx,gz,snap,tile,world,treeHalf,resourceHalf,footprint,orie
 import {fitWoodlines} from './wall-fit';
 import {channels,dockShore,shoals,water} from './water';
 import {byId,durability,grade,gathering,smithFamilies,Topic} from './technology';
-import {ferries,landing} from './geography';
-import {grand,huge,forestMap,islands,west,boundary,gridWidth,buildEdge,chunkSize,worldId} from './scale';
+import {seaRows} from './geography';
+import {grand,huge,forestMap,islands,west,eastern,boundary,gridWidth,buildEdge,chunkSize,worldId} from './scale';
 import {deposits,bank, shore,width,bridges, clamp, fields, land, random, river, stone, trees} from './map';
-import {prerequisites,ages,maxAge,Project,upgradePlan,requirement,housing,trainSeconds,yieldPerHarvest,depotBonus,baseline,discovery,exchangeRate,capacityPerWorker,requiredAge,unlocks} from './progression';
+import {prerequisites,ages,maxAge,Project,upgradePlan,requirement,housing,yieldPerHarvest,depotBonus,baseline,discovery,exchangeRate,capacityPerWorker,requiredAge,unlocks} from './progression';
 
 export {requiredAge};
 export type Point={x:number,z:number};
@@ -16,12 +16,12 @@ export const names=['食物','木材','黄金','石材'];
 export const products=['food','wood','gold','stone'];
 export const catalogue={
  house:{title:'住宅',desc:'增加 5 人的人口上限',cost:[0,30,0,0],w:4.1,d:3.6,time:9,hp:450},
- lumber:{title:'伐木场',desc:'完工后农民自动伐木，就近交付',cost:[0,55,0,0],w:4.8,d:3.9,time:12,hp:500},
- quarry:{title:'采矿场',desc:'完工后农民自动采金或采石，就近交付',cost:[0,65,0,0],w:4.5,d:4.1,time:12,hp:500},
+ lumber:{title:'伐木场',desc:'完工后村民自动伐木，就近交付',cost:[0,55,0,0],w:4.8,d:3.9,time:12,hp:500},
+ quarry:{title:'采矿场',desc:'完工后村民自动采金或采石，就近交付',cost:[0,65,0,0],w:4.5,d:4.1,time:12,hp:500},
  mill:{title:'磨坊',desc:'就近存放所有食物',cost:[0,70,0,0],w:4.8,d:4.8,time:14,hp:600},
  field:{title:'农田',desc:'完工后自动耕种，收完休耕 20 秒',cost:[0,45,0,0],w:5,d:4,time:7,hp:150},
  barracks:{title:'兵营',desc:'招募城镇卫兵',cost:[0,100,0,40],w:5.7,d:4.6,time:20,hp:850},
- hall:{title:'城镇中心',desc:'训练农民、存放所有物资，人口上限 +8',cost:[0,180,0,120],w:7.7,d:6.4,time:27,hp:1400},
+ hall:{title:'城镇中心',desc:'训练村民、存放所有物资，人口上限 +8',cost:[0,180,0,120],w:7.7,d:6.4,time:27,hp:1400},
  market:{title:'集市',desc:'出售物资或用黄金购买资源',cost:[0,85,0,0],w:5.2,d:4.3,time:15,hp:630},
  academy:{title:'大学',desc:'研究建筑、营造、城防、远程与攻城科技',cost:[0,105,0,45],w:5.4,d:4.6,time:20,hp:780},
  palisade:{title:'木墙',desc:'低成本阻挡通行',cost:[0,8,0,0],...panelSize,time:3,hp:240},
@@ -47,7 +47,8 @@ export const resources={
  field:{title:'农田',act:'耕种',good:0,stock:150}
 } as const;
 export type Source=keyof typeof resources;
-import {vessel,roles,Role,trainer,roster,primary,roleTitle,nextTier,builder,wheeled,mounted} from './roster';
+import {bonus,savedPack,discount,Pack} from './civilizations';
+import {belongs,vessel,roles,Role,trainer,roster,primary,roleTitle,nextTier,builder,wheeled,mounted,trainingSeconds} from './roster';
 export {roles,type Role,trainer,roster};
 export const slots=(s:Site)=>s.progress<1||s.removed?0:s.kind==='hall'?8:s.kind==='castle'?12:s.kind==='watch'?4:0;
 export {barrier};
@@ -56,7 +57,7 @@ export type Formation='square'|'line'|'column';
 export type Mode='move'|'advance'|'patrol'|'enter';
 export type Order=Point & {mode:Mode;site?:number};
 export interface Site extends Point{
- paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
+ migrated?:boolean;campWood?:number;serial?:boolean;paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
  gateBase?:{id:number,kind:Wall,hp:number};
  span?:number;locked?:boolean;durability?:number;level:number;upgrade?:Project & {role?:Role;topic?:string;toGate?:boolean};bonus?:Goods;
  id:number;kind:Source|Kind;building:boolean;w:number;d:number;amount:number;max:number;progress:number;rotation:number;
@@ -64,9 +65,8 @@ export interface Site extends Point{
 }
 export interface Person extends Point{
  hpBonus?:number;boarding?:number;landPassengers?:boolean;leg?:boolean;
- voyage?:{from:number,to:number,z:number,depart:number};
- escort?:number;originMarket?:number;tradeHub?:number;rank?:number;shelter?:number;hold?:boolean;orders?:Order[];march?:Order;origin?:Point;chasing?:boolean;
- owner?:number;team?:number;enemy?:boolean;damage?:number;command?:number;strike?:number;flash?:number;
+ escort?:number;originMarket?:number;tradeHub?:number;rank?:number;shelter?:number;hold?:boolean;orders?:Order[];march?:Order;origin?:Point;chasing?:boolean|number;
+ owner?:number;team?:number;enemy?:boolean;damage?:number;command?:number;strike?:number;flash?:number;deployment?:number;
  id:number;role:Role;angle:number;job:Job;target:number;resume:number;good:number;load:number;work:number;
  route:number[];destination:Point|null;moving:boolean;stride:number;rev:number
 }
@@ -81,6 +81,7 @@ export function gap(a:Point,b:Site){
  if(axis)return Math.sqrt(wallGapSquared(axis,a.x-b.x,a.z-b.z,b.span));
  return Math.hypot(Math.max(0,Math.abs(a.x-b.x)-b.w/2),Math.max(0,Math.abs(a.z-b.z)-b.d/2))
 }
+export const canGather=(u:Person,s:Site)=>s.kind==='fish'?u.role==='fishing':u.role==='worker';
 export const isSource=(s:Site)=>!s.removed&&s.progress>=1&&s.kind in resources&&s.amount>0;
 export function accepts(s:Site,i:number){
  return !s.removed&&s.progress>=1&&(s.kind==='hall'||s.kind==='mill'&&i===0||s.kind==='lumber'&&i===1||s.kind==='quarry'&&i>=2)
@@ -192,33 +193,52 @@ class Paths{
  // from suggested destinations, but keep buildings out of this flood: a
  // courtyard closed with player walls must stay usable from the inside.
  private terrain=new Uint8Array(K);
+ // Components are separated by sea, never by walls. Track the five land
+ // masses during the existing flood so failed overseas orders cost O(1).
+ private regions=islands?new Uint8Array(K):undefined;
+ private roots=islands?[home,eastern,...seaRows.map(z=>({x:0,z}))]:[home];
+ across(from:Point,to:Point){
+   const ids=this.regions;
+   if(!ids)return false;
+   const region=(p:Point)=>ids[cell(p)]||ids[this.free(p)];
+   const a=region(from),b=region(to);
+   return !!a&&!!b&&a!==b
+ }
  reset(sites:Site[],cleared?:Site){
    const grid=this.blocked;
    grid.set(this.base);
-   for(const {left,right,z} of ferries)grid.fill(0,index(left,z)+1,index(right,z));
    for(const s of sites){
      if(s.removed||!workEdges.has(s.kind))continue;
      stampPlot(grid,footprint(s))
    }
-   const land=this.terrain,queue=this.fifo;
-   let tail=0;
+   const land=this.terrain,queue=this.fifo,ids=this.regions;
+   let tail=0,region=0;
    const visit=(k:number)=>{
-     if(!grid[k]&&land[k]){land[k]=0;queue[tail++]=k}
+     if(!grid[k]&&land[k]){
+       land[k]=0;queue[tail++]=k;
+       if(ids)ids[k]=region
+     }
    };
    if(!cleared){
-     land.fill(1);
-     const root=grid[cell(home)]?this.free(home):cell(home);
-     if(root>=0)visit(root)
+     land.fill(1);ids?.fill(0);
+     for(const p of this.roots){
+       region++;
+       const root=grid[cell(p)]?this.free(p):cell(p);
+       if(root>=0)visit(root)
+     }
    }else{
      // Resources only disappear. Start at the newly freed footprint and
      // expand into any space it opens, leaving all other regions alone.
      eachCell(footprint(cleared),(i,j)=>{
        const k=address(i,j);
+       if(ids)region=ids[k-1]||ids[k+1]||ids[k-N]||ids[k+N];
        if(!land[k-1]||!land[k+1]||!land[k-N]||!land[k+N])visit(k)
      })
    }
    for(let i=0;i<tail;i++){
-     const k=queue[i];visit(k-1);visit(k+1);visit(k-N);visit(k+N)
+     const k=queue[i];
+     if(ids)region=ids[k];
+     visit(k-1);visit(k+1);visit(k-N);visit(k+N)
    }
    this.buildings(sites)
  }
@@ -380,7 +400,12 @@ class Paths{
  }
  // Exit at the first traversable work spot. A ring of blocked terrain cannot be jumped.
  path(u:Person,p:Point,site?:Site,people:Person[]=[]){
-   const start=this.free(u.voyage?{x:u.voyage.to,z:u.voyage.z}:u,u.team??!!u.enemy),goal=site?-1:this.free(p,u.team??!!u.enemy);
+   const team=u.team??!!u.enemy;
+   const start=this.free(u,team),goal=site?-1:this.free(p,team);
+   if(this.regions){
+     const end=site?this.free(p,team):goal;
+     if(end<0||this.regions[start]!==this.regions[end])return null
+   }
    if(start<0)return null;
    let found=-1,head=0,tail=1;
    const prev=this.prev,queue=this.fifo,grid=this.grid(u.team??!!u.enemy);
@@ -438,7 +463,7 @@ class Paths{
  private trace(u:Person,start:number,found:number,grid:Uint8Array){
    const route:number[]=[];
    for(let k=found;k!==start;k=this.prev[k])route.push(k);
-   if(!u.voyage&&grid[cell(u)])route.push(start);
+   if(grid[cell(u)])route.push(start);
    return route
  }
 }
@@ -476,6 +501,7 @@ class SiteIndex{
    return found
  }
 }
+const noTraits:Pack['traits']={};
 export class Settlement{
  age=1;formation:Formation='square';groups:Record<number,number[]>={};
  get active(){return this.units.filter(u=>!u.shelter)}
@@ -507,6 +533,16 @@ export class Settlement{
  get objects(){return this.index?.objects??this.sites}
  nearby(p:Point,r:number){return this.index?.near(p,r)??this.sites}
  tell:(msg:string)=>void=()=>{};income:(s:Site,i:number,n:number)=>void=()=>{};
+ pack?:Pack;
+ get civilization(){return this.pack?.id}
+ get traits():Pack['traits']{return this.pack?.traits??noTraits}
+ get campCost():Goods{return [0,this.traits.relocate?.wood??0,0,0]}
+ serialFor(role:Role){
+   const rule=this.traits.serial;
+   return rule?.families.some(f=>f===roles[role].family)?rule:undefined
+ }
+ permits(role:Role){return belongs(role,this.civilization)}
+ speedOf(role:Role){const spec=roles[role];return spec.speed*(1+bonus(this.pack,spec.family,'speed')/100)}
  constructor(saved?:string,opponent?:Settlement){
    prepareValley();
    this.paths=opponent?.paths??new Paths((p,r)=>this.nearby(p,r));
@@ -516,7 +552,7 @@ export class Settlement{
      this.sites=opponent.sites;this.time=opponent.time;
      this.nextId=1000000;
      if(saved){
-       const d=JSON.parse(saved).duel.red;
+       const d=JSON.parse(saved).duel.red;this.pack=savedPack(d.civilization);
        this.units=d.units;this.stock=d.stock;this.delivered=d.delivered;
        this.age=d.age;this.nextId=d.nextId;
        this.promotions=d.promotions||{};this.restoreResearch(d.research,d.learned);
@@ -525,7 +561,7 @@ export class Settlement{
      return
    }
    if(saved){
-     const d=JSON.parse(saved);
+     const d=JSON.parse(saved);this.pack=savedPack(d.civilization);
      if(d.format!==2||d.world!==worldId)throw new Error('incompatible save');
      if(huge){
        // This world has a versioned deterministic layout. Rebuild untouched
@@ -611,7 +647,14 @@ export class Settlement{
  private restoreRoutes(){
    for(const u of this.units){
      u.rev=0;
-     if(u.shelter||u.voyage||vessel(u.role))continue;
+     if(u.shelter||vessel(u.role))continue;
+     // A save made aboard a retired public ferry resumes on the departure
+     // beach. Real passengers keep their transport and its saved orders.
+     const old=u as Person & {voyage?:{from:number,z:number}};
+     if(old.voyage){
+       u.x=old.voyage.from;u.z=old.voyage.z;
+       delete old.voyage;this.resetOrders(u)
+     }
      // A pre-update save may put a villager between trunks. Do not walk
      // a straight, unchecked first segment from the old blocked position.
      const k=this.paths.free(u,this.team??this.enemy);
@@ -641,7 +684,7 @@ export class Settlement{
        return false
      })
    }
-   return JSON.stringify({format:2,mineStock,world:worldId,firstTree,forestSize:huge?trees.length:undefined,grove,
+   return JSON.stringify({format:2,civilization:this.civilization,mineStock,world:worldId,firstTree,forestSize:huge?trees.length:undefined,grove,
      harvest,depositCount:harvest?deposits.length:undefined,stock,delivered,time,units,sites:savedSites,
      nextId,age,research,learned:[...this.learned],promotions:this.promotions,duel,groups:this.groups,formation:this.formation})
  }
@@ -712,6 +755,42 @@ export class Settlement{
    this.pay(plan.cost);b.upgrade={cost:plan.cost,time:plan.time,elapsed:0,role:r};
    this.tell('开始研究'+plan.title);return true
  }
+ // Old saves used two extra worker types. Use their historical costs only
+ // while loading, never as live roles or as part of the multiplayer roster.
+ private restoreVillagers(){
+   const legacy=(role?:string)=>role==='artisan'||role==='porter';
+   const promotions=this.promotions as Partial<Record<'artisan'|'porter',number>>;
+   for(const role of ['artisan','porter'] as const){
+     const rank=promotions[role]||0;
+     if(rank>=1)this.pay([0,60,30,0],-1);
+     if(rank>=2)this.pay([0,70,55,0],-1);
+     delete promotions[role]
+   }
+   for(const u of this.units){
+     const role:string=u.role;
+     if(!legacy(role))continue;
+     // Preserve wounds proportionally so a wounded specialist survives conversion.
+     const oldMax=(role==='artisan'?52:55)+12*(u.rank||0);
+     const newMax=roles.worker.hp+(this.learned.has('loom1')?15:0);
+     if(u.damage)u.damage=Math.floor(u.damage*newMax/oldMax);
+     u.role='worker'
+   }
+   // Both sides share the sites array. Refund only the owner's live queues.
+   for(const b of this.structures){
+     if(b.kind!=='hall'||!this.owns(b))continue;
+     if(legacy(b.upgrade?.role)){
+       if(b.removed)delete b.upgrade;
+       else this.cancelUpgrade(b)
+     }
+     if(!b.line)continue;
+     for(let i=0;i<b.line.length;i++){
+       const role:string=b.line[i];
+       if(!legacy(role))continue;
+       if(!b.removed)this.pay([10,role==='artisan'?25:15,0,0],-1);
+       b.line[i]='worker'
+     }
+   }
+ }
  private restoreResearch(saved?:Partial<Record<Kind,number>>,learned?:string[]){
    if(Array.isArray(learned))for(const id of learned)if(byId.has(id))this.learned.add(id);
    const own=this.buildings;
@@ -722,11 +801,27 @@ export class Settlement{
      if(high>baseline(k))this.research[k]=Math.min(this.age,high)
    }
    this.inheritLines();
-   for(const u of this.units)this.promote(u);
+   this.restoreVillagers();
+   // Refuse to overwrite a save when an author has removed or renamed a unit.
+   for(const u of this.units){
+     if(!Object.prototype.hasOwnProperty.call(roles,u.role))throw Error('Unavailable unit: '+u.role);
+     this.promote(u)
+   }
+   for(const b of own)if(b.line?.some(r=>!this.permits(r)))throw Error('Unavailable queued unit');
    const pending=new Set<string>();
    for(const b of own){
+     // Earlier land queues kept receipts for units that had already spawned.
+     if(b.paid&&b.paid.length>b.queue)b.paid.splice(0,b.paid.length-b.queue);
      if(b.upgrade&&!b.upgrade.toGate){
        const job=b.upgrade;
+       // Training stores a fraction. Age projects store seconds, so rescale
+       // legacy saves once while preserving progress and the paid cost.
+       if(b.kind==='hall'&&!job.topic&&!job.role){
+         const plan=upgradePlan(b);
+         if(plan&&job.time>0&&job.time!==plan.time){
+           job.elapsed=job.elapsed/job.time*plan.time;job.time=plan.time
+         }
+       }
        // Finish already paid transport at the original building. Future work goes to the hall.
        if(!job.topic&&!job.role&&b.kind==='academy')job.topic='haul'+(b.level-1);
        const key=job.topic?'topic:'+job.topic:job.role?'unit:'+job.role:'building:'+b.kind;
@@ -803,7 +898,7 @@ export class Settlement{
      if(!side)continue;
      const grid=this.paths.grid(side.team??side.enemy);
      for(const u of side.units){
-       if(u.shelter||u.voyage||vessel(u.role)||dist(u,s)>4||!grid[cell(u)])continue;
+       if(u.shelter||vessel(u.role)||dist(u,s)>4||!grid[cell(u)])continue;
        const k=this.paths.free(u,side.team??side.enemy);
        if(k>=0){u.x=gx(k);u.z=gz(k);u.rev=0}
      }
@@ -859,25 +954,40 @@ export class Settlement{
  }
  troop(b:Site):Role{return b.line?.[0]||roster(b.kind)||'guard'}
  fee(role:Role):Goods{
-   const cost=roles[role].cost;
+   const cost=discount(this.pack,roles[role].family,roles[role].cost);
    return vessel(role)&&this.learned.has('shipwright1')?[cost[0],Math.round(cost[1]*.8),cost[2],cost[3]]:cost
  }
  duration(b:Site,role=this.troop(b)){
-   if(vessel(role))return Math.round(roles[role].time/(this.learned.has('shipwright1')?1.5:1)*10)/10;
-   return role==='worker'?trainSeconds(b.kind,b.level):roles[role].time-2*this.rank(role)}
+   return this.productionTime(role,b?.serial===true&&this.troop(b)===role)
+ }
+ // Quote the *next* queue slot separately from the job already in progress.
+ nextDuration(b:Site|undefined,role:Role){
+   return this.productionTime(role,!!b?.queue&&b.line?.[b.queue-1]===role)
+ }
+ private productionTime(role:Role,repeat:boolean){
+   const base=trainingSeconds(role,this.rank(role),this.learned.has('shipwright1'));
+   const rule=repeat&&this.serialFor(role);
+   return rule?Math.round(base*rule.timePercent/10)/10:base
+ }
+ private completed(s:Site,role:Role){
+   s.queue--;s.line?.shift();s.paid?.shift();s.training=0;
+   // Only a real launch/spawn can pass the bonus down the line.
+   if(s.queue&&s.line?.[0]===role&&this.serialFor(role))s.serial=true;
+   else delete s.serial
+ }
  recruit(b:Site,requested?:Role){
    const kind=requested||roster(b.kind);
-   if(!kind||trainer[kind]!==b.kind||this.age<roles[kind].age||b.progress<1||b.removed||!this.owns(b))return false;
+   if(!kind||!this.permits(kind)||trainer[kind]!==b.kind||this.age<roles[kind].age||b.progress<1||b.removed||!this.owns(b))return false;
    const fee=this.fee(kind);
    const err=this.units.length+this.reserved>=this.capacity?'人口已满，先建住宅':b.queue>=5?'训练队列已满':this.short(fee);
    if(err){this.tell(err);return false}
    b.line??=Array(b.queue).fill(this.troop(b));
-   this.pay(fee);b.line.push(kind);if(b.kind==='dock')(b.paid??=[]).push(fee);b.queue++;return true
+   this.pay(fee);b.line.push(kind);if(b.kind==='dock'||this.pack)(b.paid??=[]).push(fee);b.queue++;return true
  }
  undoTraining(s:Site){
    if(!s.queue||!this.owns(s))return;
    const role=s.line?.pop()||this.troop(s);this.pay(s.paid?.pop()||roles[role].cost,-1);
-   if(!--s.queue)s.training=0;
+   if(!--s.queue){s.training=0;delete s.serial}
    this.tell(s.kind==='dock'?'已取消一艘船，费用已退回':'已取消一名训练，费用已退回')
  }
 
@@ -913,24 +1023,55 @@ export class Settlement{
    const plot=footprint({kind:'gate',x,z,w,d,rotation,span});
    return {x,z,w,d,rotation,span,plot,reason,wall}
  }
- placement(k:Kind,x:number,z:number,rot:number){
-   if(k==='gate')return this.gatePlot({x,z});
-   return {...this.checkPlot(k,snap({x,z}),rot),rotation:rot,span:undefined,wall:undefined}
+ camp(b:Site){
+   return !!this.traits.relocate?.kinds.some(k=>k===b.kind)&&this.owns(b)&&b.building
  }
- private checkPlot(k:Kind,{x,z,span}:Panel,rot:number){
+ private campCrew(b:Site){
+   return this.units.filter(u=>u.role==='worker'&&!u.shelter&&!u.boarding&&this.owns(u)&&
+     (u.job==='idle'||u.job==='collect'||u.job==='store')&&gap(u,b)<=this.traits.relocate!.radius)
+     .sort((a,c)=>Number(a.job!=='idle')-Number(c.job!=='idle')||gap(a,b)-gap(c,b)||a.id-c.id)
+ }
+ campBlocker(b:Site){
+   if(!this.camp(b)||b.removed||b.progress!==1||b!==this.site(b.id))return '请选本势力可迁移的己方完工营地';
+   if(b.damage||b.upgrade||b.queue)return '先修复营地并完成研究';
+   if(!this.campCrew(b).length)return '请让空闲或采集中的村民靠近营地';
+   return this.short(this.campCost)
+ }
+ relocate(b:Site,x:number,z:number,rot:number){
+   if(!this.camp(b)){this.tell('请选本势力可迁移的己方完工营地');return}
+   const k=b.kind as Kind,plan=this.placement(k,x,z,rot,b);
+   if(plan.reason){this.tell(plan.reason);return}
+   // Keep a real builder on the correct side of walls and sea. Retire the
+   // original only if a path to the new foundation can actually be assigned.
+   const worker=this.campCrew(b).find(u=>this.paths.path(u,b,b));
+   if(!worker){this.tell('村民走不到这块地');return}
+   b.removed=true;
+   const result=this.construct(k,[plan],rot,[worker],false,undefined,true)?.[0];
+   if(!result){b.removed=false;this.paths.buildings(this.structures);return}
+   // Haulers already returning to the old depot keep their cargo and job.
+   for(const u of this.units)if(u.target===b.id&&u.job==='store')this.deposit(u,u.resume);
+   return result
+ }
+ placement(k:Kind,x:number,z:number,rot:number,from?:Site){
+   if(k==='gate')return this.gatePlot({x,z});
+   const test=this.checkPlot(k,snap({x,z}),rot,from?this.campCost:catalogue[k].cost);
+   if(from)test.reason=(from.kind===k?this.campBlocker(from):'营地类型不符')||test.reason;
+   return {...test,rotation:rot,span:undefined,wall:undefined}
+ }
+ private checkPlot(k:Kind,{x,z,span}:Panel,rot:number,cost:readonly number[]=catalogue[k].cost){
    const spec=catalogue[k],{w,d}=oriented(span??spec.w,spec.d,rot);
    const plot=footprint({kind:k,x,z,w,d,rotation:rot,span});
-   let reason=this.buildingBlocker(k)||this.short(spec.cost);
+   let reason=this.buildingBlocker(k)||this.short(cost);
    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(rot)||
      Math.abs(x)+w/2>buildEdge||Math.abs(z)+d/2>buildEdge)
      return {x,z,w,d,plot,reason:'超出可建设范围'};
-   if(!reason&&k==='dock'&&(!dockShore(x,z)||landing(x,z,8)||bridges.some(m=>Math.abs(z-m)<5&&Math.abs(x-river(m))<10)))reason='请将船坞中心放在岸线上，避开桥梁和渡口';
+   if(!reason&&k==='dock'&&(!dockShore(x,z)||bridges.some(m=>Math.abs(z-m)<5&&Math.abs(x-river(m))<10)))reason='请将船坞中心放在岸线上，避开桥梁';
    if(!reason&&k!=='dock'){
      const y=land(x,z);
      eachCell(plot,(i,j)=>{
        if(reason)return;
        const a=world(i),b=world(j),coast=bank(a,b);
-       if(islands&&(coast<1.16||landing(a,b)))reason='海面和渡口处不可建设';
+       if(islands&&coast<1.16)reason='海面上不可建设';
        else if(coast<1.16||bridges.some(m=>Math.abs(b-m)<2.1&&Math.abs(a-river(m))<6.8))reason='河道和桥梁上不可建设';
        else if(Math.abs(land(a,b)-y)>.82)reason='地面起伏太大'
      })
@@ -970,15 +1111,15 @@ export class Settlement{
    if(!plan.sites.length){this.tell(plan.reason);return}
    return this.construct(k,plan.sites,plan.rot,party,append)
  }
- private construct(k:Kind,sites:(Panel & {w:number,d:number})[],rot:number,party:Person[],append:boolean,wall?:Site){
+ private construct(k:Kind,sites:(Panel & {w:number,d:number})[],rot:number,party:Person[],append:boolean,wall?:Site,migrated=false){
    const workers=party.filter(u=>builder(u.role)&&!u.shelter&&this.owns(u));
-   if(!workers.length){this.tell('请先选择农民或营造师');return}
+   if(!workers.length){this.tell('请先选择村民');return}
    // Reserve each footprint and price independently. Plans leave both grids open.
    const batch:Site[]=[];
    for(const {x,z,w,d,span} of sites){
      const b=this.add(k,x,z,w,d,true);
      if(span!==undefined)b.span=span;
-     b.rotation=rot;b.progress=0;
+     b.rotation=rot;b.progress=0;if(migrated){b.migrated=true;b.campWood=this.campCost[1]}
      // The old wall remains the physical barrier until the gate opens.
      // Only retire its ID after a builder can reach the new foundation.
      if(wall&&isWall(wall.kind)){
@@ -993,8 +1134,8 @@ export class Settlement{
      this.sites.pop();this.index?.undoBuilding(b);this.nextId--;
      if(!planned(b)&&!wall)this.paths.buildings(this.structures)
    }
-   if(!batch.length){this.tell('农民走不到这块地');return}
-   this.pay(catalogue[k].cost,batch.length);
+   if(!batch.length){this.tell('村民走不到这块地');return}
+   this.pay(migrated?this.campCost:catalogue[k].cost,batch.length);
    for(const u of workers){
      const queue=append&&u.job==='build';
      if(!queue){this.resetOrders(u);this.task(u,'build',batch[0])}
@@ -1007,7 +1148,8 @@ export class Settlement{
  }
  cancel(b:Site){
    if(!b.building||!this.owns(b)||b.removed||b.progress===1)return;
-   this.pay(catalogue[b.kind as Kind].cost,-1);
+   // Pre-pack relocation sites always cost 20 wood.
+   this.pay(b.migrated?[0,b.campWood??20,0,0]:catalogue[b.kind as Kind].cost,-1);
    if(b.gateBase){
      const original=this.lookup(b.gateBase.id);
      if(original&&original.removed&&original.kind===b.gateBase.kind&&this.owns(original)){
@@ -1070,7 +1212,7 @@ export class Settlement{
    if(k<0||dist(boat,{x:gx(k),z:gz(k)})>4.75){this.tell('先让运输船驶近岸边');return 0}
    let n=0,left=10-this.garrison(boat).length;
    for(const u of group){
-     if(u.shelter||u.voyage||vessel(u.role)||!this.units.includes(u)||left<=0)continue;
+     if(u.shelter||vessel(u.role)||!this.units.includes(u)||left<=0)continue;
      this.resetOrders(u);
      if(this.task(u,'move',{x:gx(k),z:gz(k)})){u.boarding=boat.id;left--;n++}
    }
@@ -1154,14 +1296,14 @@ export class Settlement{
    this.stop(u);this.tell('没有可到达的仓库');return false
  }
  collect(u:Person,s:Site){
-   if(s.kind==='fish')return u.role==='fishing'&&this.fish(u,s);
-   if((u.role!=='worker'&&(u.role!=='porter'||!['tree','gold','rock'].includes(s.kind)))||!isSource(s)||s.building&&!this.owns(s))return false;
+   if(!canGather(u,s)||!isSource(s)||s.building&&!this.owns(s))return false;
+   if(s.kind==='fish')return this.fish(u,s);
    const good=resources[s.kind as Source].good;
    if(u.load&&(u.good!==good||u.load>=this.capacityOf(u)))return this.deposit(u,s.id);
    const target=s.kind==='tree'?this.paths.woodline(u,s):s;
    return !!target&&this.task(u,'collect',target)
  }
- capacityOf(u:Person){return u.role==='fishing'?15+grade(this.learned,'fish')*5:u.role==='porter'?Math.floor(this.carry*(2+.25*(u.rank||0))):this.carry}
+ capacityOf(u:Person){return u.role==='fishing'?15+grade(this.learned,'fish')*5:this.carry}
  private tradeRoute(u:Person,endpoint:Site){
    const buildings=this.buildings.filter(b=>b.progress===1);
    const match=(k:Kind)=>endpoint.kind===k?endpoint:buildings.filter(b=>b.kind===k)
@@ -1203,14 +1345,14 @@ export class Settlement{
      if(u.role==='merchant'&&(s.kind==='market'||s.kind==='hall'))return this.tradeRoute(u,s);
      if(builder(u.role)&&s.progress<1)return this.task(u,'build',s);
      if(builder(u.role)&&s.building&&s.damage)return this.task(u,'repair',s);
-     if((u.role==='worker'||u.role==='porter')&&isSource(s))return this.collect(u,s);
+     if(canGather(u,s)&&isSource(s))return this.collect(u,s);
      if(u.load&&accepts(s,u.good))return this.task(u,'store',s);
      return this.task(u,'move',s)
    }
    if(!this.task(u,'move',o))return false;
    if(o.mode!=='move'){
      u.march=o;
-     if(o.mode==='patrol')u.origin=u.voyage?{x:u.voyage.to,z:u.voyage.z}:{x:u.x,z:u.z}
+     if(o.mode==='patrol')u.origin={x:u.x,z:u.z}
    }
    return true
  }
@@ -1228,7 +1370,11 @@ export class Settlement{
  orders(group:Person[],p:Point,s?:Site,mode:Mode='move',append=false){
    group=group.filter(u=>!u.shelter&&this.owns(u));
    if(!group.length||s?.building&&!this.owns(s))return 0;
-   if(islands&&!s&&!group.some(u=>vessel(u.role))&&bank(p.x,p.z)<-3){this.tell('请右击目标岛的陆地，部队会自动乘船');return 0}
+   if(islands){
+     const deep=!s&&bank(p.x,p.z)<-3;
+     group=group.filter(u=>vessel(u.role)||!deep&&!this.paths.across(u,s??p));
+     if(!group.length){this.tell('跨海需要运输船，请先在岸边建造船坞');return 0}
+   }
    const cols=this.formation==='column'?1:this.formation==='line'?Math.min(10,group.length):Math.ceil(Math.sqrt(group.length));
    const rows=Math.ceil(group.length/cols);
    const dx=p.x-group.reduce((a,u)=>a+u.x,0)/group.length,dz=p.z-group.reduce((a,u)=>a+u.z,0)/group.length;
@@ -1252,7 +1398,7 @@ export class Settlement{
  private separate(){
    const buckets=new Map<number,Person[]>(),grid=this.paths.grid(this.team??this.enemy);
    for(const u of this.units){
-     if(u.shelter||u.moving||u.voyage)continue;
+     if(u.shelter||u.moving)continue;
      const boat=vessel(u.role),space=boat?3.4:1;
      const boarding=u.role==='transport'&&this.units.some(t=>t.boarding===u.id);
      const key=Math.floor(u.x/space)+Math.floor(u.z/space)*N+(boat?N*N:0);
@@ -1305,7 +1451,7 @@ export class Settlement{
      const nearby=this.units.filter(u=>vessel(u.role)&&dist(u,s)<11);
      const p=channels().launch(s,nearby);if(!p){s.training=1;return}
      const ship=this.spawn(role,p.x,p.z);
-     ship.angle=Math.atan2(p.x-s.x,p.z-s.z);s.queue--;s.line?.shift();s.paid?.shift();s.training=0;
+     ship.angle=Math.atan2(p.x-s.x,p.z-s.z);this.completed(s,role);
      if(!s.rally||!this.sail(ship,s.rally)){
        if(role==='fishing'&&!this.fish(ship))this.tell('附近没有可达鱼群');
        if(role==='trader'&&!this.seaTrade(ship)){this.tell('贸易船需要两座水路相通的船坞');return}
@@ -1318,7 +1464,7 @@ export class Settlement{
      const k=this.paths.free(p,this.team??this.enemy);
      if(k<0||this.units.some(u=>sq(u.x-gx(k))+sq(u.z-gz(k))<.76))continue;
      const u=this.spawn(role,gx(k),gz(k));
-     s.queue--;s.line?.shift();s.training=0;
+     this.completed(s,role);
      if(s.rally)this.task(u,'move',s.rally);
      else if(role==='merchant')this.tradeRoute(u,s);
      this.tell(roleTitle(role,this.rank(role))+'已就绪');return
@@ -1339,24 +1485,17 @@ export class Settlement{
    }
    for(const u of this.units){
      if(u.shelter)continue;
-     if(vessel(u.role)){this.navigation(u,dt);continue}
-     if(u.voyage){
-       // A changed order (even Stop) takes effect after landing. The absolute
-       // departure time survives saving and keeps a group on the same ship.
-       const {from,to,z,depart}=u.voyage;
-       const t=clamp((this.time-depart)*6/Math.abs(to-from),0,1);
-       u.x=from+(to-from)*t;u.z=z+Math.sign(to-from)*Math.min(1,Math.sin(t*Math.PI)*3)*1.45;
-       if(t>=1){u.x=to;u.z=z;delete u.voyage}
-       continue
+     if(u.role==='trebuchet'){
+       // Automatic setup and packing, measured in simulation ticks. Keep the pending route.
+       if(u.route.length){
+         if(u.deployment){u.deployment--;u.moving=false;continue}
+       }else if(u.hold||u.command||u.chasing)u.deployment=Math.min(60,(u.deployment||0)+1)
      }
+     if(vessel(u.role)){this.navigation(u,dt);continue}
      if(u.escort&&Math.round(this.time*20)%6===0){
        const leader=this.units.find(t=>t.id===u.escort&&!t.shelter);
        if(!leader||u.orders?.length){delete u.escort;this.stop(u)}
        else if(dist(u,leader)<2.85){if(u.moving)this.stop(u)}
-       else if(leader.voyage){
-         const {to:x,z}=leader.voyage;
-         if(!u.destination||u.destination.x!==x||u.destination.z!==z)this.task(u,'move',{x,z})
-       }
        else if(dist(u,leader)>3.65&&(!u.moving||!u.destination||dist(leader,u.destination)>1.5))this.task(u,'move',leader)
      }
      if(u.job==='idle'){
@@ -1385,17 +1524,7 @@ export class Settlement{
      u.moving=u.route.length>0;
      if(u.moving){
        const k=u.route[u.route.length-1],dx=gx(k)-u.x,dz=gz(k)-u.z,length=Math.hypot(dx,dz);
-       if(islands&&this.paths.base[k]){
-         // Water steps can only occur along one of the six continuous lanes.
-         while(u.route.length&&this.paths.base[u.route[u.route.length-1]])u.route.pop();
-         const arrival=u.route.pop();
-         if(arrival===undefined){this.stop(u);continue}
-         const to=gx(arrival),from=u.x;
-         u.voyage={from,to,z:gz(arrival),depart:Math.ceil(this.time/1.6)*1.6};
-         u.angle=Math.sign(to-from)*Math.PI/2;
-         continue
-       }
-       const speed=(u.load&&u.role==='worker'?2.24:roles[u.role].speed)*dt;
+       const speed=(u.load&&u.role==='worker'?2.24:this.speedOf(u.role))*dt;
        if(length>.01){
          const delta=Math.atan2(dx,dz)-u.angle;
          u.angle+=clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-dt*13,dt*13);
@@ -1438,7 +1567,7 @@ export class Settlement{
        else this.tell('驻军已满')
      }else if(u.job==='repair'){
        if(!s.damage||!this.stock[1]){this.stop(u);continue}
-       u.work+=dt*(u.role==='artisan'?1.75+.25*(u.rank||0):1);
+       u.work+=dt;
        if(u.work>=.5){u.work-=.5;this.stock[1]--;s.damage=Math.max(0,s.damage-(this.learned.has('works2')?18:12))}
      }else if(u.job==='store'){
        let amount=u.load;
@@ -1460,7 +1589,8 @@ export class Settlement{
        }
      }else if(u.job==='build'){
        const start=planned(s);
-       s.progress=Math.min(1,s.progress+dt*(this.learned.has('works1')?1.25:1)*(u.role==='artisan'?1.75+.25*(u.rank||0):1)/catalogue[s.kind as Kind].time);
+       const seconds=catalogue[s.kind as Kind].time*(s.migrated?(this.traits.relocate?.timePercent??100)/100:1);
+       s.progress=Math.min(1,s.progress+dt*(this.learned.has('works1')?1.25:1)/seconds);
        if(start&&s.progress>0){this.paths.startWall(s);this.clearFootprint(s)}
        if(s.progress===1){
          if(s.kind==='gate'){
@@ -1470,9 +1600,11 @@ export class Settlement{
            }
            this.paths.buildings(this.structures)
          }
-         this.finishBuilding(s);this.tell(label(s)+'已建成')
+         delete s.migrated;delete s.campWood;this.finishBuilding(s);this.tell(label(s)+'已建成')
        }
      }else if(u.job==='collect'&&s.amount){
+       // A former hauler may already have more than a villager can carry.
+       if(u.load>=this.capacityOf(u)){this.deposit(u,s.id);continue}
        u.work+=dt*gathering(this.learned,s.kind)*(s.kind==='field'?1.55:s.kind==='tree'?1.93:1.72);
        if(u.work<1)continue;
        if((s.kind==='sheep'||s.kind==='deer')&&!s.struck)s.struck=this.time;

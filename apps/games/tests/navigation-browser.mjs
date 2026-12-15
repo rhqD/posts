@@ -42,7 +42,10 @@ try{
  const almost=(a,b,err=.05)=>assert(Math.abs(a-b)<err,JSON.stringify({a,b,err}));
  await page.goto(new URL('../群雄之地.html',import.meta.url).href);await ready();await snap('home');
  const home=await frame();almost(home.slope,0);
- await page.click('#settings');await snap('settings');await page.click('#continue');
+ await page.click('#settings');await snap('settings');
+ // A camera profile saved before silhouettes existed inherits the default.
+ assert(await page.isChecked('#silhouettes'));await page.uncheck('#silhouettes');
+ await page.click('#continue');
  await held('e',330);
  await page.mouse.move(700,325);await page.mouse.down({button:'right'});
  await page.mouse.move(1100,565,{steps:5});await page.mouse.up({button:'right'});
@@ -69,7 +72,9 @@ try{
  await page.click('#settings');assert.equal(await page.locator('#edgeScroll').count(),0);await page.locator('#panSpeed').fill('140');await page.click('#continue');
  await page.mouse.move(1,410);await wait(380);assert.deepEqual(await frame(),center);
  await page.reload();await ready();await page.click('#settings');assert.equal(await page.locator('#edgeScroll').count(),0);
- assert.equal(await page.inputValue('#panSpeed'),'140');await page.click('#continue');
+ assert.equal(await page.inputValue('#panSpeed'),'140');
+ assert(!await page.isChecked('#silhouettes'));await page.check('#silhouettes');
+ await page.click('#continue');
  const r=await page.locator('#mini').boundingBox();
  await page.mouse.click(r.x+r.width*.5,r.y+r.height*.5);const middle=await frame();
  almost(middle.x,210,3);almost(middle.y,210,3);

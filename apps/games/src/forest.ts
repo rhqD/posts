@@ -204,8 +204,8 @@ export function forest(scene:T.Scene, layout=trees, register?:(idx:number,mesh:T
     lastLOD=lod;
     skyline.visible=wide;
     for(const m of groups){
-      // Reuse the atlas crowns in the clipped trunk batches. This preserves
-      // per-tree harvesting, fog and edge fading without a leaf pass in each eye.
+      // Reuse the atlas crowns in the trunk batches. This preserves
+      // per-tree harvesting and fog without a leaf pass in each eye.
       const stem=m.userData.stem;
       m.visible=!wide&&!compact;stem.visible=!wide;
       stem.geometry=compact?m.userData.compact:m.userData.trunkGeo;

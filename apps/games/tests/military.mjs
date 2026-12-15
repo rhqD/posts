@@ -18,7 +18,7 @@ for(const [role,kind] of Object.entries(trainer)){
  run(a,one.upgrade.time);
  assert.equal(unit.rank,1);assert.equal(health(unit),hp+12);
  assert.ok(two.training>0||!two.queue);assert.equal(one.training,0);
- run(a,25);
+ run(a,a.duration(one,role));
  assert.ok(!one.queue&&!two.queue);assert.ok(a.units.filter(u=>u.role===role).every(u=>u.rank===1));
  const save=a.save(d.snapshot()),b=new Settlement(save);
  assert.equal(b.spawn(role,-28,28).rank,1);assert.ok(b.units.filter(u=>u.role===role).every(u=>u.rank===1));
@@ -28,7 +28,7 @@ console.log('All six military branches, old and new units, concurrent training, 
 {
  const a=new Settlement(),site=add(a,'barracks',-23,33);
  site.queue=2;site.line=['ranger','scout'];site.training=.75;
- const restored=new Settlement(a.save());run(restored,25);
+ const restored=new Settlement(a.save());run(restored,39);
  assert.deepEqual(restored.units.slice(-2).map(u=>u.role),['ranger','scout']);
 }
 {
@@ -101,7 +101,7 @@ console.log('Legacy recruitment, walls, gate routing, shelters, repairs, monumen
    raids.push(d.nextRaid);
    const save=a.save(d.snapshot()),b=new Duel(new Settlement(save),save);
    assert.equal(b.difficulty,i);assert.equal(b.nextRaid,raids[i]);
-   run(b,230);
+   run(b,420);
    assert.ok(b.red.age>=2);
    console.log('Difficulty',i,'age',b.red.age,'military',b.red.units.filter(u=>u.role!=='worker').length,'raids',b.raid);
  }

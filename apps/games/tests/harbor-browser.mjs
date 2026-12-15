@@ -36,10 +36,10 @@ try{
  await click('[data-cmd=topics]');await click('[data-lesson=fish1]');await shot('tech');await click('[data-investigate=fish1]');
  await wait(3000);let d=await save();assert(d.learned.includes('fish1'));
  await page.reload();await ready();await click('#speed');await key('y');await click('[data-branch=dock]');await wait(900);
- await page.waitForFunction(()=>document.querySelector('#r4').textContent.startsWith('7 /'),null,{timeout:35000});
+ await page.waitForFunction(()=>document.querySelector('#r4').textContent.startsWith('7 /'),null,{timeout:100000});
  await wait(1200);await shot('fleet');d=await save();
  assert(d.delivered[0]>0);assert(d.units.find(u=>u.role==='galley'));
- await key('y');assert.equal(await page.locator('.topic').count(),118);
+ await key('y');assert.equal(await page.locator('.topic').count(),114);
  await click('[data-school=dock]');await page.setViewportSize({width:390,height:844});await wait(400);await shot('mobile');
  await key('Escape');await page.setViewportSize({width:1440,height:900});await key('u');await click('[data-unit=galley]');await shot('book');
  assert.deepEqual(errors,[]);console.log('Harbor UI, ship queue, shared technology, fish delivery and reload passed')

@@ -5,7 +5,6 @@ import {Army} from './army';
 import {STRIDE,Mode} from './sim';
 export const el=<E extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as E;
 export const canvas=(id:string)=>el<HTMLCanvasElement>(id);
-import {ferries} from './geography';
 import {grand,huge,islands,forestMap,boundary,mapWidth} from './scale';
 const W=mapWidth, M=420, pixel=(x:number)=>(x/W+.5)*M;
 // 45° in plan and 30° above ground give a 2:1 diamond on a level tile.
@@ -17,7 +16,7 @@ export class View {
  camera:T.PerspectiveCamera|T.OrthographicCamera=this.perspective;
  classic=false;townScale=townZoom;
  private zoomX=0;private zoomY=0;
- scrollSpeed=1;
+ scrollSpeed=1;silhouettes=true;
  get fixed(){return this.classic&&!this.wide&&this.tracking<0}
  get height(){return this.distance*2*Math.tan(this.perspective.fov*Math.PI/360)}
  get pixels(){return innerHeight/this.height}
@@ -210,12 +209,6 @@ export class View {
        for(let x=0;x<M;x++)for(let z=0;z<M;z++)if(bank((x/M-.5)*W,(z/M-.5)*W)<0)water.fillRect(x,z,1,1)
      }
      ctx.drawImage(this.waterways,0,0)
-   }
-   for(const {left,right,z} of ferries){
-     ctx.save();ctx.fillStyle=ctx.strokeStyle='#ffdb93';ctx.setLineDash([2.2,1.6]);
-     ctx.beginPath();ctx.moveTo(pixel(left),pixel(z));ctx.lineTo(pixel(right),pixel(z));ctx.stroke();
-     for(const x of [left,right])ctx.fillRect(pixel(x)-1.8,pixel(z)-1.8,3.6,3.6);
-     ctx.restore()
    }
    const a=huge?4:grand?7:21,h=huge?1:grand?2:4;
    for(const z of bridges){ctx.fillStyle='#e4bd84';ctx.fillRect(pixel(river(z))-a,pixel(z)-h,2*a,h*2)}

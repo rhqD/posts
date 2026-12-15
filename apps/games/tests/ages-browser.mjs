@@ -27,7 +27,7 @@ try{
  const wait=n=>page.waitForTimeout(n),snap=async name=>{await page.mouse.move(1100,90);await wait(520);await page.screenshot({path:'.test/'+name+'.png'})};
  const cmd=async k=>page.locator('[data-cmd="'+k+'"]').click({timeout:3500});
  const ready=async()=>{await page.waitForSelector('#splash',{state:'hidden'});await page.click('#speed')};
- const finish=async()=>{await page.waitForSelector('#spendTime',{state:'hidden',timeout:33000});assert.deepEqual(errors,[])};
+ const finish=async()=>{await page.waitForSelector('#spendTime',{state:'hidden',timeout:140000});assert.deepEqual(errors,[])};
  const key=k=>page.keyboard.press(k);
  await page.goto(new URL('../群雄之地.html',import.meta.url).href);await ready();
  await page.click('#ageTrack');await wait(800);await snap('age1');

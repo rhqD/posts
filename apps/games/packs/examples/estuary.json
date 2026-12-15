@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "version": 1,
+  "id": "estuary",
+  "zh": {
+    "name": "泽川社",
+    "place": "芦湾",
+    "seal": "泽",
+    "focus": "采集与弓手",
+    "description": "远程步兵少耗 5% 木材。",
+    "trait": "迁移伐木场消耗 25 木材，重建少用 20% 时间。射手高出陆地目标至少 0.6 时伤害 +1。",
+    "unit": "芦湾弓手",
+    "detail": "机动射手，可保护远离城镇的村民。"
+  },
+  "en": {
+    "name": "Estuary League",
+    "place": "Reed Bay",
+    "seal": "E",
+    "focus": "Gathering and archery",
+    "description": "Foot archers cost 5% less wood.",
+    "trait": "Relocate a lumber camp for 25 wood in 20% less time. Foot archers deal +1 against land units at least 0.6 lower.",
+    "unit": "Reed Bay Archer",
+    "detail": "Mobile archers protect villagers far from town."
+  },
+  "color": "#4C7776",
+  "families": [
+    "ranged"
+  ],
+  "discount": {
+    "resource": "wood",
+    "percent": 5
+  },
+  "unique": {
+    "id": "reedbow",
+    "family": "ranged",
+    "cost": [
+      30,
+      50,
+      30,
+      0
+    ],
+    "time": 29,
+    "hp": 78,
+    "speed": 3.8,
+    "power": 9,
+    "reach": 6.65,
+    "interval": 0.78,
+    "bonus": [
+      "foot",
+      "support"
+    ],
+    "armor": [
+      0,
+      1
+    ],
+    "structure": 0.4
+  },
+  "traits": {
+    "relocate": {
+      "kinds": [
+        "lumber"
+      ],
+      "radius": 3,
+      "wood": 25,
+      "timePercent": 80
+    },
+    "highGround": {
+      "height": 0.6,
+      "power": 1
+    }
+  },
+  "author": "群雄之地"
+}

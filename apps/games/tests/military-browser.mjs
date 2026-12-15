@@ -50,7 +50,7 @@ try{
  await key('p');await page.mouse.click(700,508);save=await read();
  assert.ok(save.units.some(u=>u.march?.mode==='patrol'));
  await click('#settings');await click('[data-difficulty="2"]');await click('#continue');
- await key('y');assert.equal(await page.locator('.newKind').count(),21);assert.equal(await page.locator('.topic').count(),118);await snap('techBranches');await page.locator('[data-branch=range]').first().click();await wait(1000);
+ await key('y');assert.equal(await page.locator('.newKind').count(),21);assert.equal(await page.locator('.topic').count(),114);await snap('techBranches');await page.locator('[data-branch=range]').first().click();await wait(1000);
  await click('[data-cmd=train][data-kind=ranger]');await click('[data-cmd=upgrade]');await snap('rangeUpgrade');
  await key('g');await key('x');
  save=await read();assert.equal(save.duel.difficulty,2);assert.ok(save.units.filter(u=>u.role!=='worker').every(u=>u.hold));

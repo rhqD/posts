@@ -70,7 +70,7 @@ export class FieldEffects{
    if(d>78)return;
    const ride=mounted(u.role),cart=wheeled(u.role);
    const foot=Math.floor(gait(stride,u.id)/Math.PI);
-   const work=Math.floor(workCycle(t,u.id,u.role)-.71);
+   const work=Math.floor(workCycle(t,u.id)-.71);
    const hit=u.strike??-1;
    let b=this.history.get(u);
    if(!b){b={foot,work,hit:-1};this.history.set(u,b)}

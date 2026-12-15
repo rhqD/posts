@@ -1,3 +1,4 @@
+import {savedPack} from './civilizations'
 import {Settlement,Site,Person,Point,Role,Mode,Kind,Formation,catalogue,roles,dist,isSource,roster} from './settlement'
 import {Duel,Target,cell,span} from './duel'
 import {byId} from './technology'
@@ -6,8 +7,11 @@ import {huge,boundary,islands} from './scale'
 import {bank,setCamps} from './map'
 import {coast} from './geography'
 import {isWall} from './walls'
+import {buildPort,trainTransport,expedition} from './island-ai'
 
-export type Seat={name:string,team:number,bot:boolean}
+export type Seat={name:string,team:number,bot:boolean,civilization?:string}
+export type Relation='self'|'team'|'enemy'|'offered'|'invited'|'ally'
+export type AllianceAction='offer'|'accept'|'decline'|'cancel'|'break'
 export type Cmd={op:string,ids?:number[],target?:number,p?:Point,q?:Point,key?:string,n?:number,append?:boolean}
 type Fog={sides:Settlement[],map:Uint8Array<ArrayBuffer>,lit:number[]}
 export const colors=['#52afff','#fa6658','#60df97','#ffd35a','#b69bff','#ff9d52','#55e7ec','#f68fcf']
@@ -66,6 +70,9 @@ function spawnTown(side:Settlement,p:Point){
 export class Match extends Duel{
  readonly players:Settlement[]
  readonly lost=new Set<number>()
+ // Bilateral pacts never mutate the starting teams (vision, gates and victory).
+ private relations:Relation[][]
+ onAlliance?:(from:number,to:number,action:AllianceAction)=>void
  private fog=new Map<number,Fog>()
  frame=0
  winningTeam=0
@@ -77,9 +84,10 @@ export class Match extends Duel{
    const sides=seats.map((_,i)=>i?new Settlement(undefined,root):root)
    super(sides[me],undefined,false,true)
    this.players=sides
+   this.relations=seats.map((a,i)=>seats.map((b,j)=>i===j?'self':a.team===b.team?'team':'enemy'))
    root.paths.configure(seats.map(s=>s.team))
    for(const [i,p] of sides.entries()){
-     p.players=sides;p.owner=i;p.team=seats[i].team;p.enemy=i!==me
+     p.pack=savedPack(seats[i].civilization);p.players=sides;p.owner=i;p.team=seats[i].team;p.enemy=i!==me
      p.rival=undefined;p.nextId=(i+1)*1000000;p.treeLayout=root.treeLayout
      spawnTown(p,points[i])
      if(!this.fog.has(p.team)){
@@ -93,13 +101,61 @@ export class Match extends Duel{
    this.sight=this.fog.get(this.blue.team!)!.map
    this.refreshSight()
  }
+ // Spectators render a separate mask. Never fill a team's fog buffer:
+ // combat, order validation and lockstep checksums still use the real fog.
+ spectating=false
+ revealForSpectator(){
+   this.spectating=true
+   this.sight=new Uint8Array(this.sight.length).fill(2)
+   this.revision++
+ }
  get otherUnits(){return this.players.flatMap(p=>p===this.blue?[]:p.units)}
  get otherBuildings(){return this.players.flatMap(p=>p===this.blue?[]:p.buildings)}
  private refreshSight(){for(const f of this.fog.values())this.reveal(f.sides,f.map,f.lit)}
  sees(side:Settlement,p:Point){return this.fog.get(side.team!)!.map[cell(p.x,p.z)]===2}
+ relation(i:number,j:number){return this.relations[i][j]}
+ friendly(i:number,j:number){
+   const r=this.relation(i,j)
+   return r==='ally'||r==='team'||r==='self'
+ }
+ override ally(t:Target,side=this.blue){
+   return t.owner!==undefined&&t.owner!==side.owner&&this.friendly(side.owner!,t.owner)
+ }
+ canAlly(i:number,j:number,action:string):action is AllianceAction{
+   if(this.winner||!Number.isInteger(j)||!this.players[j]||i===j||
+      this.seats[i].bot||this.seats[j].bot||this.players[i].capital!.removed||this.players[j].capital!.removed)return false
+   const r=this.relation(i,j)
+   return action==='offer'?r==='enemy':action==='accept'||action==='decline'?r==='invited':
+     action==='cancel'?r==='offered':action==='break'&&r==='ally'
+ }
+ private alliance(i:number,j:number,action:string){
+   if(!this.canAlly(i,j,action))return
+   this.relations[i][j]=action==='offer'?'offered':action==='accept'?'ally':'enemy'
+   this.relations[j][i]=action==='offer'?'invited':this.relations[i][j]
+   if(action==='accept'){
+     this.ceaseFire(this.players[i],this.players[j])
+     this.ceaseFire(this.players[j],this.players[i])
+   }
+   this.onAlliance?.(i,j,action)
+ }
+ private ceaseFire(side:Settlement,friend:Settlement){
+   // Remember the actual pursuit target, including autonomous chases, so
+   // other fights, waypoints, holds and queued orders remain untouched.
+   const targets=new Set([...friend.units,...friend.buildings].map(t=>t.id))
+   for(const u of side.units){
+     if(u.command&&targets.has(u.command))delete u.command
+     if(typeof u.chasing==='number'&&targets.has(u.chasing)){
+       delete u.chasing
+       side.stop(u)
+       if(u.march&&!side.task(u,'move',u.march))delete u.march
+     }
+   }
+ }
  private eliminate(){
    for(const [i,s] of this.players.entries())if(s.capital!.removed&&!this.lost.has(i)){
      this.lost.add(i);s.units=[]
+     for(let j=0;j<this.players.length;j++)if(this.seats[i].team!==this.seats[j].team)
+       this.relations[i][j]=this.relations[j][i]='enemy'
      for(const b of s.buildings)b.removed=true
      s.paths.buildings(s.structures)
      this.blue.tell(this.seats[i].name+' 已出局')
@@ -121,7 +177,7 @@ export class Match extends Duel{
      this.refreshSight()
      for(const s of this.players){
        if(s.capital!.removed)continue
-       const foes=this.players.filter(f=>f.team!==s.team&&!f.capital!.removed)
+       const foes=this.players.filter(f=>!this.friendly(s.owner!,f.owner!)&&!f.capital!.removed)
        if(foes.length)this.combat(s,foes[0],foes,t=>this.sees(s,t))
      }
      this.eliminate()
@@ -132,12 +188,20 @@ export class Match extends Duel{
    const idle=workers.filter(u=>u.job==='idle'),force=s.active.filter(u=>!civilian(u.role))
    const camp=s.buildings.find(b=>b.kind==='barracks'),house=s.buildings.find(b=>b.kind==='house')
    const project=s.buildings.find(b=>b.progress<1)
+   const victim=islands||force.length>=4&&this.frame%600<60?
+     this.players.filter(f=>!this.friendly(s.owner!,f.owner!)&&!f.capital!.removed).sort((a,b)=>dist(a.capital!,h)-dist(b.capital!,h))[0]:undefined
+   const overseas=islands&&victim&&s.paths.across(h,victim.capital!)
    const kind=!camp?'barracks':!house||s.units.length+2>=s.capacity&&s.capacity<100?'house':undefined
    const builder=idle[0]||workers.find(u=>u.job!=='build')
    if(project&&idle.length&&!workers.some(u=>u.target===project.id))s.orders([idle.shift()!],project,project)
    if(!project&&kind&&builder&&!s.short(catalogue[kind].cost)){
      outer:for(let i=-12;i<=12;i+=2)for(let j=11;j>=-10;j-=2)
        if(!s.placement(kind,h.x+i,h.z+j,0).reason&&s.build(kind,h.x+i,h.z+j,0,[builder]))break outer
+   }
+   if(overseas){
+     const port=s.buildings.find(b=>b.kind==='dock')
+     if(!port&&!project&&!kind&&builder)buildPort(s,h,builder)
+     if(port?.progress===1)trainTransport(s,port)
    }
    if(!h.queue&&workers.length<10)s.recruit(h,'worker')
    if(camp?.progress===1&&!camp.queue&&force.length<30&&workers.length>=5)s.recruit(camp,'guard')
@@ -148,15 +212,17 @@ export class Match extends Duel{
      const targets=resource.filter(want).sort((a,b)=>dist(u,a)-dist(u,b))
      if(targets.length)s.collect(u,targets[0])
    }
-   if(force.length>=4&&this.frame%600<60){
-     const victim=this.players.filter(f=>f.team!==s.team&&!f.capital!.removed).sort((a,b)=>dist(a.capital!,h)-dist(b.capital!,h))[0]
-     if(victim)s.orders(force,victim.capital!,undefined,'advance')
-   }
+   if(overseas)expedition(s,h,victim.capital!,force.length>=4?force.length:0)
+   else if(victim&&force.length>=4&&this.frame%600<60)s.orders(force,victim.capital!,undefined,'advance')
  }
  // Recheck every order in the sender's simulation context, never the viewer's.
  apply(i:number,c:Cmd){
    const s=this.players[i]
    if(!s||s.capital!.removed||this.winner||!c||typeof c.op!=='string')return
+   if(c.op==='alliance'){
+     if(c.target!==undefined)this.alliance(i,c.target,c.key||'')
+     return
+   }
    const picked=new Set(Array.isArray(c.ids)?c.ids.slice(0,200):[])
    const group=s.active.filter(u=>picked.has(u.id)),key=c.key||''
    const target=Number.isSafeInteger(c.target)?c.target!:0,b=s.site(target)
@@ -164,10 +230,17 @@ export class Match extends Duel{
    const rot=c.n??0,append=c.append===true
    if(c.op==='resign'){s.capital!.removed=true;this.eliminate();return}
    if(c.op==='formation'&&['square','line','column'].includes(key)){s.formation=key as Formation;return}
+   // A targeted build reuses an existing camp. A stale target must never
+   // fall back to buying a new structure at full cost.
+   if(c.op==='build'&&target){
+     if(b&&b.kind===key&&s.camp(b)&&inside(c.p)&&visible(c.p)&&Number.isInteger(rot)&&rot>=0&&rot<4)
+       s.relocate(b,c.p.x,c.p.z,rot)
+     return
+   }
    if(group.length){
      if(c.op==='attack'){
        const t=b||this.players.flatMap(p=>p.active).find(u=>u.id===target)
-       if(!t||t.team===undefined||t.team===s.team||!visible(t)||('role'in t&&t.voyage)||('kind'in t&&!t.building))return
+       if(!t||t.owner===undefined||this.friendly(i,t.owner)||!visible(t)||('kind'in t&&!t.building))return
        const force=group.filter(u=>roles[u.role].power>0)
        for(const u of force){s.resetOrders(u);u.command=t.id}
        if(force.length)s.escort(group,force[0])
@@ -225,8 +298,8 @@ export class Match extends Duel{
      })
      for(let i=0;i<v.length;i++)mix(v.charCodeAt(i))
    }
-   add([this.frame,this.winningTeam,this.blue.sites.length])
-   for(const s of this.players)add([s.age,s.stock,s.nextId,s.formation,s.research,s.promotions,[...s.learned],s.units])
+   add([this.frame,this.winningTeam,this.blue.sites.length,this.relations])
+   for(const s of this.players)add([s.civilization,s.age,s.stock,s.nextId,s.formation,s.research,s.promotions,[...s.learned],s.units])
    for(const s of this.blue.sites)if(s.building||s.removed||s.amount!==s.max||s.struck)add(s)
    for(const f of this.fog.values())for(const k of f.lit)mix(k)
    return (h>>>0).toString(16)
@@ -249,6 +322,9 @@ export class RemoteOrders{
  }
  board(g:Person[],t:Person){return this.send({op:'board',ids:ids(g),target:t.id})}
  escort(g:Person[],t:Person){return this.send({op:'escort',ids:ids(g),target:t.id})}
+ relocate(b:Site,x:number,z:number,n:number){
+   return this.send({op:'build',key:b.kind,target:b.id,p:{x,z},n})
+ }
  build(key:Kind,x:number,z:number,n:number,g:Person[],append=false){
    return this.send({op:'build',key,p:{x,z},n,ids:ids(g),append})
  }

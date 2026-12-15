@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "version": 1,
+  "id": "crag",
+  "zh": {
+    "name": "金朝",
+    "focus": "步兵",
+    "description": "步兵少耗 5% 食物，近防 +1",
+    "unit": "中都甲士",
+    "detail": "重甲步兵，擅长扼守通道和抵挡骑兵",
+    "place": "中都",
+    "seal": "金",
+    "trait": "重甲军阵 · 步兵驻守时，周围 6 格内另有两名己方步兵驻守，远防 +1。"
+  },
+  "en": {
+    "name": "Jin",
+    "focus": "Infantry",
+    "description": "Infantry cost 5% less food and gain +1 melee armor.",
+    "unit": "Zhongdu Guard",
+    "detail": "Armored infantry who hold passes against cavalry.",
+    "place": "Zhongdu",
+    "seal": "J",
+    "trait": "Shield line · Hold with two more of your infantry holding within 6 tiles for +1 ranged armor."
+  },
+  "color": "#963c2e",
+  "families": [
+    "foot"
+  ],
+  "discount": {
+    "resource": "food",
+    "percent": 5
+  },
+  "buildings": {
+    "hall": "jin",
+    "castle": "jin"
+  },
+  "unique": {
+    "id": "oathguard",
+    "family": "foot",
+    "cost": [
+      85,
+      0,
+      55,
+      0
+    ],
+    "time": 22,
+    "hp": 165,
+    "speed": 2.28,
+    "power": 11,
+    "reach": 1.94,
+    "interval": 1.5,
+    "bonus": [
+      "horse"
+    ],
+    "armor": [
+      3,
+      4
+    ],
+    "structure": 1.05,
+    "model": "armored"
+  },
+  "traits": {
+    "shieldLine": {
+      "radius": 3,
+      "minimum": 3,
+      "armor": 1
+    }
+  },
+  "bonuses": {
+    "meleeArmor": 1
+  }
+}

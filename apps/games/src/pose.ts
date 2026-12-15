@@ -7,7 +7,7 @@ import type {Person,Site} from './settlement';
 // All pivots refer to the mesh's unposed coordinates. Each palette entry
 // transforms a whole segment and inherits the motion of its parent.
 const palette=Array.from({length:bones},()=>new T.Matrix4());
-const rotation=new T.Euler();
+const rotation=new T.Euler(),fold=new T.Matrix4();
 function pivot(i:number,parent:number,x:number,y:number,z:number,rx:number,ry=0,rz=0){
  const m=palette[i].makeRotationFromEuler(rotation.set(rx,ry,rz,'YXZ')),e=m.elements;
  e[12]=x-(e[0]*x+e[4]*y+e[8]*z);
@@ -28,7 +28,7 @@ function pack(data:Float32Array,offset:number,from:number,end:number){
 }
 // These clocks are also used by the sound and particle emitters.
 export const gait=(stride:number,id:number)=>stride+id*.59;
-export const workCycle=(t:number,id:number,r:Role)=>(t+id*1.127)*(r==='artisan'?1.16:.92);
+export const workCycle=(t:number,id:number)=>(t+id*1.127)*.92;
 const smooth=(t:number)=>{const f=clamp(t,0,1);return f*f*(3-2*f)};
 const swing=(p:number)=>smooth(p/.35)-smooth((p-.41)/.56);
 export function pose(data:Float32Array,row:number,r:Role,id:number,t:number,stride:number,move:number,
@@ -42,14 +42,21 @@ export function pose(data:Float32Array,row:number,r:Role,id:number,t:number,stri
    const sx=r==='merchant'?.76:r==='colossus'?1.22:1,sy=r==='merchant'?.76:r==='colossus'?1.13:1,sz=r==='merchant'?.76:r==='colossus'?1.26:1;
    pivot(B.Base,-1,0,.46*sy,0,.017*move*Math.sin(stride)+.054*action);
    for(let j=0;j<4;j++)pivot(B.Front+j,B.Base,(j<2?-.79:.79)*sx,.46*sy,(j%2?.81:-.81)*sz,stride/(.46*4.51*sy));
-   pack(data,offset,0,1);pack(data,offset,B.Front,B.Front+4);return
+   if(r==='trebuchet'){
+     const raised=u?smooth((u.deployment||0)/60):1;
+     const frame=pivot(B.Chest,B.Base,0,1.52,0,0);
+     const sy=.22+.78*raised;
+     frame.multiply(fold.makeScale(1,sy,1).setPosition(0,1.52*(1-sy),0));
+     pivot(B.Head,B.Base,0,3.32,0,-1.53+raised*(.95+action*1.27)).elements[13]-=1.8*(1-sy)
+   }
+   pack(data,offset,0,r==='trebuchet'?3:1);pack(data,offset,B.Front,B.Front+4);return
  }
  const rider=mounted(r),civil=civilian(r),support=spec.family==='support';
  const working=!!u&&!u.moving&&(u.job==='collect'&&!job?.ready||u.job==='build'||u.job==='repair');
  const gather=working&&u?.job==='collect'&&job?.kind!=='tree'&&job?.kind!=='gold'&&job?.kind!=='rock';
  const phase=gait(stride,id),beat=Math.sin(phase)*move;
  const oscillate=Math.sin(clock*2.21),idle=(1-move)*oscillate;
- const cycle=workCycle(t,id,r)%1;
+ const cycle=workCycle(t,id)%1;
  const wind=working?swing(cycle):0;
  const down=working?swing((cycle+.69)%1):0;
  const lift=working?smooth(cycle/.37)-smooth((cycle-.43)/.28):0;
@@ -133,10 +140,14 @@ export function pose(data:Float32Array,row:number,r:Role,id:number,t:number,stri
  }
  pack(data,offset,B.Base,B.Tool);
  if(civil){
-   if(working&&!gather)pivot(B.Tool,B.Fore,-.247,.773,.054,.56+.36*down-.1*lift);else hide(B.Tool);
+   hide(B.Hammer);hide(B.Axe);hide(B.Pick);
+   if(working&&!gather){
+     const head=u.job!=='collect'?B.Hammer:job?.kind==='tree'?B.Axe:B.Pick;
+     palette[head].copy(pivot(B.Tool,B.Fore,-.247,.773,.054,.56+.36*down-.1*lift))
+   }else hide(B.Tool);
    for(let i=0;i<4;i++){
      if(u?.load&&u.good===i)palette[B.Grain+i].copy(palette[B.Chest]);else hide(B.Grain+i)
    }
-   pack(data,offset,B.Tool,B.Stone+1)
+   pack(data,offset,B.Tool,B.Pick+1)
  }
 }

@@ -1,3 +1,4 @@
+import {cameraOptions} from './navigation';
 import {RoomLink} from './room';
 declare const SITE_BUILD:boolean;
 import {colony,returnLink} from './colony';
@@ -20,7 +21,7 @@ function main(){
  const worker=new Worker(URL.createObjectURL(new Blob([WORKER_SOURCE],{type:'text/javascript'})));
  worker.onerror=()=>fail('无法加载演练线程，请使用新版 Chrome 或 Safari 打开。');
  const scene=new T.Scene();
- const renderer=new T.WebGLRenderer({canvas:world,antialias:true,powerPreference:'high-performance'});
+ const renderer=new T.WebGLRenderer({canvas:world,antialias:true,stencil:true,powerPreference:'high-performance'});
  renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
  scene.background=new T.Color(0xc5d2d9);
  scene.fog=new T.Fog(0xbfcace,65,158);
@@ -29,7 +30,7 @@ function main(){
  sun.castShadow=true;sun.shadow.bias=-.00024;sun.shadow.normalBias=.031;sun.shadow.radius=2;
  const sunshine=new T.Vector3(-67,65,36);
  terrain(scene);
- const treeLOD=greenery(scene),townTick=towns(scene),army=new Army(scene),view=new View(),stats=new Stats(renderer,army);
+ const treeLOD=greenery(scene),townTick=towns(scene),army=new Army(scene,cameraOptions().silhouettes),view=new View(),stats=new Stats(renderer,army);
  const render=lightPass(renderer);
  const camera=view.perspective,help=el<HTMLDialogElement>('helpBox'),slider=el<HTMLInputElement>('troops');
  let rate=1,paused=false,count=800,quality=2,version=0,loaded=false,show=0,mode:Mode='patrol',anim=0;

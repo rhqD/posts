@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {footUnit,largeUnit,markUnit,overlay,silhouette,veilColors,type Priority} from './silhouette';
 import {bones,figure} from './figures';
 import {pose} from './pose';
 import {Role,civilian,mounted,wheeled} from './roster';
@@ -11,7 +12,7 @@ import type {Person,Site} from './settlement';
 const deform=`
  uniform highp sampler2D palette;
  attribute vec2 joint;
- attribute vec3 actor;
+ attribute vec4 actor;
  void bend(inout vec3 p, inout vec3 n){
    ivec2 uv=ivec2(int(joint.x)*3,int(actor.x));
    vec4 a=texelFetch(palette,uv,0);
@@ -91,18 +92,39 @@ function atlas(rows:number){
  const t=new T.DataTexture(new Float32Array(rows*bones*12),bones*3,rows,T.RGBAFormat,T.FloatType);
  t.needsUpdate=true;return t
 }
-type Packet={mesh:T.InstancedMesh;attr:T.InstancedBufferAttribute;used:number};
+// The fourth actor component encodes own / allied / hostile colours.
+function tint(texture:{value:T.DataTexture},priority:Priority){
+ const mat=silhouette(0xffffff,priority);
+ const colors=veilColors.map(c=>new T.Color(c));
+ mat.onBeforeCompile=s=>{
+   s.uniforms.palette=texture;
+   s.uniforms.tints={value:colors};
+   s.vertexShader=deform+'uniform vec3 tints[3];varying vec3 shade;\n'+s.vertexShader.replace('#include <begin_vertex>',`
+     vec3 transformed=position;
+     vec3 unused=vec3(0.);
+     bend(transformed,unused);
+     shade=tints[int(actor.w)];`);
+   s.fragmentShader='varying vec3 shade;\n'+s.fragmentShader.replace('#include <color_fragment>','diffuseColor.rgb=shade;')
+ };
+ return mat
+}
+type Packet={mesh:T.InstancedMesh;layer:T.InstancedMesh;attr:T.InstancedBufferAttribute;used:number};
 export class Crowd{
  private book=new Map<string,Packet>();
  private texture={value:atlas(8)};
- private paints=[fabric(this.texture,false),fabric(this.texture,true)];
+ private styles=([largeUnit,footUnit] as const).map(priority=>({
+   paints:[false,true].map(detail=>markUnit(fabric(this.texture,detail),priority)),
+   tint:tint(this.texture,priority)
+ }));
+ private silhouettes=false;
  private shadow=depth(this.texture);
  private row=0;private serial=0;
  private frustum=new T.Frustum();private projection=new T.Matrix4();
  private sphere=new T.Sphere(new T.Vector3(),2.35);
  private uniformDistance=0;private eye=new T.Vector3();private quality=2;
  constructor(private scene:T.Scene){}
- begin(n:number,camera?:T.Camera,q=2,uniformDistance=0){
+ begin(n:number,camera?:T.Camera,q=2,uniformDistance=0,silhouettes=false){
+   this.silhouettes=silhouettes;
    if(n>this.texture.value.image.height){
      this.texture.value.dispose();this.texture.value=atlas(2**Math.ceil(Math.log2(n)))
    }
@@ -119,12 +141,13 @@ export class Crowd{
    let p=this.book.get(key);
    if(!p){
      const geo=figure(r,rank,tier,variant);
-     const attr=new T.InstancedBufferAttribute(new Float32Array(1600*3),3).setUsage(T.DynamicDrawUsage);
+     const attr=new T.InstancedBufferAttribute(new Float32Array(1600*4),4).setUsage(T.DynamicDrawUsage);
      geo.setAttribute('actor',attr);
-     const mesh=batch(this.scene,geo,1600,this.paints[+(tier>0)]);
+     const style=this.styles[mounted(r)||wheeled(r)?0:1];
+     const mesh=batch(this.scene,geo,1600,style.paints[+(tier>0)]);
      mesh.frustumCulled=false;mesh.count=0;mesh.customDepthMaterial=this.shadow;
      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-     p={mesh,attr,used:this.serial};this.book.set(key,p)
+     p={mesh,attr,used:this.serial,layer:overlay(mesh,style.tint)};this.book.set(key,p)
    }
    p.used=this.serial;return p
  }
@@ -132,9 +155,9 @@ export class Crowd{
    this.begin(1);
    const p=this.packet(r,rank,2,r==='worker'?2:0);
    pose(this.texture.value.image.data as Float32Array,0,r,1,.22,0,0);
-   stamp(p.mesh,0,0,0,0);p.attr.setXYZ(0,0,0,0);p.mesh.count=1;this.row=1;this.end()
+   stamp(p.mesh,0,0,0,0);p.attr.setXYZW(0,0,0,0,0);p.mesh.count=1;this.row=1;this.end()
  }
- draw(u:Person,t:number,x:number,y:number,z:number,yaw:number,stride:number,speed:number,job?:Site){
+ draw(u:Person,t:number,x:number,y:number,z:number,yaw:number,stride:number,speed:number,job?:Site,side=0){
    const center=this.sphere.center.set(x,y+1.16,z);
    if(!this.frustum.intersectsSphere(this.sphere))return false;
    const d=this.uniformDistance||center.distanceTo(this.eye);
@@ -144,15 +167,16 @@ export class Crowd{
    const scale=wheeled(u.role)?1:1+.018*Math.sin(4.66*u.id);
    stamp(p.mesh,index,x,y+.016,z,yaw,scale);
    pose(this.texture.value.image.data as Float32Array,this.row,u.role,u.id,t,stride,speed,u,job,tier===2,x,z,yaw);
-   p.attr.setXYZ(index,this.row++,u.owner!==undefined?u.owner+2:u.enemy?1:0,Math.max(0,1-(t-(u.flash??-1))*5));
+   p.attr.setXYZW(index,this.row++,u.owner!==undefined?u.owner+2:u.enemy?1:0,Math.max(0,1-(t-(u.flash??-1))*5),side);
    return true
  }
  end(){
    for(const [key,p] of this.book){
      const {mesh:m,attr}=p;
      m.visible=m.count>0;
+     p.layer.count=m.count;p.layer.visible=this.silhouettes;
      if(!m.count){
-       if(this.serial-p.used>600){this.scene.remove(m);m.geometry.dispose();m.dispose();this.book.delete(key)}
+       if(this.serial-p.used>600){this.scene.remove(m);p.layer.dispose();m.geometry.dispose();m.dispose();this.book.delete(key)}
        continue
      }
      for(const a of [m.instanceMatrix,attr]){
@@ -162,8 +186,12 @@ export class Crowd{
    if(this.row)this.texture.value.needsUpdate=true
  }
  dispose(){
-   for(const {mesh} of this.book.values()){this.scene.remove(mesh);mesh.geometry.dispose();mesh.dispose()}
+   for(const {mesh,layer} of this.book.values()){this.scene.remove(mesh);layer.dispose();mesh.geometry.dispose();mesh.dispose()}
    this.book.clear();this.texture.value.dispose();
-   for(const m of this.paints)m.dispose();this.shadow.dispose()
+   for(const {paints,tint} of this.styles){
+     for(const mat of paints)mat.dispose();
+     tint.dispose()
+   }
+   this.shadow.dispose()
  }
 }

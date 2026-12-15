@@ -26,7 +26,7 @@ pathlib.Path("websockets.whl").write_bytes(data)
 PY
 PYTHONPATH="$PWD/websockets.whl" python3 -B -s test_relay.py
 install -d -m 0755 "$app"
-install -m 0644 relay.py websockets.whl "$app/"
+install -m 0644 relay.py pressure.py civilizations.json websockets.whl "$app/"
 install -m 0644 river-relay.service "$unit"
 install -m 0644 battle.nginx "$vhost"
 rollback() {

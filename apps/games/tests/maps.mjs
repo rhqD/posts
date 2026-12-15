@@ -11,7 +11,7 @@ const distance=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
 const keys=new Set();
 let previous;
 for(const id of ['forest','islands']){
- const {battlefield,Settlement,Duel,bank,worldId,storageKey,passes,spine,west,eastern,bridges,gridWidth:N,boundary,ferries}=await load(id);
+ const {battlefield,Settlement,Duel,bank,worldId,storageKey,passes,spine,west,eastern,bridges,gridWidth:N,boundary,beaches}=await load(id);
  assert.equal(battlefield,id);assert.equal(boundary,368);assert.equal(bridges.length,0);
  for(const mode of [true,false])keys.add(storageKey(id,mode));
  const cell=(x,z)=>Math.round(x*2)+N/2+(Math.round(z*2)+N/2)*N;
@@ -62,45 +62,58 @@ for(const id of ['forest','islands']){
    assert(before.length>320);assert(p.path(a,b).length<220);
    assert(new Settlement(sim.save()).paths.path(a,b).length<220)
  }else{
-   assert.equal(ferries.length,6);
-   for(const {left,right,z} of ferries){
+   assert.equal(beaches.length,6);
+   let message='';
+   sim.tell=text=>{message=text};
+   for(const {left,right,z} of beaches){
      const a=cell(left,z),b=cell(right,z);
-     assert(!p.blocked[a]&&!p.blocked[b]);assert(p.base.slice(a+1,b).every(n=>n===1));
-     assert(sim.placement('house',left,z,0).reason&&sim.placement('house',right,z,0).reason);
+     assert(!p.blocked[a]&&!p.blocked[b]);
+     assert(p.blocked.slice(a+1,b).every(n=>n===1));
      for(const [from,to] of [[left,right],[right,left]]){
        const u=sim.units[3];u.x=from;u.z=z;
-       assert.equal(sim.orders([u],{x:to,z}),1);run(sim,.35);assert.equal(u.voyage.to,to);
-       run(sim,16);assert(!u.voyage&&u.x===to&&u.z===z)
+       assert.equal(p.path(u,{x:to,z}),null);
+       assert.equal(sim.orders([u],{x:to,z}),0);
+       assert.match(message,/运输船.*船坞/);
+       run(sim,1);assert.equal(u.x,from);
+       assert.equal(sim.orders([u],{x:(left+right)/2,z}),0)
      }
    }
-   const {left,right,z}=ferries[2],u=sim.units[3];
-   u.x=left;u.z=z;
-   assert.equal(sim.orders([u],{x:(left+right)/2,z}),0);
-   const embark=()=>{assert.equal(sim.orders([u],{x:0,z:0}),1);run(sim,3);assert(u.voyage&&bank(u.x,u.z)<0)};
-   embark();
-   const resume=new Settlement(sim.save());
-   assert.deepEqual(resume.units[3].voyage,u.voyage);run(resume,35);
-   assert(distance(resume.units[3],{x:0,z:0})<2);
-   assert.equal(sim.orders([u],{x:left,z}),1);run(sim,25);
-   assert(!u.voyage&&u.x===left);
-   embark();sim.resetOrders(u);run(sim,12);
-   assert(!u.voyage&&u.x===right&&u.job==='idle');
+   const ports=[west,eastern,...[-158,0,158].map(z=>({x:0,z}))];
+   for(const from of ports){
+     assert(p.path(from,{x:from.x+6,z:from.z+2}));
+     for(const to of ports)if(from!==to)assert.equal(p.path(from,to),null)
+   }
+   const gold=sim.objects.find(t=>t.kind==='gold'&&Math.abs(t.x)<40);
+   assert(gold&&!sim.collect(sim.units[0],gold));
+   const old=JSON.parse(sim.save()),{left,right,z}=beaches[2];
+   Object.assign(old.units[3],{x:(left+right)/2,z,voyage:{from:left,to:right,z,depart:0},job:'move',destination:{x:0,z:0}});
+   const restored=new Settlement(JSON.stringify(old));run(restored,12);
+   assert.equal(restored.units[3].x,left);
+   assert.equal(restored.units[3].job,'idle');
+   assert(!restored.units[3].voyage);
  }
- // Restore a whole formation en route. Ensure the shared search corridor
- // still works after a reload, for both passes and multi-leg sea crossings.
+ // Restore a whole formation en route. Overseas orders must be rejected
+ // before searching the land grid for each member.
  const a=new Settlement();
  const army=Array.from({length:192},(_,i)=>a.spawn('guard',west.x+i%16-8,west.z+12+Math.floor(i/16)));
- const target={x:eastern.x,z:eastern.z+17};
+ const target=id==='forest'?{x:eastern.x,z:eastern.z+17}:{x:west.x,z:0};
+ if(id==='islands')assert.equal(a.orders(army,eastern,undefined,'advance'),0);
  assert.equal(a.orders(army,target),192);run(a,25);
  const march=new Settlement(a.save());run(march,320);
  assert.equal(march.units.filter(u=>u.role==='guard'&&!u.voyage&&!u.moving&&distance(u,target)<18).length,192);
  const blue=new Settlement(),battle=new Duel(blue);
  assert(!battle.visible(eastern)&&!battle.known(eastern));
- if(ferries.length)assert(ferries.every(f=>battle.known({x:f.left,z:f.z})&&battle.known({x:f.right,z:f.z})));
- run(battle,272);
+ if(id==='islands')assert(beaches.every(f=>battle.known({x:f.left,z:f.z})&&battle.known({x:f.right,z:f.z})));
+ run(battle,450);
+ if(id==='islands'){
+   assert(battle.red.buildings.some(s=>s.kind==='dock'&&s.progress===1));
+   assert(battle.red.units.some(u=>u.role==='transport'));
+   run(battle,70);
+   assert(battle.red.units.some(u=>u.role==='transport'&&battle.red.garrison(u).length&&u.moving))
+ }
  const saved=blue.save(battle.snapshot()),loaded=new Duel(new Settlement(saved),saved);
  assert.deepEqual(loaded.sight,battle.sight);
- run(loaded,220);
+ run(loaded,id==='islands'?165:255);
  assert(loaded.red.age>=2&&loaded.raid>0&&loaded.blue.sites[0].damage>0);
  console.log(id,sim.index.trees.length,'trees, 192/192 arrivals, AI raid, save and restore OK');
 }

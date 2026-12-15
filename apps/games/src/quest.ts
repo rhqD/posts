@@ -1,3 +1,4 @@
+import {cameraOptions} from './navigation';
 import {Duel} from './duel';
 import {Valley} from './valley';
 import {catalogue,Kind,Settlement} from './settlement';
@@ -83,6 +84,7 @@ function shadows(sim:Settlement){
 }
 function init(){
  const duel=village(),sim=duel.blue,w=new Valley(sim,duel,false,true);
+ w.view.silhouettes=cameraOptions().silhouettes;
  shadows(sim);
  const button=el<HTMLButtonElement>('vrButton'),message=el('explain'),nav=el('sites'),canvas=el('world');
  const buttons=places.map(({title},i)=>{
@@ -119,7 +121,7 @@ function init(){
  canvas.onpointermove=e=>{
    if(!pointer||pointer.id!==e.pointerId)return;
    const dx=e.clientX-pointer.x,dy=e.clientY-pointer.y;
-   const px=table.width/Math.min(innerWidth*.82,innerHeight*1.16);
+   const px=table.previewSpan/innerHeight;
    if(pointer.rotate){table.rotate(dx*.006);table.tilt(-dy*.22)}
    else table.pan(-dx*px,-dy*px*table.dragDepth);
    pointer.x=e.clientX;pointer.y=e.clientY
@@ -141,5 +143,5 @@ function init(){
  })
 }
 try{init()}catch(error){
- el('splash').textContent='沙盘未能启动，请检查 WebGL 2 支持并刷新。';console.error(error)
+ el('splash').textContent='战场未能启动，请检查 WebGL 2 支持并刷新。';console.error(error)
 }

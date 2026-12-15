@@ -54,5 +54,5 @@ server.on('connection',socket=>{
 server.listen(port,host,()=>{
  console.log('Quest 3 · '+local.iface+' · https://'+host+':'+port+'/');
  console.log('本机临时证书 SHA-256  '+new X509Certificate(cert).fingerprint256);
- console.log('仅向当前子网提供沙盘和游戏页面。按 Ctrl+C 停止。')
+ console.log('仅向当前子网提供练习和游戏页面。按 Ctrl+C 停止。')
 })

@@ -11,7 +11,7 @@ mkdirSync('.test',{recursive:true});
 let browser;
 try{
  browser=await chromium.launch({channel:'chrome',args:['--enable-gpu']});
- const page=await browser.newPage({viewport:{width:1440,height:900}});
+ const page=await browser.newPage({locale:'zh-CN',viewport:{width:1440,height:900}});
  const errors=[];
  page.on('pageerror',e=>errors.push(e.message.slice(0,250)));
  page.on('response',r=>{if(r.status()>=400||!r.url().startsWith(base+'/'))errors.push(r.url().slice(0,120))});
@@ -26,6 +26,32 @@ try{
  await page.setViewportSize({width:390,height:844});await shot('mobile');
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
  await page.click('#help');await page.waitForSelector('dialog[open]');await page.keyboard.press('Escape');
+ await page.click('.mcpLink');await page.waitForURL(base+'/mcp.html');await shot('guide-mobile');
+ for(const width of [320,390,1440]){
+   await page.setViewportSize({width,height:900});
+   for(const option of ['json','cli','codex']){
+     await page.click('[aria-controls="'+option+'"]');
+     assert(await page.locator('#'+option).isVisible());
+     assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+   }
+ }
+ await shot('guide');
+ await page.context().grantPermissions(['clipboard-read','clipboard-write'],{origin:base});
+ await page.locator('#codex button').click();
+ assert.equal(await page.evaluate(()=>navigator.clipboard.readText()),'node river-crown.mjs --toml --auto');
+ for(const mode of ['--watch','--legacy','--all','--auto']){
+   await page.selectOption('#profile',mode);
+   assert.equal(await page.locator('#codex pre code').textContent(),'node river-crown.mjs --toml '+mode);
+   assert.equal(await page.locator('#json pre code').textContent(),'node river-crown.mjs --config '+mode);
+   assert((await page.locator('#cli pre code').allTextContents()).every(line=>line.endsWith(' '+mode)));
+   assert((await page.locator('#example code').textContent()).includes(mode==='--watch'?'watch_room':'play_turn'));
+ }
+ const [download]=await Promise.all([page.waitForEvent('download'),page.click('#download')]);
+ assert.match(download.suggestedFilename(),/^river-crown-mcp\.[a-f0-9]{12}\.zip$/);
+ assert.equal(await download.failure(),null);
+ for(const path of ['/mcp/server.mjs','/package.json','/.test/oss-policy'])
+   assert.equal((await page.request.get(base+path)).status(),404);
+ await page.click('#home');await page.waitForURL(base+'/');
  await page.setViewportSize({width:1440,height:900});
  await page.click('#quest');await page.waitForURL(base+'/quest.html');await ready();await shot('quest');
  assert.equal(await page.locator('#game').getAttribute('href'),'./play.html');

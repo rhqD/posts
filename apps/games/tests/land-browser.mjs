@@ -16,7 +16,7 @@ for(const [k,x,z] of [['castle',-12,16],['monastery',-29,21],['range',-28,35],['
  add(a,k,x,z);
 }
 add(a,'market',-10,37);add(a,'house',-8,9);add(a,'house',-15,8);
-let j=0;for(const k of Object.keys(roles))if(roles[k].family!=='navy'&&k!=='worker'&&k!=='scout'){a.spawn(k,-28+(j%11)*1.55,28.9+Math.floor(j/11)*2);j++}
+let j=0;for(const k of Object.keys(roles))if(a.permits(k)&&roles[k].family!=='navy'&&k!=='worker'&&k!=='scout'){a.spawn(k,-28+(j%11)*1.55,28.9+Math.floor(j/11)*2);j++}
 import {createRequire} from 'node:module';
 import {mkdirSync} from 'node:fs';
 const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'playwright');
@@ -39,8 +39,12 @@ try{
   }
  },a.save(d.snapshot()));
  await page.goto(new URL('../群雄之地.html#duel',import.meta.url).href);await ready();
- await key('Space');await key('g');assert.match(await txt('#portrait h3'),/20/);
- await key('u');assert.equal(await page.locator('.unitCell').count(),28);
+ await key('Space');await key('b');
+ const train=page.locator('[data-cmd=train]');
+ assert.equal(await train.count(),1);assert.equal(await train.getAttribute('data-kind'),'worker');
+ assert.match(await train.textContent(),/村民/);
+ await key('g');assert.match(await txt('#portrait h3'),/21/);
+ await key('u');assert.equal(await page.locator('.unitCell').count(),27);
  await click('[data-unit=knight]');await snap('landBook');
  await click('[data-book=train]');await wait(950);await snap('landStable');
  assert.equal(await page.locator('[data-cmd=train]').count(),4);

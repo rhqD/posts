@@ -1,10 +1,11 @@
-import {controls,attack} from './match';
+import {controls,attack,Match} from './match';
 import {isWall,planned} from './walls';
 import {snap} from './plots';
-import {catalogue,resources,roster,isSource,label,dist,slots} from './settlement';
+import {shieldHint,slopeHint} from './civilizations';
+import {catalogue,resources,roster,isSource,canGather,label,dist,slots} from './settlement';
 import type {Kind,Site,Source,Person,Point,Settlement,Mode} from './settlement';
 import {available,builder,civilian,vessel,primary,nextTier,roleTitle,roles} from './roster';
-import {health} from './duel';
+import {health,shieldLine,downhill,altitude} from './duel';
 import {ages,discovery,upgradePlan} from './progression';
 import {branches,isSchool,byId} from './technology';
 import type {Entity,Valley} from './valley';
@@ -14,7 +15,6 @@ export type Target={point:Point,entity?:Entity};
 const cost=(c:readonly number[])=>c.map((n,i)=>n?['食','木','金','石'][i]+n:'').filter(Boolean).join(' ');
 const title=(e:Entity)=>('role'in e?roleTitle(e.role,e.rank||0):label(e));
 const work=(s:Site)=>s.progress<1?'施工':s.damage?'维修':isSource(s)?resources[s.kind as Source].act:'移动';
-const canGather=(u:Person,s:Site)=>s.kind==='fish'?u.role==='fishing':u.role==='worker'||u.role==='porter'&&['gold','rock','tree'].includes(s.kind);
 const modes={move:'移动',advance:'攻击移动',patrol:'巡逻',enter:'驻军'};
 const buildings:Kind[]=['house','lumber','quarry','mill','field','barracks','dock','watch','palisade','market','range','stable','smith','wall','gate','hall','academy','castle','monastery','workshop','monument'];
 type ModeKey=Mode;
@@ -23,11 +23,14 @@ type ModeKey=Mode;
 // simulation and selection as the desktop, including research and route checks.
 export class TableOrders {
  private sim:Settlement;
+ private observed=0;
+ get spectator(){return this.w.duel instanceof Match&&this.w.duel.spectating?this.w.duel:undefined}
  private mode?:ModeKey;
  private project?:Kind;
+ private movingCamp?:Site;
  private rotation=0;
  private page=0;
- private section:'main'|'build'|'tech'='main';
+ private section:'main'|'build'|'tech'|'talk'|'pacts'='main';
  private until=0;
  private feedback='';
  private problem='';
@@ -35,7 +38,8 @@ export class TableOrders {
  private visibleSite=(p:Point)=>!this.w.duel||this.w.duel.visible(p);
  private previousTell?:Settlement['tell'];
  constructor(private w:Valley,private locate:(p:Point)=>void,private next:()=>void,
-  private leave:()=>void,private ping:(p:Point)=>void,private pause?:()=>void,private paused?:()=>boolean){
+  private leave:()=>void,private ping:(p:Point)=>void,private pause?:()=>void,private paused?:()=>boolean,
+  private comms?:import('./comms').RoomComms){
    this.sim=w.sim
  }
  private get opponent(){return this.sim.players?'敌方':'红方'}
@@ -46,29 +50,31 @@ export class TableOrders {
  get groundOnly(){return !!this.project&&this.project!=='gate'||this.mode==='move'||this.mode==='advance'||this.mode==='patrol'}
  get mapHint(){
    if(this.ended||this.paused?.()||performance.now()<this.until)return this.hint();
-   if(this.project||this.mode==='enter')return '小地图 · 右扳机定位，请在沙盘上确认目标';
+   if(this.project||this.mode==='enter')return '小地图 · 右扳机定位，请在战场上确认目标';
    return '小地图 · 右扳机点击或拖动定位'+(this.selected.size?' · A '+modes[this.mode||'move']:this.w.focus&&roster(this.w.focus.kind)?' · A 设置集结点':'')
  }
  mapOrder(point:Point){
-   if(this.project||this.mode==='enter'){this.note('请在沙盘上确认目标');return}
+   if(this.project||this.mode==='enter'){this.note('请在战场上确认目标');return}
    this.direct({point})
  }
  get ended(){return !!this.w.duel?.winner}
  enter(){
-   if(this.previousTell)return;
+   if(this.spectator||this.previousTell)return;
+   if(this.comms)this.comms.onHeadset=text=>{this.note(text);this.until=performance.now()+5000};
    const tell=this.previousTell=this.sim.tell;
    this.sim.tell=text=>{tell(text);this.note(text.replace('按 G 集结军队','请集结军队'))};
    this.reset();this.until=0
  }
  exit(){
    this.reset();this.w.hover=undefined;
+   if(this.comms)this.comms.onHeadset=undefined;
    if(this.previousTell){this.sim.tell=this.previousTell;this.previousTell=undefined}
  }
  note(text:string){
    this.feedback=text;this.until=performance.now()+2000
  }
  private reset(){
-   this.mode=undefined;this.project=undefined;this.rotation=0;this.problem='';
+   this.mode=undefined;this.project=undefined;this.movingCamp=undefined;this.rotation=0;this.problem='';
    this.w.ghost.visible=false;this.page=0;this.section='main'
  }
  cancel(){
@@ -76,6 +82,10 @@ export class TableOrders {
    this.reset();this.until=0
  }
  select(e?:Entity,append=false){
+   if(this.spectator){
+     if(e?.owner!==undefined)this.observed=e.owner
+     return
+   }
    if(this.ended||e&&'kind'in e&&e.removed)return;
    if(e&&this.w.duel?.ally(e)){this.note('友方 · '+title(e));return}
    if(e?.enemy){this.note(this.opponent+title(e)+' · 生命 '+health(e)+' · 选己方部队后按 A 进攻');return}
@@ -88,7 +98,7 @@ export class TableOrders {
    }else if(e&&'kind'in e&&!e.removed)this.w.focus=e
  }
  box(units:Person[],append:boolean){
-   if(this.ended)return;
+   if(this.spectator||this.ended)return;
    if(!append)this.selected.clear();
    this.reset();this.w.focus=undefined;
    for(const u of units)if(!u.enemy&&!u.shelter)this.selected.add(u.id);
@@ -109,11 +119,12 @@ export class TableOrders {
      this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':plan.fitted?' · 贴合林缘':''):plan.reason;
      return
    }
-   const plan=this.w.placement(this.project,target.point,this.rotation,target.entity);
+   const plan=this.w.placement(this.project,target.point,this.rotation,target.entity,this.movingCamp);
    this.problem=plan.reason;
    this.w.preview(this.project,plan)
  }
  direct({point:p,entity:e}:Target,start?:Point){
+   if(this.spectator){this.select(e);this.locate(p);return}
    if(this.ended)return;
    if(this.paused?.()){this.note('请先继续游戏');return}
    const sim=this.sim,s=e&&'kind'in e?e:undefined,focus=this.w.focus;
@@ -124,9 +135,10 @@ export class TableOrders {
        if(built){this.reset();this.note(typeof built==='boolean'?'已下达建墙指令':catalogue[k].title+'已规划 · '+built.length+' 段')}
        return
      }
-     const k=this.project,{x,z,rotation,reason}=this.w.placement(k,p,this.rotation,e);
+     const k=this.project,{x,z,rotation,reason}=this.w.placement(k,p,this.rotation,e,this.movingCamp);
      if(reason){this.note(reason);return}
-     if(controls(sim).build(k,x,z,rotation,this.party)){this.reset();this.note(catalogue[k].title+(isWall(k)?'已规划':'已开工'))}
+     const placed=this.movingCamp?controls(sim).relocate(this.movingCamp,x,z,rotation):controls(sim).build(k,x,z,rotation,this.party);
+     if(placed){this.reset();this.note(catalogue[k].title+(isWall(k)?'已规划':'已开工'))}
      return
    }
    if(focus?.building&&!focus.removed&&focus.progress===1&&!focus.enemy&&roster(focus.kind)){
@@ -154,7 +166,7 @@ export class TableOrders {
        return
      }
      if(s.kind==='fish'||group.some(u=>civilian(u.role))){
-       this.note(s.kind==='fish'?'请选择渔船':'请选择能采集这种资源的农民');return
+       this.note(s.kind==='fish'?'请选择渔船':'请选择能采集这种资源的村民');return
      }
    }
    if(s?.building&&s.damage&&!sim.stock[1]&&group.some(u=>builder(u.role))){this.note('维修需要木材');return}
@@ -174,7 +186,7 @@ export class TableOrders {
    if(s.progress<1)return label(s)+' · 施工 '+Math.floor(s.progress*100)+'%';
    if(s.kind==='gate')return label(s)+(s.locked?' · 已锁死':' · 仅友方通行');
    if(s.upgrade)return label(s)+(s.upgrade.toGate?' · 改建城门 ':' · 研究 ')+Math.floor(100*s.upgrade.elapsed/s.upgrade.time)+'%';
-   if(s.queue)return label(s)+' · 训练 '+s.queue+' 名 '+Math.floor(100*s.training)+'%';
+   if(s.queue)return label(s)+(s.serial?' · 连造 ':' · 训练 ')+s.queue+' 名 '+Math.floor(100*s.training)+'%';
    return label(s)+(s.kind in resources?' · 剩余 '+Math.ceil(s.amount):'')
  }
  private actionFor(e:Entity){
@@ -188,6 +200,7 @@ export class TableOrders {
  }
  cursor(target:Target){
    const e=target.entity;
+   if(this.spectator)return e?title(e):'';
    if(this.paused?.()||this.ended)return '';
    if(this.lineHint)return this.lineHint;
    if(this.project)return this.problem?'此处不可建':'A 建造'+catalogue[this.project].title;
@@ -200,22 +213,33 @@ export class TableOrders {
  }
  hint(target?:Target){
    const e=target?.entity;
+   if(this.spectator){
+     if(this.ended)return '队伍 '+this.spectator.winningTeam+' 获胜 · 长按 B 返回网页'
+     return e?title(e)+(e.owner===undefined?'':' · 领主 '+(e.owner+1)+' · 生命 '+health(e)):'点击领主切换数据并定位主城 · 所有队伍可见'
+   }
    if(this.ended)return (this.w.duel!.winner==='blue'?'胜利 · 敌方主城已陷落':'战败 · 主城失守')+'　长按 B 返回网页';
    if(this.paused?.())return '已暂停 · 点击面板上的继续';
    if(performance.now()<this.until)return this.feedback;
    if(this.lineHint)return this.lineHint;
    if(isWall(this.project))return catalogue[this.project].title+' · 按住右扳机拖动建墙，按 A 建一段';
+   if(this.movingCamp)return this.problem||'按 A 迁营，旧营拆除 · 撤销只退迁营费';
    if(this.project==='gate')return '城门 · '+(target?(this.problem||'按 A 在墙上建造'):'指向己方已建成的城墙');
    if(this.project)return catalogue[this.project].title+' · '+(target?(this.problem||'按 A 确认建造'):'指向建造位置');
    if(this.mode)return modes[this.mode]+' · 指向目标后按 A';
    if(this.section==='build')return '右扳机选择建筑，指向空地按 A 开工';
    if(this.section==='tech')return '右扳机开始研究 · 研究成果由全城共享';
    if(!e&&this.w.focus?.progress===1&&roster(this.w.focus.kind))return '指向地面按 A 设置集结点';
+   if(!e&&this.sim.traits.shieldLine&&this.party.some(u=>roles[u.role].family==='foot')){
+     const n=this.party.filter(u=>shieldLine(this.sim,u)).length;
+     return shieldHint(this.sim.pack!,n,false)
+   }
+   if(!e&&target&&this.sim.traits.highGround&&this.party.some(u=>roles[u.role].family==='ranged')&&this.visibleSite(target.point))
+     return '地势 '+(altitude(target.point)/100).toFixed(2)+slopeHint(this.sim.pack!);
    if(!e)return this.selected.size?'A 移动 · 指向资源采集，指向'+this.opponent+'进攻':'右扳机选择单位或建筑 · 按下左摇杆切换地点';
    if(this.w.duel?.ally(e))return '友方 '+title(e)+' · 生命 '+health(e);
    const name=(e.enemy?this.opponent+' ':'')+title(e);
    const action=this.actionFor(e);
-   if(e.enemy)return name+' · 生命 '+health(e)+(action?' · A 进攻':' · 请先选择军队');
+   if(e.enemy)return name+' · 生命 '+health(e)+(this.party.some(u=>downhill(this.sim,u,e))?' · 居高临下 +'+this.sim.traits.highGround!.power:'')+(action?' · A 进攻':' · 请先选择军队');
    if(action)return name+' · A '+action;
    if('role'in e)return name+' · 右扳机选中，左扳机追加';
    return name+' · 右扳机查看'
@@ -229,6 +253,15 @@ export class TableOrders {
    if(this.aiming){
      if(this.project&&this.project!=='gate')add('旋转建筑',()=>{this.rotation=(this.rotation+1)%4});
      add('取消',back);return choices
+   }
+   if(this.comms&&(this.section==='talk'||this.section==='pacts')){
+     add('返回',back);
+     if(this.section==='talk'){
+       for(const message of ['你好！','收到','稍等一下','请求支援','一起进攻','打得好！']){
+         add(message,()=>{back();this.comms!.quickChat(message)},'所有玩家可见')
+       }
+     }else choices.push(...this.comms.pactChoices());
+     return choices
    }
    if(this.section==='build'){
      add('返回',back);
@@ -249,29 +282,35 @@ export class TableOrders {
          const t=line.find(t=>!sim.learned.has(t.id));if(!t)continue;
          add(t.title,()=>{if(controls(sim).startTopic(s,t.id))this.reset()},sim.topicBlocker(t,s)||cost(t.cost))
        }
-       for(const r of available(s.kind,sim.age)){
+       for(const r of available(s.kind,sim.age,sim.civilization)){
          const p=nextTier(r,sim.rank(r));if(!p||primary(r))continue;
          add(p.title,()=>{if(controls(sim).study(s,r))this.reset()},sim.studyBlocker(s,r)||cost(p.cost))
        }
        if(choices.length===1)add('研究已完成',back);
        return choices
      }
-     if(s.progress<1||isSource(s))add('派空闲农民',()=>{
+     if(s.progress<1||isSource(s))add('派空闲村民',()=>{
        const u=sim.active.filter(u=>u.role==='worker'&&u.job==='idle').sort((a,b)=>dist(a,s)-dist(b,s))[0];
-       if(!u)this.note('没有空闲农民');else if(controls(sim).orders([u],s,s))this.note('已指派农民')
+       if(!u)this.note('没有空闲村民');else if(controls(sim).orders([u],s,s))this.note('已指派村民')
      });
+     if(s.migrated)add('撤销迁营',()=>{controls(sim).cancel(s);this.w.focus=undefined},'只退迁营费');
      if(s.gateBase)add('撤销建门',()=>{controls(sim).cancel(s);this.w.focus=undefined},'恢复原墙并退款');
      if(planned(s))add('撤销规划',()=>{controls(sim).cancel(s);this.w.focus=undefined},'退回材料');
      if(s.building&&s.progress===1){
+       if(sim.camp(s))add('迁营',()=>{
+         const reason=sim.campBlocker(s);
+         if(reason){this.note(reason);return}
+         this.reset();this.project=s.kind as Kind;this.movingCamp=s;this.rotation=s.rotation;this.until=0
+       },cost(sim.campCost)+' · 就近派工');
        if(s.kind==='gate')add(s.locked?'允许友方通行':'锁死城门',()=>controls(sim).toggleGate(s),s.locked?'当前已锁死':'当前仅友方');
-       const list=available(s.kind,sim.age);
-       for(const r of list)add(roleTitle(r,sim.rank(r)),()=>{if(controls(sim).recruit(s,r))this.note('已加入训练队列 · '+roleTitle(r,sim.rank(r)))},cost(sim.fee(r)));
+       const list=available(s.kind,sim.age,sim.civilization);
+       for(const r of list)add(roleTitle(r,sim.rank(r)),()=>{if(controls(sim).recruit(s,r))this.note('已加入训练队列 · '+roleTitle(r,sim.rank(r)))},cost(sim.fee(r))+' · '+sim.nextDuration(s,r)+' 秒');
        if(s.upgrade){
          const t=s.upgrade;
          add(t.toGate?'取消改建':'取消研究',()=>controls(sim).cancelUpgrade(s),t.topic?byId.get(t.topic)?.title:'退款')
        }else{
          const plan=upgradePlan(s);
-         if(plan)add((s.kind==='hall'?'进入':'研究')+discovery(s.kind as Kind,s.level+1),()=>controls(sim).startUpgrade(s),cost(plan.cost));
+         if(plan)add((s.kind==='hall'?'进入':'研究')+discovery(s.kind as Kind,s.level+1),()=>controls(sim).startUpgrade(s),cost(plan.cost)+' · '+plan.time+' 秒');
          if(isSchool(s.kind)||list.some(r=>!primary(r)&&nextTier(r,sim.rank(r))))add('科技与进阶',()=>{this.section='tech';this.page=0})
        }
        if(s.queue)add('撤回训练',()=>controls(sim).undoTraining(s));
@@ -290,9 +329,13 @@ export class TableOrders {
      add('定位队伍',()=>this.locate(group[0]));
      if(group.some(u=>!vessel(u.role)))add('驻军',()=>{this.mode='enter';this.until=0})
    }
-   add('全选农民',()=>this.group(sim.active.filter(u=>u.role==='worker')));
+   if(this.comms){
+     add('快捷聊天',()=>{this.section='talk';this.page=0},'所有玩家可见');
+     add('盟友',()=>{this.section='pacts';this.page=0},'双方同意后停战')
+   }
+   add('全选村民',()=>this.group(sim.active.filter(u=>u.role==='worker')));
    add('全选军队',()=>this.group(sim.active.filter(u=>!civilian(u.role))));
-   add('空闲农民',()=>this.group(sim.active.filter(u=>u.role==='worker'&&u.job==='idle').slice(0,1),true));
+   add('空闲村民',()=>this.group(sim.active.filter(u=>u.role==='worker'&&u.job==='idle').slice(0,1),true));
    add('城镇中心',()=>{const hall=sim.buildings.find(b=>b.kind==='hall');if(hall){this.select(hall);this.locate(hall)}});
    add('切换地点',this.next);
    if(this.pause&&!sim.players)add('暂停',this.pause);
@@ -300,11 +343,22 @@ export class TableOrders {
    return choices
  }
  menu(){
+   const match=this.spectator
+   if(match){
+     const player=match.players[this.observed]
+     const choices=match.players.map((p,i)=>({
+       title:(i+1)+' '+match.seats[i].name,
+       info:match.lost.has(i)?'已出局':'队伍 '+p.team+' · '+p.units.length+' 人',
+       run:()=>{this.observed=i;this.locate(p.capital!)}
+     }))
+     return {name:'延迟约 2.5 秒 · 领主 '+(this.observed+1),
+       stock:ages[player.age]+'   '+cost(player.stock)+'   人口 '+player.units.length+'/'+player.capacity,choices}
+   }
    const sim=this.sim,group=this.party;
    if(this.w.focus?.removed){this.w.focus=undefined;this.reset()}
-   if(!group.length&&!this.w.focus&&(this.selected.size||this.aiming||this.section!=='main')){this.selected.clear();this.reset()}
+   if(!group.length&&!this.w.focus&&(this.selected.size||this.aiming||this.section==='build'||this.section==='tech')){this.selected.clear();this.reset()}
    const s=this.w.focus;
-   const name=s?this.describe(s):group.length===1?this.inspect(group[0]):group.length?'已选 '+group.length+' 个单位':this.w.duel&&!this.w.duel.practice?'人机对战':'领地指令';
+   const name=this.section==='talk'?'房间聊天 · 所有玩家可见':this.section==='pacts'?'盟友 · 双方同意后停战':s?this.describe(s):group.length===1?this.inspect(group[0]):group.length?'已选 '+group.length+' 个单位':this.comms?'多人对战':this.w.duel&&!this.w.duel.practice?'人机对战':'领地指令';
    const stock=ages[sim.age]+'   '+cost(sim.stock)+'   人口 '+sim.units.length+'/'+sim.capacity;
    let choices=this.actions(group,s);
    if(choices.length>8){

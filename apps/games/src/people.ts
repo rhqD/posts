@@ -54,6 +54,32 @@ export function caravan(kind:Role,rank:number){
    if(kind==='tower')b.cyl(tone,0,h+.52,0,.12,1.36,.94,4);
    else for(let j=-2;j<=2;j++)for(const s of [-1,1])b.box(brass,s*.76,h+.23,j*.43,.22,.5,.24)
  }
+ if(kind==='trebuchet'){
+   const frame=joint(g,'rig',0,0,0),rig=new Figure();
+   for(const s of [-1,1]){
+     const x=s*.58;
+     for(const z of [-1,1])rig.beam(hair,[x,1.52,z*1.08],[x,3.32,0],.115,7);
+     rig.box(brass,x,2.16,0,.17,.18,1.57);
+     rig.cyl(iron,x,3.32,0,.23,.23,.22,10,0,0,1.57);
+     b.box(tone,s*.84,1.06,0,.17,.38,3.3);
+   }
+   rig.mesh(frame,padded);
+   const arm=joint(g,'arm',0,0,0),sweep=new Figure();
+   sweep.box(0x92623a,0,3.96,0,.22,3.84,.23);
+   sweep.box(iron,0,2.26,0,.86,.81,.73);
+   for(const x of [-.34,.34])sweep.box(brass,x,2.26,0,.065,.88,.78);
+   sweep.box(brass,0,5.66,0,.26,.27,.26);
+   sweep.mesh(arm,padded)
+ }
+ if(roles[kind].model==='covered'){
+   for(const s of [-1,1]){
+     for(const z of [-.94,.94])b.box(0x803623,s*.58,1.89,z,.09,1.17,.09);
+     b.box(0x304d53,s*.44,2.41,0,1.03,.13,2.65,0,0,-s*.33);
+     b.box(0x9a4828,s*.91,2.22,0,.08,.12,2.75);
+     b.box(brass,0,2.64,s*1.22,.115,.23,.12,0,0,.27)
+   }
+   b.box(hair,0,2.61,0,.14,.12,2.68);b.box(tone,0,1.84,0,1.01,.34,1.68)
+ }
  if(kind==='breaker'){
    for(const s of [-1,1])b.box(iron,s*.33,1.87,0,.85,.196,2.52,0,0,-s*.27);
    for(const z of [-.84,0,.84])b.box(brass,0,2.04,z,1.14,.19,.16)

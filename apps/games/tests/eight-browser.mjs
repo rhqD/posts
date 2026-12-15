@@ -20,7 +20,7 @@ try{
  const click=(p,id)=>p.locator(id).evaluate(el=>el.click())
  let code=''
  for(let i=0;i<9;i++){
-   const p=await browser.newPage({viewport:{width:1050,height:690}})
+   const p=await browser.newPage({locale:'zh-CN',viewport:{width:1050,height:690}})
    pages.push(p);p.setDefaultTimeout(45000)
    p.on('pageerror',e=>{errors.push(e.message);console.log(i,e.message.slice(0,130))})
    p.on('websocket',s=>{

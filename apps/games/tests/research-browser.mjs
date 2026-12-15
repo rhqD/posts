@@ -28,7 +28,7 @@ try{
  },sim.save());
  await page.goto(new URL('../群雄之地.html',import.meta.url).href);await ready();
  await key('Space');await key('y');
- await snap('newTree');assert.equal(await page.locator('.topic').count(),118);
+ await snap('newTree');assert.equal(await page.locator('.topic').count(),114);
  await tab('academy');await snap('university');
  assert.equal(await page.locator('.lesson').count(),10);
  await click('.lesson[data-lesson=works2]');assert.ok(await page.isDisabled('[data-investigate=works2]'));
