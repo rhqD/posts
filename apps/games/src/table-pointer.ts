@@ -7,27 +7,32 @@ import {mounted,vessel,wheeled} from './roster';
 import type {TreeClearance} from './table-frame';
 import {TableOrders} from './table-orders';
 import type {Target} from './table-orders';
+import {TrackedController} from './table-controller';
 import {TablePanel} from './table-panel';
+import {BuildPalette,type BuildButton} from './table-build';
 import type {Valley,Entity} from './valley';
 
 type Hit=Target & {flat:T.Vector3};
-type Gesture={start:T.Vector3,point:Point,append:boolean,entity?:Entity,drag:boolean,origin:T.Vector3}|{button:number,title:string}|{chart:true};
+type Gesture={start:T.Vector3,point:Point,append:boolean,entity?:Entity,drag:boolean,origin:T.Vector3}|{button:number,title:string}|{chart:true}|{build:BuildButton};
 const chest=(u:Person)=>vessel(u.role)?1.1:mounted(u.role)||wheeled(u.role)?1.55:.94;
 const floor=(x:number,z:number)=>Math.max(0,surface(x,z));
 const roofs:Record<string,number>={hall:8.1,castle:8.6,watch:6.3,mill:6,field:.24,dock:2.7,wall:2,palisade:2,gate:3};
 const gold=0xffd479,aqua=0x6fe9ea;
 class Beam {
- line=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3(0,0,-1)]),
-   new T.LineBasicMaterial({transparent:true,opacity:.69,depthTest:false,depthWrite:false}));
+ line=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3()]),
+   new T.LineBasicMaterial({transparent:true,opacity:.69,depthTest:true,depthWrite:false}));
  dot=new T.Mesh(new T.SphereGeometry(.009,10,8),new T.MeshBasicMaterial({depthTest:false,depthWrite:false}));
- constructor(parent:T.Group){
-   this.dot.renderOrder=4;this.line.renderOrder=3;this.dot.material.transparent=true;
+ constructor(parent:T.Group,readonly controller:TrackedController){
+   this.dot.renderOrder=4;this.line.renderOrder=3;this.line.frustumCulled=false;this.dot.material.transparent=true;
    parent.add(this.line,this.dot);this.hide()
  }
- hide(){this.dot.visible=this.line.visible=false}
+ hide(){this.dot.visible=this.line.visible=false;this.controller.hide()}
  show(ray:T.Ray,point:T.Vector3,color:number){
-   this.line.position.copy(ray.origin);this.line.lookAt(point);
-   this.line.scale.z=-ray.origin.distanceTo(point);
+   const start=this.controller.grip?this.controller.tip:ray.origin;
+   // Both endpoints are already in the tilted field's local coordinates.
+   const ends=this.line.geometry.attributes.position;
+   ends.setXYZ(0,start.x,start.y,start.z);ends.setXYZ(1,point.x,point.y,point.z);
+   ends.needsUpdate=true;
    this.dot.position.copy(point);this.dot.material.color.setHex(color);
    this.line.material.color.setHex(color);
    this.dot.visible=this.line.visible=true
@@ -64,9 +69,10 @@ class CursorLabel{
 export class TablePointer{
  readonly overlay=new T.Scene();
  private root=new T.Group();
+ private palette:BuildPalette;
  private cursor=new CursorLabel(this.root);
- private right=new Beam(this.root);
- private left=new Beam(this.root);
+ private right=new Beam(this.root,new TrackedController(this.overlay,1));
+ private left=new Beam(this.root,new TrackedController(this.overlay,-1));
  private ray=new T.Ray();
  private local=new T.Ray();
  private flat=new T.Vector3();
@@ -88,7 +94,9 @@ export class TablePointer{
  constructor(private w:Valley,private orders:TableOrders,private panel:TablePanel,
   private anchor:T.Group,private frameInverse:T.Matrix4,private map:T.Group,private inverse:T.Matrix4,
   private contains:(x:number,z:number)=>boolean,private clearance:TreeClearance){
-   this.overlay.add(this.root);this.root.add(this.rect,this.panel.root);
+   this.palette=new BuildPalette(w,orders);
+   const light=new T.DirectionalLight(0xfff6e9,1.8);light.position.set(-2,4,2);
+   this.overlay.add(light,new T.HemisphereLight(0xf5faff,0xa8bbd4,2),this.root);this.root.add(this.rect,this.panel.root,this.palette.mesh);
    this.rect.visible=false;this.rect.frustumCulled=false
  }
  cancel(){
@@ -98,13 +106,15 @@ export class TablePointer{
  }
  reset(){
    this.cancel();this.leftDown=this.rightDown=this.cancelUntilRelease=false;
-   this.right.hide();this.left.hide()
+   this.right.hide();this.left.hide();this.palette.hide()
  }
- private pose(frame:XRFrame,source:XRInputSource){
+ private pose(frame:XRFrame,source:XRInputSource,beam:Beam){
    const space=this.w.renderer.xr.getReferenceSpace();
    if(!space)return false;
    const pose=frame.getPose(source.targetRaySpace,space);if(!pose)return false;
    const {position:p,orientation:q}=pose.transform;
+   beam.controller.track(frame,source,space,pose);
+   if(beam.controller.grip)beam.controller.tip.applyMatrix4(this.frameInverse);
    this.ray.origin.set(p.x,p.y,p.z);
    this.ray.direction.set(0,0,-1).applyQuaternion(this.rotation.set(q.x,q.y,q.z,q.w));
    this.ray.applyMatrix4(this.frameInverse);return true
@@ -194,7 +204,7 @@ export class TablePointer{
    }
    this.orders.box(selected,g.append)
  }
- update(frame:XRFrame,t:number,command:boolean){
+ update(frame:XRFrame,t:number,command:boolean,head:T.Vector3){
    this.root.position.copy(this.anchor.position);this.root.quaternion.copy(this.anchor.quaternion);
    this.right.hide();this.left.hide();this.rect.visible=false;
    let left:XRInputSource|undefined,right:XRInputSource|undefined;
@@ -204,7 +214,7 @@ export class TablePointer{
      if(source.handedness==='right')right=source
    }
    const l=!!left?.gamepad?.buttons[0]?.pressed,r=!!right?.gamepad?.buttons[0]?.pressed;
-   if(left&&this.pose(frame,left)){
+   if(left&&this.pose(frame,left,this.left)){
      const hit=this.hit(this.left,true);
      if(l&&!this.leftDown){this.lastLeft=hit?.entity;this.leftHeld=false}
      if(!l&&this.leftDown&&!this.leftHeld&&hit&&this.lastLeft){
@@ -213,16 +223,22 @@ export class TablePointer{
    }else this.lastLeft=undefined;
    if(l&&r)this.leftHeld=true;
    this.leftDown=l;
-   let hover=-1,hit:Hit|undefined,chartPoint:Point|undefined;
-   const valid=right&&this.pose(frame,right);
+   this.palette.track(this.panel.root.visible&&right?this.left.controller.grip:undefined,head,this.frameInverse,t);
+   if(!this.palette.mesh.visible&&this.gesture&&'build'in this.gesture)this.gesture=undefined;
+   let hover=-1,hit:Hit|undefined,chartPoint:Point|undefined,build:BuildButton|null|undefined;
+   const valid=right&&this.pose(frame,right,this.right);
    if(valid){
-     const slot=this.panel.root.visible?this.panel.intersect(this.ray,this.end):undefined;
-     if(slot!==undefined){
+     build=this.palette.intersect(this.ray,this.end);
+     const slot=build===undefined&&this.panel.root.visible?this.panel.intersect(this.ray,this.end):undefined;
+     if(build!==undefined){
+       this.right.show(this.ray,this.end,build?gold:aqua)
+     }else if(slot!==undefined){
        if(typeof slot==='number')hover=slot;else chartPoint=slot;
        this.right.show(this.ray,this.end,chartPoint?aqua:gold)
      }else hit=this.hit(this.right,false);
      if(r&&!this.rightDown&&!this.cancelUntilRelease){
-       if(chartPoint)this.gesture={chart:true};
+       if(build)this.gesture={build};
+       else if(chartPoint)this.gesture={chart:true};
        else if(hover>=0)this.gesture={button:hover,title:this.panel.button(hover)};
        else if(hit)this.gesture={start:hit.flat.clone(),point:hit.point,origin:this.ray.origin.clone(),entity:hit.entity,append:l,drag:false}
      }
@@ -234,7 +250,9 @@ export class TablePointer{
        if(g.drag)this.drag(g,finish,!r)
      }
      if(!r&&this.rightDown&&g){
-       if('button'in g){
+       if('build'in g){
+         if(build===g.build)this.palette.activate(build)
+       }else if('button'in g){
          if(hover===g.button)this.panel.activate(hover,g.title)
        }else if('start'in g&&!g.drag&&hit){
          if(this.orders.aiming)this.orders.direct(hit,g.point);
@@ -243,7 +261,8 @@ export class TablePointer{
        this.panel.invalidate()
      }
      if(command&&!r){
-       if(chartPoint)this.orders.mapOrder(chartPoint);
+       if(build!==undefined){if(build)this.palette.activate(build)}
+       else if(chartPoint)this.orders.mapOrder(chartPoint);
        else if(hit)this.orders.direct(hit);
        else if(hover>=0)this.panel.activate(hover,this.panel.button(hover));
        else this.orders.note('请用右手指向战场上的目标');
@@ -251,9 +270,12 @@ export class TablePointer{
      }
    }else this.gesture=undefined;
    if(!r){this.gesture=undefined;this.cancelUntilRelease=false}
+   if(this.palette.mesh.visible&&(command||!r&&this.rightDown)&&!this.orders.quickBuild)this.palette.hide();
    this.rightDown=r;
    this.orders.hover(hit,this.gesture&&'start'in this.gesture?this.gesture.point:undefined);
    this.cursor.show(hit&&!this.rect.visible?this.orders.cursor(hit):'',this.right.dot.position);
-   if(this.panel.root.visible)this.panel.draw(t,hover,this.rect.visible?'松开右扳机完成框选':chartPoint&&!command?this.orders.mapHint:this.orders.hint(hit))
+   this.palette.draw(build);
+   if(this.panel.root.visible)this.panel.draw(t,hover,this.rect.visible?'松开右扳机完成框选':chartPoint&&!command?this.orders.mapHint:
+     build&&this.palette.mesh.visible?'左手建造 · 右扳机选建筑':this.orders.hint(hit))
  }
 }

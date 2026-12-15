@@ -21,9 +21,13 @@ async function match(gate=false){
 export async function checkOrders(page,path,snap){
  const wait=n=>page.waitForTimeout(n);
  await page.addInitScript(()=>{
-   window.panel=[];
+   window.panel=[];window.palette=[];
    const proto=CanvasRenderingContext2D.prototype,draw=proto.fillText;
    proto.fillText=function(text,x,y,...rest){
+     if(this.canvas.width===1024&&this.canvas.height===704){
+       if(y===66)window.palette=[];
+       window.palette.push(text)
+     }
      if(this.canvas.width===1340&&this.canvas.height===392){
        if(y===49)window.panel=[];
        window.panel.push(text)
@@ -67,6 +71,21 @@ export async function checkOrders(page,path,snap){
    const h=-.018+Math.cos(theta)*v-Math.sin(theta)*.55,b=.703+Math.sin(theta)*v+Math.cos(theta)*.55;
    await place(x,h*c-b*s,h*s+b*c,tilt+theta)
  };
+ // Hold the left Touch controller up next to the field. Use a ray from
+ // the right hand, with the coordinates below in metres relative to the head.
+ const holdLeft=async()=>{
+   await place(-.22,.58-.36,1.47-.56,0,'left');await wait(260)
+ };
+ const aimLeft=async(x,y,z)=>{
+   await page.evaluate(([x,y,z])=>{
+     const p=device.position,c=device.controllers.right;
+     c.position.set(p.x+.16,p.y-.29,p.z-.23);
+     x-=.16;y+=.29;z+=.23;
+     const w=Math.hypot(x,y,z)-z,n=Math.hypot(y,x,w);
+     c.quaternion.set(y/n,-x/n,0,w/n)
+   },[x,y,z]);await wait(250)
+ };
+ const palette=async()=>page.evaluate(()=>window.palette.join(' '));
  const chart=(x,z)=>plane(-.584+.392*.95*x/92,-.196-.392*.95*z/92);
  const panel=async i=>{
    await plane(.205+(.1825+.325*(i%4)-.67)*1.15/1.34,-(.159+.108*Math.floor(i/4)));
@@ -96,7 +115,14 @@ export async function checkOrders(page,path,snap){
  await point(-16.6,29.8);await snap('order-box');
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(460);
  await check(/已选 3 个单位/);
- await panel(0);await panel(1);await point(-23,33);await press('right','a-button');await check(/住宅已开工/);
+ await holdLeft();
+ assert.match(await palette(),/村民建造.*住宅.*木30/);
+ assert.doesNotMatch(await palette(),/城堡|农田/);
+ await aimLeft(-.400,-.196,-.648);await snap('left-build');
+ await press();await check(/旋转建筑/);
+ await press('right','b-button');await check(/左手建造/);
+ await press();await check(/旋转建筑/);
+ await point(-23,33);await press('right','a-button');await check(/住宅已开工/);
  await snap('order-build');
  await panel(0);await panel(7);await panel(3);await check(/木墙/);
  await point(-24,17);
@@ -136,8 +162,17 @@ export async function checkOrders(page,path,snap){
  await point(11,19);await press();await snap('field');
  await press('right','thumbstick');await check(/城堡/);
  await point(11,25);await press('right','a-button');await check(/集结点已设置/);
+ await holdLeft();
  await point(-21,27.5);await press();await check(/村民/);
+ assert.match(await palette(),/农田.*下一页|下一页.*农田/);
+ await aimLeft(-.188,-.153,-.757);await press();
+ assert.match(await palette(),/城门/);
+ await snap('left-more');
+ await page.evaluate(()=>{device.controllers.left.connected=false});
+ await page.waitForFunction(()=>!Array.from(device.activeSession.inputSources).some(s=>s.handedness==='left'));
  await panel(0);await check(/住宅/);
+ await page.evaluate(()=>{device.controllers.left.connected=true});
+ await page.waitForFunction(()=>Array.from(device.activeSession.inputSources).some(s=>s.handedness==='left'));
  await panel(1);await check(/旋转建筑/);
  await point(-21,27.5);await press('right','a-button');await check(/移开|重叠/);
  await press('right','b-button');await check(/建造/);
@@ -195,6 +230,16 @@ export async function checkOrders(page,path,snap){
  assert.equal(restored.stock[1],191);assert.equal(restored.stock[3],110);
  assert.equal(restored.sites.find(s=>s.kind==='gate').locked,false);
  assert.deepEqual(restored.sites.filter(s=>s.kind==='palisade').map(s=>s.span),[2.5,2.5,2.5]);
+ await page.goto(path,{timeout:20000});
+ // No resources should be spent when the palette refuses an unaffordable house.
+ initial.stock[1]=12;
+ await page.evaluate(data=>localStorage.setItem('river-crown.town.2',JSON.stringify(data)),initial);
+ await page.goto(town,{timeout:20000});await start('#visitVR');
+ await holdLeft();await point(-22.6,27.65);await press();
+ await aimLeft(-.400,-.196,-.648);await press();
+ assert.match(await palette(),/不足，还差 18/);
+ assert.doesNotMatch(await line(),/旋转建筑/);
+ await end();assert.equal((await save()).stock[1],12);
  await page.goto(path,{timeout:20000});
  // Isolate the next scenario in this fresh test context.
  await page.evaluate(()=>localStorage.removeItem('river-crown.town.2'));

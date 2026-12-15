@@ -47,6 +47,23 @@ export class TableOrders {
  get party(){return this.sim.units.filter(u=>!u.shelter&&this.selected.has(u.id))}
  get aiming(){return !!(this.mode||this.project)}
  get building(){return this.project}
+ get quickBuild(){
+   return !!this.selected.size&&!this.aiming&&this.section==='main'&&!this.w.focus&&
+     !this.spectator&&!this.ended&&!this.paused?.()&&
+     this.sim.units.some(u=>this.selected.has(u.id)&&!u.shelter&&builder(u.role))
+ }
+ buildOptions(){
+   return buildings.filter(k=>!this.sim.buildingBlocker(k)).map(kind=>{
+     const b=catalogue[kind];
+     return {kind,title:b.title,cost:cost(b.cost),missing:this.sim.short(b.cost)}
+   })
+ }
+ chooseBuilding(k:Kind){
+   if(this.ended||this.spectator||this.paused?.()||this.aiming||!this.party.some(u=>builder(u.role)))return;
+   const why=this.sim.buildingBlocker(k)||this.sim.short(catalogue[k].cost);
+   if(why){this.note(why);return}
+   this.reset();this.project=k;this.until=0
+ }
  get groundOnly(){return !!this.project&&this.project!=='gate'||this.mode==='move'||this.mode==='advance'||this.mode==='patrol'}
  get mapHint(){
    if(this.ended||this.paused?.()||performance.now()<this.until)return this.hint();
@@ -267,11 +284,7 @@ export class TableOrders {
      add('返回',back);
      for(const k of buildings){
        const b=catalogue[k],reason=sim.buildingBlocker(k);
-       add(b.title,()=>{
-         const why=sim.buildingBlocker(k)||sim.short(b.cost);
-         if(why){this.note(why);return}
-         this.reset();this.project=k;this.until=0
-       },reason||cost(b.cost))
+       add(b.title,()=>this.chooseBuilding(k),reason||cost(b.cost))
      }
      return choices
    }

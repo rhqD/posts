@@ -68,13 +68,17 @@ export function model(k:string,v=0,pack?:Pack){
  }
  return cache.get(id)!.clone()
 }
-function portraits(renderer:T.WebGLRenderer,pack?:Pack){
+function portraits(renderer:T.WebGLRenderer,pack?:Pack,buildingsOnlyAt?:number){
  const result:Record<string,string>={},scene=new T.Scene(),cam=new T.OrthographicCamera(-1,1,1,-1,.01,120);
  const people=new Crowd(scene);
  const sun=new T.DirectionalLight(0xffedce,2.94);sun.position.set(-4,7,5);scene.add(sun,new T.HemisphereLight(0xfff7ef,0xceccca,1.94));
  renderer.setSize(192,192,false);renderer.setClearColor(0x000000,0);
- for(const k of [...Object.keys(catalogue),...allRoles.filter(r=>belongs(r,pack?.id)),'tree','berry','rock','gold','deer','sheep','fish']){
-  for(let level=1;level<=(k in catalogue?maxAge:k in roles?1+rankNames(k as Role).length:1);level++){
+ // The VR practice scene only needs one set of building thumbnails.
+ const kinds=Object.keys(catalogue);
+ if(!buildingsOnlyAt)kinds.push(...allRoles.filter(r=>belongs(r,pack?.id)),'tree','berry','rock','gold','deer','sheep','fish');
+ for(const k of kinds){
+  const last=buildingsOnlyAt??(k in catalogue?maxAge:k in roles?1+rankNames(k as Role).length:1);
+  for(let level=buildingsOnlyAt??1;level<=last;level++){
    const ship=k in roles&&vessel(k as Role),unit=k in roles&&!ship;
    let scale=1,focus=new T.Vector3(),g:T.Group|undefined;
    if(unit){
@@ -92,7 +96,7 @@ function portraits(renderer:T.WebGLRenderer,pack?:Pack){
    cam.left=cam.bottom=-scale;cam.right=cam.top=scale;
    cam.position.set(unit?wheeled(k as Role)?-.98:-.46:.57,unit?wheeled(k as Role)?.44:.062:.57,1).normalize().multiplyScalar(25).add(focus);cam.lookAt(focus);cam.updateProjectionMatrix();
    renderer.render(scene,cam);
-   result[level===1?k:k+level]=renderer.domElement.toDataURL('image/png');if(g)scene.remove(g)
+   result[buildingsOnlyAt||level===1?k:k+level]=renderer.domElement.toDataURL('image/png');if(g)scene.remove(g)
   }
  }
  people.dispose();return result
@@ -148,7 +152,7 @@ export class Valley{
  constructor(sim:Settlement,public duel?:Duel,classic=true,tableOnly=false){
   this.sim=sim;if(tableOnly)this.quality=0;
   if(duel)this.flights=new Flights(this.scene,duel);
-  this.art=tableOnly?{}:portraits(this.renderer,sim.pack);this.crowd=new Crowd(this.scene);const {scene,sun,renderer}=this;
+  this.art=portraits(this.renderer,sim.pack,tableOnly?sim.age:undefined);this.crowd=new Crowd(this.scene);const {scene,sun,renderer}=this;
   renderer.shadowMap.type=T.PCFShadowMap;scene.background=new T.Color(0xc5d2d9);scene.fog=new T.Fog(0xbfcace,44,124);
   scene.add(new T.HemisphereLight(0xc8deff,0xa48a73,1.53),sun,sun.target);
   sun.shadow.bias=-.00024;sun.shadow.normalBias=.031;sun.shadow.radius=2;

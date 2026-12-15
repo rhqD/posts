@@ -335,11 +335,13 @@ export class Table {
      // Drawing the sky first updates the tracked matrices for both eyes.
      r.autoClear=true;r.render(this.stage,eye);
      this.updateView(frame?r.xr.getCamera().cameras:undefined,scale);
-     if(frame)this.pointer.update(frame,t,this.command);
+     if(frame)this.pointer.update(frame,t,this.command,this.sky.position);
      w.frame(t,dt,alpha,this.viewport);
      this.chart.draw(t,this.mapInverse,!frame||this.panel.root.visible);
      r.autoClear=false;r.render(this.board,eye);
-     if(frame)r.render(this.pointer.overlay,eye)
+     // Keep the handheld models in front of terrain while retaining depth
+     // between their moving parts and the aiming lines.
+     if(frame){r.clearDepth();r.render(this.pointer.overlay,eye)}
    }finally{r.autoClear=clear}
  }
  private updateView(eyes:T.Camera[]|undefined,scale:number){
