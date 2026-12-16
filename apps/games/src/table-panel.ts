@@ -58,7 +58,7 @@ export class TablePanel{
      this.menu=this.orders.menu();this.nextUpdate=t+140
    }
    const {name,stock,choices}=this.menu;
-   const signature=[name,stock,hint,this.angle,hover,...choices.map(a=>a.title+a.info)].join('|');
+   const signature=[name,stock,hint,this.angle,hover,...choices.map(a=>a.title+a.info+(a.outcome||''))].join('|');
    if(signature===this.signature)return;
    this.signature=signature;
    const c=this.c;
@@ -70,14 +70,15 @@ export class TablePanel{
    c.fillStyle='#142f35';c.fillRect(10,10,1320,85);
    print(name,32,49,37,'#ffdf99',470);
    print(stock,530,48,31,'#e7d9bb',778);
-   print(hint,32,86,30,'#aff0d1',1276);
-   choices.forEach(({title,info},i)=>{
+   print(choices[hover]?.outcome||hint,32,86,30,'#aff0d1',1276);
+   choices.forEach(({title,info,outcome},i)=>{
      if(!title)return;
      const x=left+i%4*cell+4,y=top+Math.floor(i/4)*row+4,hot=hover===i;
      c.fillStyle=hot?'#ffda92':i===0?'#614324':'#173943';c.fillRect(x,y,cell-8,row-8);
      c.lineWidth=hot?5:2;c.strokeStyle=hot?'#ffeac0':i===0?'#d7ab61':'#4d7377';c.strokeRect(x,y,cell-8,row-8);
-     print(title,x+158,y+(info?43:64),38,hot?'#282018':'#fff2d3',292,true);
-     if(info)print(info,x+158,y+80,28,hot?'#483420':'#eaca89',289,true)
+     print(title,x+158,y+(outcome?31:info?43:64),outcome?30:38,hot?'#282018':'#fff2d3',292,true);
+     if(outcome)print(outcome,x+158,y+60,24,hot?'#153723':'#b7e7da',294,true);
+     if(info)print(info,x+158,y+(outcome?89:80),outcome?23:28,hot?'#483420':'#eaca89',289,true)
    });
    print(this.orders.spectator?'右扳机 查看　 A 定位　 长按 B 退出　 按右摇杆收起　 X 归位　 Y '+this.angle+'°':'右扳机 点选 / 框选　 左扳机 追加　 A 下令　 B 取消 / 长按退出　 按右摇杆收起　 X 归位　 Y '+this.angle+'°',670,367,31,'#f4d39c',1280,true);
    this.tex.needsUpdate=true

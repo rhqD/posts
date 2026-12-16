@@ -40,7 +40,8 @@ export const smithFamilies=['foot','horse','ranged'] as const;
 const titles={foot:'步兵',horse:'骑兵',ranged:'远程步兵'};
 for(const family of smithFamilies){
  for(const stat of ['Attack','Armor']){
-   const attack=stat==='Attack',name=titles[family],line=name+(attack?'攻击':'防护');
+   const attack=stat==='Attack',name=titles[family]+((globalThis as any).__rcEnglish?' ':'');
+   const line=name+(attack?'攻击':'防护');
    const tiers=[1,2,3].map((i):Entry=>[
      line+' '+['','Ⅰ','Ⅱ','Ⅲ'][i],
      name+(attack?'攻击 +1':'近防、远防各 +1')+' · 累计 +'+i,

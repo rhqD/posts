@@ -171,7 +171,10 @@ try{
  console.log('hover',await page.textContent('#cursorInfo'));
  assert.match(await page.innerText('#cursorInfo'),/右键攻击/);
  assert(await page.locator('#world').evaluate(e=>getComputedStyle(e).cursor.includes('svg')));
+ await mouse.click(530,460,{button:'right'});
+ assert(await page.isVisible('#marker'),'ground commands keep their feedback');
  await mouse.click(...point,{button:'right'});
+ assert(await page.isHidden('#marker'),'targeting a unit clears even a previous ground marker');
  const battle=await save('river-crown.duel.1');
  assert(battle.units.some(u=>u.command===target.id));
  await key('v');await mouse.move(...point);await page.waitForTimeout(340);

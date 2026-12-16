@@ -49,7 +49,8 @@ try{
  await click('[data-book=train]');await wait(950);await snap('landStable');
  assert.equal(await page.locator('[data-cmd=train]').count(),4);
  await click('[data-cmd=train][data-kind=courser]');
- await click('[data-cmd=units]');await click('[data-unit=knight]');await click('[data-book=study]');
+ assert.match(await txt('[data-study=knight] .outcome'),/攻击.*生命/);
+ await click('[data-study=knight]');
  let save=await read();
  let lab=save.sites.find(s=>s.kind==='stable'&&!s.enemy);
  assert.equal(lab.upgrade.role,'knight');assert.deepEqual(lab.line,['knight','courser']);

@@ -186,3 +186,18 @@ const {Settlement,Duel,bank,channels,gridWidth,water,maximum,roles,reach,power,a
  assert(!duel.red.units.includes(rider));assert(sim.units.includes(ship));
  console.log('Naval combat and passenger cleanup passed')
 }
+{
+ const sim=new Settlement(),workers=sim.units.slice(0,3);
+ const x=-82,z=191,ship=sim.spawn('transport',x+2,z);
+ assert(water(ship.x,ship.z));
+ const passenger=sim.units[3];passenger.shelter=ship.id;
+ const p=sim.placement('dock',x,z,0);
+ assert.equal(p.reason,'');
+ const dock=sim.build('dock',x,z,0,workers);
+ assert(dock&&ship.exitRoute?.length);
+ for(let i=0;i<100&&ship.exitRoute;i++){sim.tick(.05);assert(water(ship.x,ship.z))}
+ assert(!ship.exitRoute);
+ assert(Math.abs(ship.x-x)>dock.w/2||Math.abs(ship.z-z)>dock.d/2);
+ assert.equal(passenger.shelter,ship.id);
+ console.log('Dock placement clears a friendly transport by water and keeps passengers aboard')
+}

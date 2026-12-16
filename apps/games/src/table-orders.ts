@@ -4,13 +4,13 @@ import {snap} from './plots';
 import {shieldHint,slopeHint} from './civilizations';
 import {catalogue,resources,roster,isSource,canGather,label,dist,slots} from './settlement';
 import type {Kind,Site,Source,Person,Point,Settlement,Mode} from './settlement';
-import {available,builder,civilian,vessel,primary,nextTier,roleTitle,roles} from './roster';
+import {available,builder,civilian,vessel,primary,nextTier,roleTitle,roles,effect} from './roster';
 import {health,shieldLine,downhill,altitude} from './duel';
-import {ages,discovery,upgradePlan} from './progression';
+import {ages,discovery,upgradePlan,benefit,unlocks} from './progression';
 import {branches,isSchool,byId} from './technology';
 import type {Entity,Valley} from './valley';
 
-export type Choice={title:string,info:string,run:()=>void};
+export type Choice={title:string,info:string,outcome?:string,run:()=>void};
 export type Target={point:Point,entity?:Entity};
 const cost=(c:readonly number[])=>c.map((n,i)=>n?['食','木','金','石'][i]+n:'').filter(Boolean).join(' ');
 const title=(e:Entity)=>('role'in e?roleTitle(e.role,e.rank||0):label(e));
@@ -263,7 +263,7 @@ export class TableOrders {
  }
  private actions(group:Person[],s?:Site){
    const sim=this.sim,choices:Choice[]=[];
-   const add=(title:string,run:Choice['run'],info='')=>choices.push({title,info,run});
+   const add=(title:string,run:Choice['run'],info='',outcome='')=>choices.push({title,info,outcome,run});
    const back=()=>{this.reset();this.until=0};
    if(this.ended){add('返回网页',this.leave);return choices}
    if(this.paused?.()){add('继续',this.pause!);add('退出 VR',this.leave);return choices}
@@ -293,11 +293,11 @@ export class TableOrders {
        add('返回',back);
        if(isSchool(s.kind))for(const line of branches.get(s.kind)||[]){
          const t=line.find(t=>!sim.learned.has(t.id));if(!t)continue;
-         add(t.title,()=>{if(controls(sim).startTopic(s,t.id))this.reset()},sim.topicBlocker(t,s)||cost(t.cost))
+         add(t.title,()=>{if(controls(sim).startTopic(s,t.id))this.reset()},sim.topicBlocker(t,s)||cost(t.cost)+' · '+t.time+' 秒',t.effect)
        }
        for(const r of available(s.kind,sim.age,sim.civilization)){
          const p=nextTier(r,sim.rank(r));if(!p||primary(r))continue;
-         add(p.title,()=>{if(controls(sim).study(s,r))this.reset()},sim.studyBlocker(s,r)||cost(p.cost))
+         add(p.title,()=>{if(controls(sim).study(s,r))this.reset()},sim.studyBlocker(s,r)||cost(p.cost)+' · '+p.time+' 秒',effect(r,sim.rank(r)+1))
        }
        if(choices.length===1)add('研究已完成',back);
        return choices
@@ -323,7 +323,7 @@ export class TableOrders {
          add(t.toGate?'取消改建':'取消研究',()=>controls(sim).cancelUpgrade(s),t.topic?byId.get(t.topic)?.title:'退款')
        }else{
          const plan=upgradePlan(s);
-         if(plan)add((s.kind==='hall'?'进入':'研究')+discovery(s.kind as Kind,s.level+1),()=>controls(sim).startUpgrade(s),cost(plan.cost)+' · '+plan.time+' 秒');
+         if(plan)add((s.kind==='hall'?'进入':'研究')+discovery(s.kind as Kind,s.level+1),()=>controls(sim).startUpgrade(s),cost(plan.cost)+' · '+plan.time+' 秒',s.kind==='hall'?unlocks[s.level+1]:benefit(s.kind,s.level+1));
          if(isSchool(s.kind)||list.some(r=>!primary(r)&&nextTier(r,sim.rank(r))))add('科技与进阶',()=>{this.section='tech';this.page=0})
        }
        if(s.queue)add('撤回训练',()=>controls(sim).undoTraining(s));
@@ -359,7 +359,7 @@ export class TableOrders {
    const match=this.spectator
    if(match){
      const player=match.players[this.observed]
-     const choices=match.players.map((p,i)=>({
+     const choices:Choice[]=match.players.map((p,i)=>({
        title:(i+1)+' '+match.seats[i].name,
        info:match.lost.has(i)?'已出局':'队伍 '+p.team+' · '+p.units.length+' 人',
        run:()=>{this.observed=i;this.locate(p.capital!)}

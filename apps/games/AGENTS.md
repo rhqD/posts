@@ -70,6 +70,8 @@ npm run preview
 - 海岛从两座主岛和三座中立岛分别标记陆地连通区域。`geography.ts` 的海滩坐标用于道路、资源留白与电脑集结，必须保留以兼容 `tide-isles-1` 存档。不要给陆地网格开水上通道。`island-ai.ts` 通过常规船坞、运输船和乘客指令跨海。旧档里的 `voyage` 仅用于把公共渡船乘客放回出发岸。修改后跑 `tests/maps.mjs`、`tests/harbor.mjs`、`tests/match.mjs` 和 `tests/maps-browser.mjs`。
 - `Paths.reset` 计算不含建筑的自然通路，资源耗尽时从空出的地块向外扩展。`Paths.buildings` 在此基础上叠加双方城防。保留 `tests/settlement.mjs` 的默认地图绕林、林缘伐木与斜角测试，`tests/commands-browser.mjs` 会从小地图实际派一名村民绕过主城西侧树林。
 - 从树林拖到另一片树林时，`fitWoodlines` 沿拖动方向投影树格和已有己方墙段，合并相接的占地，只在空隙里生成新段。林缘墙段的 `span` 是沿墙方向的世界长度，`w` 和 `d` 为旋转后的包围尺寸。旧墙缺少 `span` 时按标准长度处理。预览、施工、模型、城门施工、通行和存档都要保留实际段长。单击放置仍用标准段。回归时从树内拖到树内，用双方寻路验证封闭，检查反向重拖、欠费、取消和砍树后开路。
+- 建筑和农田的预览只检查敌方占位。确认建造时，`Settlement.departures` 在写入建筑网格前规划让行，使用 `Match.friendly` 区分已生效的盟约和待确认的邀请。临时路线 `exitRoute` 先于原任务执行，保留在存档中。城墙和门沿用原有规则。
+- 训练卡与图鉴的 Shift 点击共用 `recruit`。联机用一条 `recruit` 指令的 `append` 标识批量，按执行时的空位、人口和库存逐个扣费。科技卡片效果来自 `technology.ts`、`progression.ts` 和 `roster.ts`。回归见 `tests/settlement.mjs`、`tests/match.mjs`、`tests/commands-browser.mjs`、`tests/research-browser.mjs`。
 - 木墙和石墙的 `progress === 0` 表示已扣费的规划，预留建筑位置，允许单位通过。第一步施工才更新寻路。
 - 城门是独立建筑。村民只能在己方已完工、未在研究的木墙或石墙上建门。预览和施工沿用墙段的中心、朝向和占地。到达工地的路线验证成功后，城门工地以新 ID 接替原墙。`gateBase` 保存原墙 ID、种类和耐久上限，原墙记录随存档保留。即使进度为零，工地也要挡路。撤销时恢复原墙、保留损伤并退回建门材料。完工后按比例结转损伤，清除 `gateBase` 并更新寻路。城门缺失 `locked` 时默认仅允许友方通过。
 - 兼容旧存档中已付费的独立城门规划和 `upgrade.toGate` 改建任务。读档时保留进度，改建任务不参与全城研究去重。

@@ -15,7 +15,7 @@ export function buildPort(side:Settlement,hall:Site,worker:Person){
  for(const dz of [9,-9,14,-14,20,-20,26,-26,32,-32]){
    for(let dx=-30;dx<=30;dx++){
      const x=p.x+dx,z=p.z+dz
-     if(!side.placement('dock',x,z,0).reason&&side.build('dock',x,z,0,[worker]))return
+     if(side.vacant('dock',x,z)&&side.build('dock',x,z,0,[worker]))return
    }
  }
 }

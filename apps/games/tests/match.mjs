@@ -107,3 +107,35 @@ for(const map of ['grand','highland','islands','forest']){
  }
  console.log('FFA replay with bots OK')
 }
+
+// Everyone simulates the same exits, regardless of their local enemy colours.
+{
+ const {Match,RemoteOrders,controls,footprint,tile,covers}=await load('grand')
+ const clients=[0,1,2].map(i=>new Match(seats.slice(0,4),i))
+ for(const m of clients){
+   const [a,b,c]=m.players,{x,z}=a.capital,p={x:x-1,z:z+7}
+   a.stock=[500,500,500,500]
+   const guest=b.units[0],team=c.units[0]
+   Object.assign(guest,p);Object.assign(team,p)
+   assert.match(a.placement('house',p.x,p.z,0).reason,/敌方/)
+   m.apply(0,{op:'alliance',target:1,key:'offer'})
+   assert.match(a.placement('house',p.x,p.z,0).reason,/敌方/)
+   m.apply(1,{op:'alliance',target:0,key:'accept'})
+   assert.equal(a.placement('house',p.x,p.z,0).reason,'')
+   m.apply(0,{op:'build',key:'house',p,ids:[a.units[0].id]})
+   const site=a.buildings.find(s=>s.kind==='house')
+   assert(site&&guest.exitRoute?.length&&team.exitRoute?.length)
+   run(m,50)
+   for(const u of [guest,team])assert(!covers(footprint(site),tile(u.x),tile(u.z)))
+ }
+ const out=[],a=clients[0].blue
+ new RemoteOrders(clients[0],c=>{out.push(c);return true})
+ controls(a).recruit(a.capital,'worker',true)
+ assert.equal(out.length,1)
+ for(const m of clients){
+   m.apply(0,out[0])
+   assert.equal(m.players[0].capital.queue,4)
+   assert.equal(m.checksum(),clients[0].checksum())
+ }
+ console.log('Allied and team construction, pending pact, single batch command and peer checksums OK')
+}

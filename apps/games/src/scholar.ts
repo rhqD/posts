@@ -16,8 +16,17 @@ const marks:Record<string,string>={
  防护:'M4 7 16 3l12 4v8q-1 10-12 14Q5 25 4 15ZM16 4v24M5 13h22',
  攻击:'M3 14h26l-6 5h-4l-1 5h6v3H8v-3h6l-1-5Q6 19 3 14ZM10 14V9h13v5M16 3v3M8 5l2 2m14-2-2 2'
 };
+const badges:Record<string,string>={
+ masonry:marks.建筑,works:marks.营造,watch:marks.城防,aim:marks.远程,siege:marks.攻城,
+ haul:marks.运输,crop:marks.农耕,logging:marks.林业,gold:marks.金矿,stone:marks.石矿,
+ loom:marks.防护,sight:marks.远程,fleet:marks.攻击,hull:marks.防护,shipwright:marks.营造,
+ fish:'M3 16Q13 3 24 15l5-5v12l-5-5Q13 29 3 16Zm6-1h1m6-5q4 6 0 12'
+};
 export function seal(t:Topic){
- return '<svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><path d="'+(marks[t.line]||marks[t.line.slice(-2)]||marks.运输)+'"/></svg>'
+ // Map stable IDs, since the display line is translated.
+ const id=t.id.replace(/\d+$/,'');
+ const path=id.endsWith('Attack')?marks.攻击:id.endsWith('Armor')?marks.防护:badges[id]||marks.运输;
+ return '<svg class="seal" viewBox="0 0 32 32" aria-hidden="true"><path d="'+path+'"/></svg>'
 }
 export function schoolTabs(current?:School){
  return '<div class="schoolTabs"><button data-book="town" class="'+(!current?'lit':'')+'">四时代总览</button>'+
@@ -48,7 +57,7 @@ export function schoolPage(sim:Settlement,k:School,id:string|undefined,focus:Sit
    const job=state==='studying'?sim.workingOn(t.id)?.upgrade:undefined;
    const text=job?status+' '+Math.round(job.elapsed/job.time*100)+'%':status;
    return '<button class="lesson '+state+(selected===t?' selected':'')+'" data-lesson="'+t.id+'" aria-pressed="'+(selected===t)+'" title="'+t.effect+'">'+
-     seal(t)+'<span><b>'+t.title.replace('远程步兵','远程')+'</b><small>'+text+'</small></span></button>'
+     seal(t)+'<span><b>'+t.title.replace('远程步兵','远程')+'</b><span class="outcome">'+t.effect+'</span><small>'+text+'</small></span></button>'
  };
  const eras=[...new Set(list.map(t=>t.age))].sort();
  const headers=eras.map(n=>'<b>'+ranks[n]+' '+ages[n]+'</b>').join('');

@@ -642,3 +642,53 @@ for(const diagonal of [false,true]){
  assert.deepEqual(reloaded.paths.blocked,town.paths.blocked)
 }
 console.log('Natural woodline detour, old routes, diagonal tree seals, felling, edge logging and delivery OK');
+
+// Builders may stand on the plan. Nobody moves on hover or rejected payment.
+// Follow an actual route even after a save in the middle of stepping aside.
+for(const kind of ['house','field']){
+ const a=new Settlement(),[worker,idle,traveller]=a.units;
+ if(kind==='field')a.add('mill',-33,14,4.8,4.8,true);
+ const point={x:-23,z:33};
+ for(const u of [worker,idle,traveller])Object.assign(u,point);
+ idle.good=1;idle.load=5;
+ assert(a.task(traveller,'move',{x:-22,z:28}));
+ const before=JSON.stringify(a.units);
+ const plan=a.placement(kind,point.x,point.z,1);
+ assert.equal(plan.reason,'');
+ assert.equal(JSON.stringify(a.units),before);
+ const wood=a.stock[1];a.stock[1]=0;
+ assert(!a.build(kind,point.x,point.z,1,[worker]));
+ assert.equal(JSON.stringify(a.units),before);
+ a.stock[1]=wood;
+ const site=a.build(kind,point.x,point.z,1,[worker]);
+ assert(site);
+ assert.equal(a.stock[1],wood-catalogue[kind].cost[1]);
+ assert(worker.exitRoute?.length&&idle.exitRoute?.length&&traveller.exitRoute?.length);
+ assert.equal(worker.job,'build');
+ a.tick(.05);
+ assert(dist(idle,point)>0&&dist(idle,point)<.3);
+ const restored=new Settlement(a.save());
+ const u=restored.units[1],job=restored.units[2];
+ until(restored,()=>!u.exitRoute&&!job.exitRoute,4);
+ assert(!covers(plan.plot,tile(u.x),tile(u.z)));
+ assert.equal(u.load,5);assert.equal(u.good,1);
+ assert.equal(job.job,'move');
+ until(restored,()=>restored.site(site.id).progress===1);
+ assert.equal(u.job,'idle');
+ assert(dist(job,{x:-22,z:28})<.6);
+ if(kind==='field')assert.equal(restored.units[0].job,'collect')
+}
+{
+ const a=new Settlement(),b=a.sites[0],fee=a.fee('worker')[0];
+ a.stock[0]=fee*7;
+ assert(a.recruit(b,'worker',true));assert.equal(b.queue,4,'population cap');
+ a.add('house',-23,33,4.1,3.6,true);
+ assert(a.recruit(b,'worker',true));assert.equal(b.queue,5,'slot cap');
+ assert(!a.recruit(b,'worker',true));assert.equal(a.stock[0],fee*2);
+ for(let i=0;i<5;i++)a.undoTraining(b);
+ assert.equal(a.stock[0],fee*7);
+ a.stock[0]=fee*2+1;assert(a.recruit(b,'worker',true));
+ assert.equal(b.queue,2);assert.equal(a.stock[0],1);
+ a.undoTraining(b);assert.equal(b.queue,1);assert.equal(a.stock[0],fee+1)
+}
+console.log('Footprint evacuation, field work, saved orders and capped training batches OK');

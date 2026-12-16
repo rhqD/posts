@@ -87,6 +87,7 @@ export class Match extends Duel{
    this.relations=seats.map((a,i)=>seats.map((b,j)=>i===j?'self':a.team===b.team?'team':'enemy'))
    root.paths.configure(seats.map(s=>s.team))
    for(const [i,p] of sides.entries()){
+     p.friendlyTo=other=>this.friendly(i,other.owner!)
      p.pack=savedPack(seats[i].civilization);p.players=sides;p.owner=i;p.team=seats[i].team;p.enemy=i!==me
      p.rival=undefined;p.nextId=(i+1)*1000000;p.treeLayout=root.treeLayout
      spawnTown(p,points[i])
@@ -196,7 +197,7 @@ export class Match extends Duel{
    if(project&&idle.length&&!workers.some(u=>u.target===project.id))s.orders([idle.shift()!],project,project)
    if(!project&&kind&&builder&&!s.short(catalogue[kind].cost)){
      outer:for(let i=-12;i<=12;i+=2)for(let j=11;j>=-10;j-=2)
-       if(!s.placement(kind,h.x+i,h.z+j,0).reason&&s.build(kind,h.x+i,h.z+j,0,[builder]))break outer
+       if(s.vacant(kind,h.x+i,h.z+j)&&s.build(kind,h.x+i,h.z+j,0,[builder]))break outer
    }
    if(overseas){
      const port=s.buildings.find(b=>b.kind==='dock')
@@ -275,7 +276,7 @@ export class Match extends Duel{
      case 'cancelUpgrade':s.cancelUpgrade(b);break
      case 'startTopic':if(byId.has(key))s.startTopic(b,key);break
      case 'study':if(has(roles,key))s.study(b,key as Role);break
-     case 'recruit':if(has(roles,key))s.recruit(b,key as Role);break
+     case 'recruit':if(has(roles,key))s.recruit(b,key as Role,append);break
      case 'undoTraining':s.undoTraining(b);break
      case 'trade':s.trade(b,rot,append);break
    }
@@ -340,7 +341,7 @@ export class RemoteOrders{
  cancel(b:Site){return this.send({op:'cancel',target:b.id})}
  release(b:Site){return this.send({op:'release',target:b.id})}
  undoTraining(b:Site){return this.send({op:'undoTraining',target:b.id})}
- recruit(b:Site,key:Role){return this.send({op:'recruit',key,target:b.id})}
+ recruit(b:Site,key:Role,batch=false){return this.send({op:'recruit',key,target:b.id,append:batch})}
  study(b:Site,key:Role){return this.send({op:'study',key,target:b.id})}
  startTopic(b:Site,key:string){return this.send({op:'startTopic',key,target:b.id})}
  trade(b:Site,n:number,append:boolean){return this.send({op:'trade',target:b.id,n,append})}

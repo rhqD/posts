@@ -154,7 +154,7 @@ export class Duel{
    for(let r=5;r<=18;r++){
      for(let j=-r;j<=r;j++)for(const [dx,dz] of [[r,j],[j,-r],[-r,j],[j,r]]){
        const x=east.x+dx,z=east.z+dz;
-       if(x<7||a.placement(k,x,z,0).reason)continue;
+       if(x<7||!a.vacant(k,x,z))continue;
        if(a.build(k,x,z,0,[worker]))return;
      }
    }
@@ -337,7 +337,7 @@ export class Duel{
    }
    for(const u of allies){
      const spec=roles[u.role];
-     if(civilian(u.role)||u.role==='cantor'||hasFallen(u)||u.job==='enter'||u.boarding)continue;
+     if(u.exitRoute?.length||civilian(u.role)||u.role==='cantor'||hasFallen(u)||u.job==='enter'||u.boarding)continue;
      if(u.role==='healer'){
        if(side.time-(u.strike??-1)<1)continue;
        const patient=allies.filter(v=>v!==u&&!wheeled(v.role)&&!vessel(v.role)&&v.damage&&!hasFallen(v)&&dist(u,v)<=spec.reach)
