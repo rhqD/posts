@@ -10,7 +10,7 @@ export function createGame(room,me,{watching=false}={}){
   const mod={exports:{}}
   load(mod,{search:'?map='+room.map,hash:'#online'})
   const rules=mod.exports
-  const match=new rules.Match(room.seats,watching?0:me)
+  const match=new rules.Match(room.seats,watching?0:me,room.seed)
   if(watching)match.revealForSpectator()
   return perspective(rules,match,watching?0:me,watching)
 }

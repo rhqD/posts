@@ -6,7 +6,7 @@ import {Match,colors,Seat,Cmd,RemoteOrders} from './match'
 
 declare const RULESET:string
 type Player=Seat & {online:boolean,ready:boolean,resigned:boolean}
-type State={started:boolean,code:string,map:string,seats:Player[],watching:boolean,watchers:number,watchCode?:string}
+type State={started:boolean,round?:number,seed?:number,code:string,map:string,seats:Player[],watching:boolean,watchers:number,watchCode?:string}
 type Batch=[number,[number,Cmd][]]
 const maps:Record<string,string>={grand:'长河群山 · 16×16',highland:'苍原长川 · 32×32',forest:'黑森林 · 32×32',islands:'海岛 · 32×32'}
 const elem=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
@@ -26,6 +26,10 @@ export class RoomLink{
  private me=-1
  private viewer=false
  private retired=false
+ private chatId=0
+ private mounted=false
+ syncing=false
+ get rematch(){return this.state.round!==undefined}
  private ended=false
  private armed=false
  private delay=700
@@ -105,7 +109,9 @@ export class RoomLink{
  private post(msg:{type:string,[key:string]:unknown}){
    if(this.viewer&&msg.type!=='watch')return false
    if(this.ended||this.socket?.readyState!==1)return false
-   this.socket.send(JSON.stringify(msg));return true
+   const hello=msg.type==='join'||msg.type==='watch'
+   this.socket.send(JSON.stringify({...msg,round:this.state?.round,...(hello&&{series:true,chatAfter:this.chatId})}))
+   return true
  }
  private message(text:string){
    this.status.textContent=text
@@ -152,6 +158,7 @@ export class RoomLink{
      }
      if(m.type==='welcome'){
        if(!!m.state.watching!==this.viewer){this.fail('观战身份不符');return}
+       if(this.match&&this.state.round!==m.state.round){this.reenter();return}
        this.state=m.state;this.me=m.you;this.code=m.state.code;this.token=m.token||''
        this.pending=m.through;this.delay=700;accepted=true
        if(!this.viewer)sessionStorage.setItem(slotKey(this.code),this.token)
@@ -164,33 +171,86 @@ export class RoomLink{
        this.through=this.pending;this.armed=true
        const resuming=!!this.match
        this.update()
-       if(resuming&&!this.viewer)this.post({type:'loaded'})
+       if(resuming&&!this.viewer)this.post({type:this.match!.winner?'ended':'loaded'})
        return
      }
      if(m.type==='room'){
+       if(this.match&&m.round!==this.state.round){this.reenter();return}
        this.me=m.you;this.state=m;this.update();return
      }
      if(m.type==='hint')this.message(m.text)
-     if(m.type==='say'&&!this.viewer)this.comms.receive(m.who,this.state.seats[m.who]?.name||'',m.text)
+     if(m.type==='say'&&(!m.id||m.id>this.chatId)){
+       this.chatId=m.id??this.chatId
+       this.comms.receive(m.who,m.name??this.state.seats[m.who]?.name??'',m.text)
+     }
    }
+ }
+ private reenter(){
+   // Leave the old WebGL loop, input handlers, camera and simulation together.
+   // The invitation hash and tab-local seat token survive a document reload.
+   this.ended=true
+   this.socket?.close()
+   location.reload()
+ }
+ private mount(){
+   if(this.mounted)return
+   this.mounted=true
+   this.onStart(this)
+   this.root.remove()
+   this.teamList()
+   this.message(this.viewer?'':'等待所有玩家进入战场…')
+ }
+ private advance(){
+   const m=this.match!,n=Math.floor(m.frame/2)+1
+   if(!(m.frame%2)){
+     for(const [id,c] of this.rows.get(n)||[])m.apply(id,c)
+     this.rows.delete(n)
+   }
+   m.tick(.05)
+ }
+ private syncViewer(){
+   if(this.syncing)return
+   this.syncing=true
+   this.message('正在同步观战进度…')
+   elem('splash').hidden=false
+   // Rebuild only simulation state up to the released spectator turn. Never
+   // render history or start the renderer/audio while the backlog is draining.
+   const pump=()=>{
+     if(this.ended)return
+     if(!this.armed){this.syncing=false;return}
+     try{
+       const until=performance.now()+12
+       while(this.offset>0&&!this.match!.winner){
+         this.advance()
+         if(performance.now()>=until){setTimeout(pump,0);return}
+       }
+       this.syncing=false
+       this.mount()
+       this.message('')
+     }catch(e){console.error(e);this.fail('战场载入失败，请刷新页面')}
+   }
+   pump()
  }
  private update(){
    const s=this.state
    if(s.started){
-     if(this.match){this.teamList();return}
+     if(this.match){
+       if(this.viewer&&!this.mounted)this.syncViewer()
+       else this.teamList()
+       return
+     }
      if(s.map!==battlefield){this.ended=true;location.replace(url(s.map,this.code,this.viewer));return}
      try{
-       this.match=new Match(s.seats,this.viewer?0:this.me)
+       this.match=new Match(s.seats,this.viewer?0:this.me,s.seed)
        if(this.viewer)this.match.revealForSpectator()
        new RemoteOrders(this.match,c=>this.command(c))
-       this.onStart(this)
-       this.root.remove()
-       this.teamList()
-       this.message(this.viewer?'正在同步观战进度…':'等待所有玩家进入战场…')
+       if(this.viewer&&this.offset>0)this.syncViewer()
+       else this.mount()
      }catch(e){console.error(e);this.fail('战场载入失败，请刷新页面');return}
      if(!this.viewer)this.post({type:'loaded'})
      return
    }
+   if(this.match){this.reenter();return}
    const host=this.me===0
    this.root.querySelector('.waiting')?.remove()
    const typing=document.activeElement===this.comms.input
@@ -211,6 +271,12 @@ export class RoomLink{
      const invite=new URL(url(s.map,this.code),location.href).href
      try{await navigator.clipboard.writeText(invite);this.message('邀请链接已复制')}
      catch{this.message(invite)}
+   }
+   if(this.rematch){
+     const rule=document.createElement('p')
+     rule.className='roomRule'
+     rule.textContent='第 '+(s.round!+1)+' 局 · 出生点随机分配，观众可查看最近 25 条聊天。'
+     elem('roomSeats').before(rule)
    }
    const map=elem<HTMLSelectElement>('roomMap')
    for(const [id,label] of Object.entries(maps))map.add(new Option(label,id))
@@ -248,7 +314,7 @@ export class RoomLink{
      elem('roomSeats').append(row)
    }
    if(this.viewer){
-     this.room.append(link('退出观战',base))
+     this.room.append(this.comms.log,link('退出观战',base))
      return
    }
    const go=button(host?'开始对战':s.seats[this.me]?.ready?'取消准备':'准备就绪',()=>this.post({type:host?'start':'ready'}))
@@ -274,7 +340,8 @@ export class RoomLink{
  resign(){this.post({type:'cmd',c:{op:'resign'}})}
  step(before:()=>void,elapsed:number,credit:number){
    const m=this.match!
-   if(this.ended||m.winner)return 0
+   if(this.ended||m.winner||this.syncing)return 0
+   if(this.viewer&&this.armed&&this.offset>16){this.syncViewer();return 0}
    if(this.through===0)return 0
    if(this.armed&&this.banner.textContent){
      if(this.offset<20)this.message('')
@@ -287,12 +354,7 @@ export class RoomLink{
    const catchUp=this.viewer?12:3
    while(this.offset>0&&(time>=.05||this.offset>catchUp)&&performance.now()-start<14&&!m.winner){
      before()
-     const n=Math.floor(m.frame/2)+1
-     if(!(m.frame%2)){
-       for(const [id,c] of this.rows.get(n)||[])m.apply(id,c)
-       this.rows.delete(n)
-     }
-     m.tick(.05)
+     this.advance()
      if(!this.viewer&&m.winner)this.post({type:"ended"})
      if(!this.viewer&&m.frame%100===0&&this.offset<30)this.post({type:'check',at:m.frame/2,hash:m.checksum()})
      if(m.frame%20===0)this.teamList()

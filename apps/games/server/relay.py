@@ -136,7 +136,7 @@ def admit(hello):
             check_load("join" if code else "create")
             if capacity()["slots"] >= PLAYER_SLOTS:
                 raise Busy("players", "玩家席位暂满，请 30 秒后重试。你仍然可以体验单机模式。")
-        room = ROOMS.get(code) if code else Room(hello["version"])
+        room = ROOMS.get(code) if code else Room(hello["version"], series=hello.get("series") is True)
     if not room:
         raise ValueError("房间不存在或已结束")
     return room, room.join(hello)
@@ -145,6 +145,7 @@ def admit(hello):
 class Peer:
     ws = None
     batched = False
+    chat_id = 0
 
     def post(self, msg):
         if self.ws:
@@ -186,13 +187,23 @@ def new_code(exclude=None):
 
 
 class Room:
-    def __init__(self, version):
+    def __init__(self, version, series=False):
         self.code = new_code()
         self.watch_code = new_code(self.code)
         self.watchers = set()
         self.version = version
         self.map = MAPS[0]
         self.seats = []
+        # Older clients cannot reset a match or use a shared random seed.
+        self.series = series
+        self.round = self.chat_id = 0
+        self.seed = None
+        self.chat = deque(maxlen=25)
+        self.reset_game()
+        ROOMS[self.code] = self
+
+    def reset_game(self):
+        self.return_at = None
         self.started = False
         self.first = self.changed = monotonic()
         self.turn = self.bytes = 0
@@ -207,7 +218,15 @@ class Room:
         self.hashes = {}
         self.fail = ""
         self.completed = set()
-        ROOMS[self.code] = self
+        for seat in self.seats:
+            seat.resigned_at = None
+            seat.ready = seat.bot
+            seat.loaded = False
+            seat.pending.clear()
+            if not seat.ws:
+                seat.away = self.changed
+        # Previous public messages are now all visible in the lobby.
+        self.chat = deque(((0, msg) for _, msg in self.chat), maxlen=25)
 
     def cast(self, msg):
         for p in [*self.seats, *self.watchers]:
@@ -224,6 +243,10 @@ class Room:
         info = dict(type="room", code=self.watch_code if observer else self.code,
                     watching=observer, watchers=len(self.watchers), map=self.map,
                     started=self.started, seats=[p.info(cutoff) for p in self.seats])
+        if self.series:
+            info["round"] = self.round
+            if self.started:
+                info["seed"] = self.seed
         if not observer and self.seats[0] is peer:
             info["watchCode"] = self.watch_code
         return info
@@ -235,6 +258,16 @@ class Room:
             for viewer in self.watchers:
                 viewer.post(dict(self.info(viewer), you=-1))
 
+    def send_chat(self, peer, flush=False):
+        # Deliver public speech only when its turn is visible to this peer.
+        cutoff = self.through(peer) if peer in self.watchers and not flush else None
+        for at, msg in self.chat:
+            if cutoff is not None and at > cutoff:
+                break
+            if msg["id"] > peer.chat_id:
+                peer.post(msg)
+                peer.chat_id = msg["id"]
+
     def publish(self, frame, batched, first):
         # A resignation also changes room metadata. Release it only after
         # the corresponding turn has been queued for this group.
@@ -242,6 +275,8 @@ class Room:
         for viewer in self.watchers:
             if viewer.batched == batched:
                 viewer.post(frame)
+                if viewer.chat_id < self.chat_id:
+                    self.send_chat(viewer)
                 if update:
                     viewer.post(dict(self.info(viewer), you=-1))
 
@@ -332,11 +367,21 @@ class Room:
         i = self.seats.index(p)
         if self.fail or self.finished:
             return
+        if self.series and msg.get("round") != self.round:
+            return  # A command that crossed a round boundary cannot affect a new game.
         if typ == "say":
             text = label(msg.get("text"), 100)
             if text:
+                packet = dict(type="say", who=i, text=text)
+                if self.series:
+                    self.chat_id += 1
+                    packet.update(id=self.chat_id, name=p.name)
+                    self.chat.append((self.turn+1 if self.started else 0, packet))
+                    if not self.started:
+                        for viewer in self.watchers:
+                            self.send_chat(viewer)
                 for seat in self.seats:
-                    seat.post(dict(type="say", who=i, text=text))
+                    seat.post(packet)
             return
         if self.started:
             if typ == "loaded":
@@ -408,6 +453,12 @@ class Room:
                 # Keep the host, guests, readiness and invitation intact.
                 p.post(reason.packet("hint"))
                 return
+            if self.series:
+                self.round += 1
+                seed = secrets.randbits(32)
+                while seed == self.seed:
+                    seed = secrets.randbits(32)
+                self.seed = seed
             self.started = True
             self.first = monotonic()
             self.announce()
@@ -416,16 +467,26 @@ class Room:
             return
         self.update()
 
-    def finish(self):
+    def finish(self, now):
         self.finished = True
-        if not self.watchers or not self.delayed:
-            self.flush_batch()
+        if self.watchers and self.delayed:
+            return
+        self.flush_batch()
+        if not self.series:
             self.retire()
+        elif self.return_at is None:
+            for viewer in self.watchers:
+                self.send_chat(viewer, flush=True)
+            # Allow players and delayed spectators to see the result first.
+            self.return_at = now + 5
+        elif now >= self.return_at:
+            self.reset_game()
+            self.announce()
 
     def advance(self, now):
         self.release_watch(now)
         if self.finished:
-            self.finish()
+            self.finish(now)
             return
         humans = [p for p in self.seats if not p.bot]
         live = [p for p in humans if p.ws]
@@ -448,9 +509,9 @@ class Room:
             return
         if not live:
             return
-        if all(self.seats.index(p) in self.completed or
-               (not p.ws and now-p.away > GRACE) for p in humans):
-            self.finish()
+        if self.completed and all(self.seats.index(p) in self.completed or
+               (not p.ws and (self.series or now-p.away > GRACE)) for p in humans):
+            self.finish(now)
             return
         if not self.turn and now-self.first < 45 and not all(p.loaded and p.ws for p in humans):
             return
@@ -538,6 +599,8 @@ async def client(ws):
         seat.outbox = asyncio.Queue(160)
         through = room.through(seat)
         start = hello.get("after", 0)
+        if room.series and hello.get("round") != room.round:
+            start = 0
         if type(start) is not int or not 0 <= start <= through:
             start = 0
         # Freeze the replay boundary before yielding. Live bundles are queued
@@ -550,6 +613,10 @@ async def client(ws):
             head.update(watchDelayMs=int(WATCH_DELAY * 1000), watchBatch=WATCH_BATCH if seat.batched else 1)
         replay = room.replay(start, through)
         room.announce()
+        if room.series:
+            seen = hello.get("chatAfter", 0)
+            seat.chat_id = seen if type(seen) is int and 0 <= seen <= room.chat_id else 0
+            room.send_chat(seat, flush=room.return_at is not None)
         await ws.send(pack(head))
         while rows := list(islice(replay, 32)):
             batch = b'{"type":"replay","rows":[' + b','.join(rows) + b']}'

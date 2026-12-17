@@ -8,8 +8,21 @@ async function load(name){
 const seats=Array.from({length:8},(_,i)=>({name:'p'+i,team:i%2+1,bot:false}))
 const run=(d,n)=>{for(let i=0;i<n;i++)d.tick(.05)}
 for(const map of ['grand','highland','islands','forest']){
- const {Match,RemoteOrders,controls,index}=await load(map)
- const a=new Match(seats,0),b=new Match(seats,7)
+ const {Match,RemoteOrders,controls,index,starts}=await load(map)
+ const camps=new Set(),banks=new Set()
+ for(let i=0;i<128;i++){
+   const seed=Math.imul(i+1,2654435761)>>>0
+   const points=starts(seats,seed),duel=starts(seats.slice(0,2),seed)
+   camps.add(JSON.stringify(duel[0]));banks.add(Math.sign(duel[0].x))
+   assert(duel[0].x*duel[1].x<0)
+   assert.deepEqual(starts(seats,seed),points)
+   points.forEach((p,j)=>{
+     assert(p.x*points[j%2].x>0)
+     for(const other of points.slice(0,j))assert(Math.hypot(p.x-other.x,p.z-other.z)>=48)
+   })
+ }
+ assert(camps.size>100&&banks.size===2)
+ const a=new Match(seats,0,37188984),b=new Match(seats,7,37188984)
  assert.equal(a.checksum(),b.checksum())
  assert.equal(a.players.length,8)
  assert(a.visible(a.players[2].capital))

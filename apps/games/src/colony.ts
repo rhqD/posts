@@ -1195,9 +1195,15 @@ export function colony(session?:RoomLink){
    el('gamesHome').textContent='离开并返回主菜单'
    el('newTown').textContent='投降'
    el('newTown').onclick=()=>{if(confirm('放弃自己的主城和部队？队友仍可继续。')){session.resign();prefs.close()}}
-   el('again').textContent='返回联机大厅';el('again').onclick=()=>{location.hash='online';location.reload()}
+   if(session.rematch){
+     el('again').textContent='即将自动返回原房间…'
+     el<HTMLButtonElement>('again').disabled=true
+   }else{
+     el('again').textContent='返回联机大厅';el('again').onclick=()=>{location.hash='online';location.reload()}
+   }
    el('returnTown').textContent='返回主菜单';el('returnTown').onclick=()=>location.href='./'
    const head=document.querySelector<HTMLElement>('.sub')!
+   session.comms.attach(net,()=>v.keys.clear())
    if(watching){
      el('newTown').hidden=true
      el('modeLink').textContent='观战 · 队伍 N'
@@ -1205,7 +1211,6 @@ export function colony(session?:RoomLink){
      el('gamesHome').textContent='退出观战'
      observer=spectator(net,v)
    }else{
-     session.comms.attach(net,()=>v.keys.clear())
      if(!sim.pack)head.firstChild!.textContent='领主 '+(session.seat+1)+' '
      head.style.color=colors[session.seat]
    }
@@ -1240,7 +1245,7 @@ export function colony(session?:RoomLink){
      }
      landmarks();
      table=new Table(land,places,{
-       pause,paused:()=>paused,comms:watching?undefined:session?.comms,
+       pause,paused:()=>paused,comms:session?.comms,
        before(){
          session?.comms.close();prev=0;v.keys.clear();land.hover=undefined;mouse=null;dropPointer();cancel();
          landmarks();table!.go(0,true);save()
@@ -1257,6 +1262,7 @@ export function colony(session?:RoomLink){
    const frozen=stopped();audio.pause(frozen);
    if(session){
      debt=session.step(()=>land.beforeStep(),elapsed,debt)
+     if(session.syncing)return
    }else if(!frozen){
      debt+=elapsed*rate;autosave+=elapsed;
      while(debt>=.05){land.beforeStep();if(duel)duel.tick(.05);else sim.tick(.05);debt-=.05}

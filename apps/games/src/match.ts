@@ -4,7 +4,7 @@ import {Duel,Target,cell,span} from './duel'
 import {byId} from './technology'
 import {civilian} from './roster'
 import {huge,boundary,islands} from './scale'
-import {bank,setCamps} from './map'
+import {bank,random,setCamps} from './map'
 import {coast} from './geography'
 import {isWall} from './walls'
 import {buildPort,trainTransport,expedition} from './island-ai'
@@ -23,8 +23,16 @@ const ids=(units:Person[])=>units.map(u=>u.id)
 
 // Cluster allies on one bank. Each start gets the same clear area, sheep,
 // berry patches, mineral deposits and wood. Opponents alternate banks.
-function starts(seats:Seat[]){
- const groups=[...new Set(seats.map(p=>p.team))].map(t=>seats.map((s,i)=>s.team===t?i:-1).filter(i=>i>=0))
+export function starts(seats:Seat[],seed?:number){
+ const roll=seed===undefined?undefined:random(seed)
+ function shuffle<T>(items:T[]){
+   if(roll)for(let i=items.length-1;i>0;i--){
+     const j=Math.floor(roll()*(i+1))
+     ;[items[i],items[j]]=[items[j],items[i]]
+   }
+   return items
+ }
+ const groups=shuffle([...new Set(seats.map(p=>p.team))]).map(t=>shuffle(seats.map((s,i)=>s.team===t?i:-1).filter(i=>i>=0)))
    .sort((a,b)=>b.length-a.length)
  const banks:number[][]=[[],[]]
  for(const group of groups)for(const id of group){
@@ -33,9 +41,15 @@ function starts(seats:Seat[]){
    ;(ally||banks[first]).push(id)
  }
  const points:Point[]=[]
- for(const [k,bankIds] of banks.entries())bankIds.forEach((id,i)=>{
+ // Draw from four lanes even for a duel. Opposing teams share a depth
+ // band but have independently shuffled lanes and land offsets.
+ const depth=(huge?205:105)+(roll?Math.round((roll()-.5)*(huge?64:34)):0)
+ for(const [k,bankIds] of shuffle(banks).entries()){
+  const lanes=shuffle([-1.5,-.5,.5,1.5])
+  bankIds.forEach((id,i)=>{
    const sign=k?1:-1
-   const x=sign*(huge?205:105),z=sign*(i-(bankIds.length-1)/2)*(huge?110:76)
+   const x=sign*(depth+(roll?Math.round((roll()-.5)*(huge?32:18)):0))
+   const z=sign*(roll?lanes[i]*(huge?110:76)+Math.round((roll()-.5)*(huge?36:20)):(i-(bankIds.length-1)/2)*(huge?110:76))
    // Avoid water, cliffs and steep building plots near the hall.
    for(let r=0;r<=60;r+=4)for(let a=-r;a<=r;a+=4)for(let b=-r;b<=r;b+=4){
      if(Math.max(Math.abs(a),Math.abs(b))!==r)continue
@@ -47,7 +61,8 @@ function starts(seats:Seat[]){
      if(ok){points[id]=p;return}
    }
    throw Error('此地图没有足够的出生点')
- })
+  })
+ }
  return points
 }
 function spawnTown(side:Settlement,p:Point){
@@ -76,10 +91,10 @@ export class Match extends Duel{
  private fog=new Map<number,Fog>()
  frame=0
  winningTeam=0
- constructor(readonly seats:Seat[],readonly me:number){
-   const root=new Settlement()
-   const points=starts(seats)
+ constructor(readonly seats:Seat[],readonly me:number,seed?:number){
+   const points=starts(seats,seed)
    setCamps(points)
+   const root=new Settlement()
    root.resetStarts(points)
    const sides=seats.map((_,i)=>i?new Settlement(undefined,root):root)
    super(sides[me],undefined,false,true)

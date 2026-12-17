@@ -42,7 +42,7 @@ npm run preview
 
 ## 联机聊天和外交
 
-`src/comms.ts` 管大厅与战场的聊天、盟约面板和 VR 操作。`src/match.ts` 在锁步指令中处理双方关系，`src/duel.ts` 在伤害结算时复核。聊天只发给玩家，不能作为游戏指令。详见[联机运维](联机运维.md)。修改后执行 `node tests/diplomacy.mjs`、服务端测试、`npm run test:online`、`npm run test:mcp` 和 `npm run test:quest -- --orders`。
+`src/comms.ts` 管大厅与战场的聊天、盟约面板和 VR 操作。`src/match.ts` 在锁步指令中处理双方关系，`src/duel.ts` 在伤害结算时复核。玩家和观众可以阅读公开聊天，观众只读。聊天内容不能作为游戏指令。房间可连续开局，浏览器和 MCP 共享同一局号、出生种子和延迟观战进度。详见[联机运维](联机运维.md)。修改后执行 `node tests/diplomacy.mjs`、服务端测试、`npm run test:online`、`npm run test:mcp` 和 `npm run test:quest -- --orders`。
 
 ## 势力扩展
 

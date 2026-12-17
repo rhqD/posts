@@ -125,6 +125,86 @@ class RoomTests(unittest.TestCase):
         self.room.receive(self.people[4], dict(type="check", at=50, hash="124"))
         self.assertTrue(self.room.fail)
 
+    def test_series(self):
+        r = self.room
+        r.series = True
+        p, guest = self.people[:2]
+        r.seats = [p, guest, relay.Seat("CPU", 1, True)]
+        r.map = "islands"
+        keys = r.code, r.watch_code, p.key, guest.key
+        def send(peer, typ, **data):
+            r.receive(peer, dict(type=typ, round=r.round, **data))
+
+        viewer = r.join(dict(version=r.version, type="watch", batch=True, code=r.watch_code))
+        viewer.ws = object()
+        viewer.outbox = asyncio.Queue()
+        send(p, "say", text="lobby")
+        self.assertEqual(viewer.outbox.get_nowait()["text"], "lobby")
+        send(viewer, "say", text="spoof")
+        self.assertEqual(r.chat_id, 1)
+        self.assertNotIn("seed", r.info(p))
+        send(guest, "ready")
+        send(p, "start")
+        seed = r.info(p)["seed"]
+        self.assertEqual(seed, r.info(viewer)["seed"])
+        self.assertEqual(r.round, 1)
+        send(p, "loaded")
+        send(guest, "loaded")
+        send(guest, "say", text="battle", who=0)
+        send(guest, "cmd", c=dict(op="resign"))
+        now = monotonic()
+        r.advance(now)
+        send(p, "ended")
+        send(guest, "ended")
+        r.advance(now + .1)
+        self.assertFalse(r.return_at)
+        r.advance(now + 2.1)
+        self.assertTrue(r.started)
+        rows = []
+        while not viewer.outbox.empty():
+            rows.append(viewer.outbox.get_nowait())
+        final = [m for m in rows if isinstance(m, dict) and m["type"] == "say"]
+        self.assertEqual([(m["who"], m["name"], m["text"]) for m in final], [(1, guest.name, "battle")])
+        self.assertLess(next(i for i, m in enumerate(rows) if isinstance(m, bytes)), rows.index(final[0]))
+        r.advance(now + 8)
+        self.assertIs(relay.ROOMS[r.code], r)
+        self.assertEqual((r.code, r.watch_code, p.key, guest.key), keys)
+        self.assertEqual(r.map, "islands")
+        self.assertEqual([s.ready for s in r.seats], [False, False, True])
+        self.assertFalse(any(s.loaded or s.resigned or s.pending for s in r.seats))
+        self.assertFalse(r.started or r.finished or r.log or r.hashes or r.archive or r.completed or
+                         r.delayed or r.batch or r.bytes or r.turn or r.visible)
+        send(p, "start")
+        self.assertFalse(r.started)
+        send(guest, "ready")
+        send(p, "start")
+        self.assertNotEqual(seed, r.seed)
+        self.assertEqual(r.round, 2)
+        r.receive(guest, dict(type="loaded", round=1))
+        self.assertFalse(guest.loaded)
+        send(guest, "loaded")
+        send(p, "loaded")
+        r.receive(p, dict(type="cmd", c=dict(op="resign"), round=1))
+        r.receive(p, dict(type="ended", round=1))
+        r.advance(now + 9)
+        self.assertEqual(r.turn, 1)
+        self.assertFalse(r.completed or p.resigned or r.log)
+        self.assertEqual(r.through(viewer), 0)
+
+    def test_series_history(self):
+        r = self.room
+        r.series = True
+        for i in range(30):
+            r.receive(self.people[0], dict(type="say", text=str(i), round=0))
+        self.assertEqual(len(r.chat), 25)
+        peer = r.join(dict(version=r.version, type="watch", code=r.watch_code))
+        peer.ws = object()
+        peer.outbox = asyncio.Queue()
+        r.send_chat(peer)
+        r.send_chat(peer)
+        self.assertEqual(peer.outbox.qsize(), 25)
+        self.assertEqual(peer.outbox.get_nowait()["text"], "5")
+
     def test_read_only_spectators(self):
         r = self.room
         hello = dict(type="watch", version=r.version, code=r.watch_code)

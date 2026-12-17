@@ -46,6 +46,21 @@ export class Room{
   #effect
   #chat=[]
   #messageId=0
+  #lastResult
+  constructor(onReset=()=>{}){this.onReset=onReset}
+  #adopt(state,me){
+    if(this.#game&&(!state.started||state.round!==this.#state.round)){
+      const m=this.#game.match
+      this.#lastResult=m.winner?{round:this.#state.round,winningTeam:m.winningTeam,seconds:m.frame/20}:undefined
+      this.#game=undefined
+      this.#echo=this.#effect=undefined
+      this.#turn=this.#head=this.#echoTurn=0
+      this.#log=[]
+      this.onReset()
+    }
+    this.#state=state
+    this.#me=me
+  }
 
   async open(name,code='',watching=false,civilization){
     this.watching=watching
@@ -74,7 +89,7 @@ export class Room{
     ws.on('close',status=>{
       if(this.#socket!==ws)return
       this.#online=false
-      if(this.#game?.match.winner){this.#online=true;return}
+      if(this.#game?.match.winner&&this.#state.round===undefined){this.#online=true;return}
       if(!(this.watching?this.#state:this.#token)||[4001,4003,4008].includes(status)){
         this.close(this.#token?'席位已失效、被移除或请求过快':'无法连接游戏服')
         return
@@ -98,7 +113,8 @@ export class Room{
   #send(msg){
     if(this.watching&&msg.type!=='watch')throw Error('观战模式只读')
     if(this.#socket?.readyState!==WebSocket.OPEN)throw Error('游戏服未连接')
-    this.#socket.send(JSON.stringify(msg))
+    const hello=msg.type==='watch'||msg.type==='join'
+    this.#socket.send(JSON.stringify({...msg,round:this.#state?.round,...(hello&&{series:true,chatAfter:this.#messageId})}))
   }
   #receive(m){
     if(globalThis.__rcEnglish&&m.text&&['hint','error','retired'].includes(m.type))
@@ -119,7 +135,9 @@ export class Room{
       return
     }
     if(m.type==='say'){
-      this.#chat.push({id:++this.#messageId,seat:m.who+1,name:this.#state.seats[m.who]?.name,text:m.text})
+      if(m.id&&m.id<=this.#messageId)return
+      this.#messageId=m.id??this.#messageId+1
+      this.#chat.push({id:this.#messageId,seat:m.who+1,name:m.name??this.#state.seats[m.who]?.name,text:m.text})
       if(this.#chat.length>25)this.#chat.shift()
       if(m.who!==this.#me)this.#game?.chat(m.who+1,this.#messageId)
       this.#events.emit('update')
@@ -128,15 +146,14 @@ export class Room{
     if(m.type==='welcome'){
       if(!!m.state.watching!==this.watching)throw Error('观战身份不符')
       this.#token=m.token??''
-      this.#state=m.state
+      this.#adopt(m.state,m.you)
       this.code=m.state.code
-      this.#me=m.you
       this.#head=m.through
       this.#log=[]
       return
     }
     if(m.type==='replay'){this.#log.push(...m.rows);return}
-    if(m.type==='room'){this.#state=m;this.#me=m.you}
+    if(m.type==='room')this.#adopt(m,m.you)
     else if(m.type!=='caught')return
     const loading=this.#state.started&&!this.#game
     if(loading)this.#game=createGame(this.#state,this.#me,{watching:this.watching})
@@ -148,7 +165,7 @@ export class Room{
       this.#online=true
       this.#retryUntil=0
     }
-    if(!this.watching&&(loading||this.#game&&m.type==='caught'))this.#send({type:'loaded'})
+    if(!this.watching&&(loading||this.#game&&m.type==='caught'))this.#send({type:this.#game.match.winner?'ended':'loaded'})
     this.#events.emit('update')
   }
   #advance(turn,actions,replay=false){
@@ -164,6 +181,7 @@ export class Room{
     }
     match.tick(.05)
     match.tick(.05)
+    if(replay&&this.watching)return
     if(turn%10===0||match.winner){
       this.#game.sample()
       if(!replay)this.#events.emit('sample')
@@ -219,7 +237,8 @@ export class Room{
     const winner=this.#game?.match.winningTeam
     const watchLink=code=>origin+'/play.html?map='+s.map+'#online-watch='+code
     return {code:this.code,map:s.map,me:this.watching?null:this.#me+1,host:this.#me===0,
-      watching:this.watching,watchers:s.watchers??0,
+      watching:this.watching,watchers:s.watchers??0,round:s.round,
+      ...(!s.started&&this.#lastResult?{lastResult:this.#lastResult}:{}),
       ...(this.watching?{watchedSeat:this.#game?.watchedSeat}:s.watchCode?{watchCode:s.watchCode,watchInvite:watchLink(s.watchCode)}:{}),
       phase:this.closed?'disconnected':!this.#online?'reconnecting':winner?'finished':s.started?'playing':'lobby',
       ...(this.closed?{error:this.#error}:{}),

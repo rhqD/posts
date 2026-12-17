@@ -76,8 +76,9 @@ export class TableOrders {
  }
  get ended(){return !!this.w.duel?.winner}
  enter(){
-   if(this.spectator||this.previousTell)return;
+   if(this.previousTell)return;
    if(this.comms)this.comms.onHeadset=text=>{this.note(text);this.until=performance.now()+5000};
+   if(this.spectator)return;
    const tell=this.previousTell=this.sim.tell;
    this.sim.tell=text=>{tell(text);this.note(text.replace('按 G 集结军队','请集结军队'))};
    this.reset();this.until=0
@@ -232,6 +233,7 @@ export class TableOrders {
    const e=target?.entity;
    if(this.spectator){
      if(this.ended)return '队伍 '+this.spectator.winningTeam+' 获胜 · 长按 B 返回网页'
+     if(performance.now()<this.until)return this.feedback;
      return e?title(e)+(e.owner===undefined?'':' · 领主 '+(e.owner+1)+' · 生命 '+health(e)):'点击领主切换数据并定位主城 · 所有队伍可见'
    }
    if(this.ended)return (this.w.duel!.winner==='blue'?'胜利 · 敌方主城已陷落':'战败 · 主城失守')+'　长按 B 返回网页';
@@ -275,7 +277,7 @@ export class TableOrders {
      add('返回',back);
      if(this.section==='talk'){
        for(const message of ['你好！','收到','稍等一下','请求支援','一起进攻','打得好！']){
-         add(message,()=>{back();this.comms!.quickChat(message)},'所有玩家可见')
+         add(message,()=>{back();this.comms!.quickChat(message)},'玩家和观众可见')
        }
      }else choices.push(...this.comms.pactChoices());
      return choices
@@ -343,7 +345,7 @@ export class TableOrders {
      if(group.some(u=>!vessel(u.role)))add('驻军',()=>{this.mode='enter';this.until=0})
    }
    if(this.comms){
-     add('快捷聊天',()=>{this.section='talk';this.page=0},'所有玩家可见');
+     add('快捷聊天',()=>{this.section='talk';this.page=0},'玩家和观众可见');
      add('盟友',()=>{this.section='pacts';this.page=0},'双方同意后停战')
    }
    add('全选村民',()=>this.group(sim.active.filter(u=>u.role==='worker')));
@@ -371,7 +373,7 @@ export class TableOrders {
    if(this.w.focus?.removed){this.w.focus=undefined;this.reset()}
    if(!group.length&&!this.w.focus&&(this.selected.size||this.aiming||this.section==='build'||this.section==='tech')){this.selected.clear();this.reset()}
    const s=this.w.focus;
-   const name=this.section==='talk'?'房间聊天 · 所有玩家可见':this.section==='pacts'?'盟友 · 双方同意后停战':s?this.describe(s):group.length===1?this.inspect(group[0]):group.length?'已选 '+group.length+' 个单位':this.comms?'多人对战':this.w.duel&&!this.w.duel.practice?'人机对战':'领地指令';
+   const name=this.section==='talk'?'房间聊天 · 玩家和观众可见':this.section==='pacts'?'盟友 · 双方同意后停战':s?this.describe(s):group.length===1?this.inspect(group[0]):group.length?'已选 '+group.length+' 个单位':this.comms?'多人对战':this.w.duel&&!this.w.duel.practice?'人机对战':'领地指令';
    const stock=ages[sim.age]+'   '+cost(sim.stock)+'   人口 '+sim.units.length+'/'+sim.capacity;
    let choices=this.actions(group,s);
    if(choices.length>8){

@@ -18,6 +18,7 @@ try{
  const errors=[],checks=[[],[]],observerFrames=[],batches=[]
  mkdirSync('.test',{recursive:true})
  browser=await chromium.launch({channel:'chrome',args:['--enable-gpu','--no-proxy-server','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']})
+ const gameSeeds=[[],[],[]],heads=[]
  const newPage=async i=>{
    const p=await browser.newPage({locale:i===1?'en-US':'zh-CN',viewport:{width:1280,height:810}})
    p.setDefaultTimeout(22000)
@@ -26,7 +27,14 @@ try{
    p.on('console',e=>{if(e.type()==='error')console.log('console',e.text().slice(0,160))})
    p.on('websocket',s=>{
     s.on('framesent',({payload})=>{const m=JSON.parse(String(payload));if(i===2){observerFrames.push(m.type);return}if(m.type==='check')checks[i].push([m.at,m.hash]);if(m.type==='cmd')console.log('command',i,m.c.op,m.c.target)})
-    s.on('framereceived',({payload})=>{const m=JSON.parse(String(payload));if(m.type==='error')console.log(m.text);if(i===2&&Array.isArray(m))batches.push(m.length-1)})
+    s.on('framereceived',({payload})=>{
+      const m=JSON.parse(String(payload))
+      if(m.type==='error')console.log(m.text)
+      if(i===2&&Array.isArray(m))batches.push(m.length-1)
+      if(m.type==='welcome'&&i===2)heads.push(m.through)
+      const state=m.state??m
+      if(state.started&&state.seed!==undefined)gameSeeds[i][state.round]=state.seed
+    })
    })
    await p.goto(base+'/')
    await p.click('#onlineLink')
@@ -62,7 +70,8 @@ try{
  await c.fill('#inviteCode',watchCode)
  await c.click('#watchRoom')
  await c.waitForSelector('#roomSeats>div:nth-child(2)')
- assert.equal(await c.locator('#roomStart').count(),0)
+ assert.equal(await c.locator('#roomStart,#online form').count(),0)
+ if(!live)await c.waitForFunction(()=>document.querySelector('#online .roomLog')?.textContent.includes('一起守桥吗？'))
  assert.equal(await c.locator('#roomSeats>div').count(),2)
  await a.waitForFunction(()=>document.querySelector('#watchCount').innerText.includes('1 / 8'))
  assert.match(await a.innerText('#roomSeats'),/已准备/)
@@ -124,12 +133,35 @@ try{
  }
  await a.waitForTimeout(3200)
  if(process.env.IWER_PATH)await installViewer(c,process.env.IWER_PATH)
+ await c.addInitScript(()=>{
+   // Record the very first visible battle clock, not the clock after a timeout.
+   const inspect=()=>{
+     if(document.querySelector('#spectators')&&document.querySelector('#splash')?.hidden){
+       window.initialClock=document.querySelector('#clock').textContent
+     }else requestAnimationFrame(inspect)
+   }
+   requestAnimationFrame(inspect)
+ })
  await c.goto(watchURL)
  await c.waitForSelector('#spectators')
  await c.waitForFunction(()=>document.querySelector('#clock').textContent>='00:02')
  assert.equal(await c.evaluate(()=>Object.keys(sessionStorage).some(k=>k.startsWith('river-crown.room.'))),false)
  assert.equal(await c.isVisible('#dashboard'),false)
- assert.equal(await c.locator('#chatToggle,#pactToggle,#battleTalk').count(),0)
+ await c.waitForFunction(()=>window.initialClock)
+ const clock=await c.evaluate(()=>window.initialClock.split(':').reduce((t,v)=>60*t+Number(v),0))
+ assert(clock>=Math.floor(heads.at(-1)/10)&&heads.at(-1)>0,'late join should skip historical frames')
+ console.log('first visible clock',clock,'s; delayed join turn',heads.at(-1))
+ assert.equal(await c.locator('#pactToggle,#battleTalk form,#battleTalk input').count(),0)
+ await c.click('#chatToggle')
+ if(!live){
+   await c.waitForFunction(()=>document.querySelector('#battleTalk .roomLog')?.textContent.includes('<i>ready</i>'))
+   assert.equal(await c.locator('.roomLog i').count(),0)
+   await a.keyboard.press('Enter')
+   await a.fill('#battleTalk input','第二波来了')
+   await a.press('#battleTalk input','Enter')
+   await c.waitForFunction(()=>document.querySelector('#battleTalk .roomLog').textContent.includes('第二波来了'))
+ }
+ await c.keyboard.press('Escape')
  await c.click('[data-watch-seat="2"]')
  await c.waitForSelector('[data-watch-seat="2"][aria-pressed=true]')
  await c.keyboard.press('v')
@@ -179,7 +211,25 @@ try{
  assert.match(await a.innerText('#conclusion'),/我方获胜/)
  assert.match(await b.innerText('#conclusion'),/Defeat/)
  assert.deepEqual(errors,[])
+ assert(gameSeeds.every(g=>Number.isInteger(g[1])&&g[1]===gameSeeds[0][1]))
  console.log('Room, train, move, observer lobby, late watch, reconnect, checksums and results OK')
+ if(!live){
+   await Promise.all([a,b,c].map(p=>p.waitForSelector('#online #roomSeats>div:nth-child(2)')))
+   assert.equal(a.url().split('=').at(-1),code)
+   assert.equal(c.url(),watchURL)
+   assert.equal((await a.innerText('#watchCode')).split(' ').at(-1),watchCode)
+   assert.equal(await c.locator('#roomStart,#pactToggle,#online form').count(),0)
+   assert.equal(await b.innerText('#roomStart'),'Ready')
+   await b.click('#roomStart')
+   await a.waitForFunction(()=>document.querySelector('#roomSeats').innerText.includes('已准备'))
+   await a.click('#roomStart')
+   await Promise.all([a,b,c].map(p=>p.waitForFunction(()=>!document.querySelector('#online')&&document.querySelector('#clock')?.textContent>='00:01')))
+   assert(gameSeeds.every(g=>Number.isInteger(g[2])&&g[2]===gameSeeds[0][2]&&g[2]!==g[1]))
+   await b.click('#settings');await b.click('#newTown')
+   await Promise.all([a,b,c].map(p=>p.waitForSelector('#conclusion[open]')))
+   assert.deepEqual(errors,[])
+   console.log('Same room, seats, spectator link and new seed through second settlement OK')
+ }
 }finally{
  await browser?.close()
  relay?.kill('SIGTERM');http?.close()

@@ -54,7 +54,7 @@ export class RoomComms{
    this.log.append(row)
    if(this.log.childElementCount>25)this.log.firstElementChild!.remove()
    this.log.scrollTop=this.log.scrollHeight
-   if(this.match&&(this.panel.hidden||this.log.hidden)&&i!==this.match.me){
+   if(this.match&&(this.panel.hidden||this.log.hidden)&&(this.match.spectating||i!==this.match.me)){
      this.chat.textContent='聊天 ↵ · '+ ++this.unread
      this.flash(name+'　'+text)
    }
@@ -75,7 +75,8 @@ export class RoomComms{
      b.setAttribute('aria-expanded','false')
      b.onclick=()=>{clearKeys();this.toggle(b===this.chat)}
    }
-   document.getElementById('armyPick')!.after(this.chat,this.allies)
+   document.getElementById('armyPick')!.after(this.chat)
+   if(!m.spectating)this.chat.after(this.allies)
    this.panel.id='battleTalk'
    this.panel.hidden=true
    this.alert.id='talkFlash';this.alert.hidden=true;this.alert.role='status'
@@ -84,11 +85,13 @@ export class RoomComms{
    close.onclick=()=>this.close()
    header.append(el('strong'),close)
    this.list.id='pactList'
-   this.input.placeholder='发送给所有玩家'
+   this.input.placeholder='发送给玩家和观众'
    this.input.onfocus=clearKeys
-   this.panel.append(header,this.log,this.form,this.list)
+   this.panel.append(header,this.log)
+   if(!m.spectating)this.panel.append(this.form,this.list)
    document.getElementById('hud')!.append(this.panel,this.alert)
    document.getElementById('world')!.addEventListener('pointerdown',()=>this.close())
+   if(m.spectating)return
    m.onAlliance=(i,j,action)=>{
      if(m.me!==i&&m.me!==j)return
      const other=m.seats[m.me===i?j:i].name
@@ -119,12 +122,12 @@ export class RoomComms{
    this.alert.hidden=true
    this.chat.setAttribute('aria-expanded',String(talk))
    this.allies.setAttribute('aria-expanded',String(!talk))
-   this.panel.querySelector('strong')!.textContent=talk?'房间聊天 · 所有玩家可见':'盟友 · 双方同意后停战'
+   this.panel.querySelector('strong')!.textContent=this.match?.spectating?'房间聊天 · 仅可查看':talk?'房间聊天 · 玩家和观众可见':'盟友 · 双方同意后停战'
    this.log.hidden=this.form.hidden=!talk
    this.list.hidden=talk
    if(talk){
      this.unread=0;this.chat.textContent='聊天 ↵'
-     this.input.focus()
+     if(!this.match?.spectating)this.input.focus()
      this.log.scrollTop=this.log.scrollHeight
    }else this.refresh()
  }
@@ -160,7 +163,7 @@ export class RoomComms{
  }
  refresh(){
    const m=this.match
-   if(!m)return
+   if(!m||m.spectating)return
    const states=m.seats.map((_,j)=>m.lost.has(j)?'out':m.relation(m.me,j))
    const key=states.join('/')
    if(this.signature===key)return

@@ -10,7 +10,7 @@ const common=['get_room','wait_for_room','leave_room','get_tactical','get_entiti
 const profiles={
   auto:[...common,'create_room','join_room','set_team','send_chat','read_chat','set_alliance','set_civilization','set_ready','start_game','list_actions','get_catalog',
     'find_build_sites','set_control_group','play_turn'],
-  watch:[...common,'watch_room','watch_player','get_scoreboard','get_viewport','get_minimap','zoom_camera','focus_entity']
+  watch:[...common,'read_chat','watch_room','watch_player','get_scoreboard','get_viewport','get_minimap','zoom_camera','focus_entity']
 }
 
 function schema(tool){
