@@ -1,4 +1,6 @@
 import {controls,attack,colors} from './match';
+import {cursors,type Cursor} from './cursors';
+import {targetCursor} from './cursor-intent';
 import type {RoomLink} from './room';
 import {spectator} from './spectator';
 import {Settlement,Site,Person,Kind,Role,Source,Point,names,catalogue,resources,roles,label,isSource,dist,Formation,Mode,roster,slots,trainer} from './settlement';
@@ -226,11 +228,14 @@ export function colony(session?:RoomLink){
  }
  window.addEventListener('pagehide',save);
  document.onvisibilitychange=()=>{if(document.hidden)save()};
- function attackCursor(enabled:boolean){
-   world.classList.toggle('attackTarget',enabled);
-   cursor.classList.toggle('attackTarget',enabled)
+ let currentCursor:Cursor='default',pointerMoved=false,lastHover=-1000;
+ function setCursor(next:Cursor){
+   if(next===currentCursor)return;
+   currentCursor=next;
+   world.style.cursor=cursors[next];
+   cursor.classList.toggle('attackTarget',next==='attack')
  }
- const cancel=()=>{if(down?.start)down=null;attackCursor(false);aim=undefined;active=undefined;movingCamp=undefined;rot=0;land.ghost.visible=false;cursor.hidden=true;dirty=true};
+ const cancel=()=>{if(down?.start)down=null;pointerMoved=true;setCursor('default');aim=undefined;active=undefined;movingCamp=undefined;rot=0;land.ghost.visible=false;cursor.hidden=true;dirty=true};
  function clear(){cancel();sel.clear();land.focus=undefined;v.tracking=-1}
  function focus(e:Entity,center=false){
    clear();if('kind'in e)land.focus=e;else sel.add(e.id);
@@ -740,7 +745,7 @@ export function colony(session?:RoomLink){
  }
  function pause(){if(net)return notice('联机对战中无法单人暂停');paused=!paused;el('freeze').querySelector('use')!.setAttribute('href',paused?'#play':'#pause');refresh()}
  function speed(){if(net)return;rate=rate===2?.5:rate*2;el('speed').textContent=rate+'×'}
- function menu(d:HTMLDialogElement){session?.comms.close();if(down?.start)cancel();v.keys.clear();cursor.hidden=true;d.showModal()}
+ function menu(d:HTMLDialogElement){session?.comms.close();if(down?.start)cancel();v.keys.clear();setCursor('default');cursor.hidden=true;d.showModal()}
  el('idle').onclick=idle;el('freeze').onclick=pause;el('speed').onclick=speed;
  el('settings').onclick=()=>menu(prefs);el('guide').onclick=()=>menu(help);el('resetView').onclick=()=>land.home();
  el('save').onclick=()=>{if(save()){prefs.close();notice('进度已保存')}};
@@ -806,8 +811,9 @@ export function colony(session?:RoomLink){
    if(e?.enemy&&duel){if(attack(duel,party(),e)&&!unit)ping(x,z);return}
    if(e&&'role'in e&&!e.enemy&&party().every(u=>roles[u.role].family==='support')&&controls(sim).escort(party(),e)){notice('已跟随'+unitTitle(e));return}
    if(s?.building&&s.damage&&workers().length&&!sim.stock[1])return notice('维修需要木材');
-   if(controls(sim).orders(party(),p,s,'move',append)&&!unit)ping(x,z);
-   if(paused)notice('指令已下达，继续后执行');refresh()
+   const issued=controls(sim).orders(party(),p,s,'move',append);
+   if(issued&&!unit)ping(x,z);
+   if(issued&&paused)notice('指令已下达，继续后执行');refresh()
  }
  function action(x:number,z:number,shift:boolean,touch:boolean){
    if(v.wide&&!aim){v.inspect(v.ground(x,z));return}
@@ -836,7 +842,12 @@ export function colony(session?:RoomLink){
    refresh()
  }
  const visibleSite=duel?(p:Point)=>duel.visible(p):undefined;
- let down:{x:number,z:number,dx:number,dz:number,btn:number,id:number,drag:boolean,start?:Point}|null=null;
+ type Gesture='order'|'rotate'|'pan'|'wall'|'box';
+ type BoxSample=Point & {time:number,area:number};
+ type Press={x:number,z:number,dx:number,dz:number,btn:number,id:number,device:string,gesture:Gesture,
+   drag:boolean,shift:boolean,start?:Point,time:number,peak?:BoxSample};
+ let down:Press|null=null;
+ let lastWasClick=false;
  world.oncontextmenu=e=>e.preventDefault();
  world.onwheel=e=>{
    e.preventDefault();
@@ -844,36 +855,121 @@ export function colony(session?:RoomLink){
    v.wheel(e.clientX,e.clientY,ratio)
  };
  world.onpointerdown=e=>{
+   // A fresh press by this mouse also recovers from a lost release outside the window.
+   if(down?.gesture==='box'&&down.id===e.pointerId)dropPointer();
    if(down)return;
-   world.focus();world.setPointerCapture(e.pointerId);
+   world.focus();
+   // The window listeners also handle a release after capture is transferred.
+   try{world.setPointerCapture(e.pointerId)}catch(err){
+     if(!(err instanceof DOMException&&err.name==='NotFoundError'))throw err
+   }
    const btn=e.ctrlKey?2:e.altKey?1:e.button;
    const start=btn===0&&!v.wide&&isWall(active)?snap(v.ground(e.clientX,e.clientY)):undefined;
-   down={x:e.clientX,z:e.clientY,dx:e.clientX,dz:e.clientY,btn,id:e.pointerId,drag:false,start};
-   mouse={x:e.clientX,z:e.clientY};attackCursor(false);
+   const gesture:Gesture=btn===2?(v.fixed||v.classic&&v.wide?'order':'rotate'):
+     start?'wall':watching||btn===1||e.pointerType==='touch'||active?'pan':'box';
+   down={x:e.clientX,z:e.clientY,dx:e.clientX,dz:e.clientY,btn,id:e.pointerId,device:e.pointerType,gesture,drag:false,shift:e.shiftKey,start,time:e.timeStamp};
+   lastWasClick=false;
+   mouse={x:e.clientX,z:e.clientY};cursor.hidden=true;
  };
- world.onpointermove=e=>{
-   const x=e.clientX,z=e.clientY;mouse={x,z};
+ function sampleBox(p:Press,e:PointerEvent){
+   const x=e.clientX,z=e.clientY,area=Math.abs((x-p.x)*(z-p.z));
+   if(area>=25&&area>=(p.peak?.area??0)){p.peak={x,z,area,time:e.timeStamp};p.drag=true}
+ }
+ function movePointer(e:PointerEvent){
+   const x=e.clientX,z=e.clientY;mouse={x,z};pointerMoved=true;
    const p=down;
-   if(!p||p.id!==e.pointerId||!p.drag&&Math.hypot(x-p.x,z-p.z)<5)return;
+   if(!p||p.id!==e.pointerId||p.gesture==='order')return;
+   if(p.gesture==='box'){
+     p.shift=e.shiftKey;
+     // Chrome can combine several samples, including the widest one, into a single move.
+     for(const sample of e.getCoalescedEvents?.()??[])sampleBox(p,sample);
+     sampleBox(p,e)
+   }
+   if(!p.drag&&Math.hypot(x-p.x,z-p.z)<(p.gesture==='rotate'?10:5))return;
    p.drag=true;
-   if(p.start){
+   if(p.gesture==='wall'){
      if(e.buttons&2){cancel();refresh()}
      return
    }
-   if(p.btn===2){if(v.fixed||v.classic&&v.wide)return;v.yaw+=(p.dx-x)*.007;v.angle+=(z-p.dz)*.005}
-   else if(watching||p.btn===1||e.pointerType==='touch'||active){
+   if(p.gesture==='rotate'){v.yaw+=(p.dx-x)*.007;v.angle+=(z-p.dz)*.005}
+   else if(p.gesture==='pan'){
      const d=1/v.pixels;
      v.pan((p.dx-x)*d,(p.dz-z)*d/Math.sin(v.pitch))
    }else{
      box.hidden=false;Object.assign(box.style,{left:Math.min(p.x,x)+'px',top:Math.min(p.z,z)+'px',width:Math.abs(x-p.x)+'px',height:Math.abs(z-p.z)+'px'})
    }
    p.dx=x;p.dz=z
- };
- world.onpointerleave=()=>{attackCursor(false);mouse=null;land.hover=undefined;cursor.hidden=true;land.ghost.visible=false};
- world.onpointerup=e=>{
+ }
+ const preview=new Set<number>(),appended=new Set<number>();
+ function insideBox(p:Press,x:number,z:number,ids:Set<number>){
+   const left=Math.max(0,Math.min(p.x,x)),right=Math.min(innerWidth,Math.max(p.x,x));
+   const top=Math.max(0,Math.min(p.z,z)),bottom=Math.min(innerHeight,Math.max(p.z,z));
+   for(const u of sim.units)if(!u.shelter&&land.inBox(u,left,top,right,bottom))ids.add(u.id)
+ }
+ function previewBox(p:Press){
+   // Draw rings without changing command targets or rebuilding the orders panel.
+   preview.clear();
+   insideBox(p,p.dx,p.dz,preview);
+   if(p.shift){
+     appended.clear();
+     for(const id of sel)appended.add(id);
+     for(const id of preview)appended.add(id)
+   }
+   land.boxPreview=p.shift?appended:preview;
+   const count=String(land.boxPreview.size);
+   if(box.dataset.count!==count)box.dataset.count=count
+ }
+ function dropPointer(){
+   if(down?.start)cancel();
+   down=null;box.hidden=true;delete box.dataset.count;land.boxPreview=undefined;pointerMoved=true
+ }
+ function finishBox(p:Press,e:MouseEvent){
+   if(p.gesture!=='box')return false;
+   // Capture loss itself has no reliable coordinates.
+   const lost=e.type==='lostpointercapture';
+   const x=lost?p.dx:e.clientX,z=lost?p.dz:e.clientY;
+   if(!p.drag&&Math.hypot(x-p.x,z-p.z)<5)return false;
+   // Commit in the input event even if the whole drag happened between two frames.
+   const picked=new Set<number>();
+   insideBox(p,x,z,picked);
+   // A release can jump away from the last held corner. A nonempty final box wins.
+   if(!picked.size&&p.drag&&(x!==p.dx||z!==p.dz))insideBox(p,p.dx,p.dz,picked);
+   // Keep the most recently displayed group if the last move and release
+   // both jumped to empty ground before another frame could show that resize.
+   if(!picked.size&&land.boxPreview&&preview.size){
+     for(const u of sim.units)if(!u.shelter&&preview.has(u.id))picked.add(u.id)
+   }
+   const peak=p.peak;
+   if(!picked.size&&!land.boxPreview&&peak&&e.timeStamp-p.time<=200&&e.timeStamp-peak.time<=90&&
+     Math.abs((x-p.x)*(z-p.z))<peak.area*.75)insideBox(p,peak.x,peak.z,picked);
+   dropPointer();
+   if(!(lost?p.shift:e.shiftKey))clear();
+   if(picked.size)land.focus=undefined;
+   for(const id of picked)sel.add(id);
+   refresh();
+   return true
+ }
+ window.addEventListener('pointermove',e=>{
+   const p=down;
+   // Motion can report buttons=0 before the true end point arrives. Keep the
+   // box alive until release, cancellation or loss of capture.
+   if(p&&e.pointerId===p.id&&!e.buttons&&p.gesture!=='box'){dropPointer();return}
+   if(e.target===world||p?.id===e.pointerId)movePointer(e)
+ },true);
+ // Some hosts deliver only mouseup. The first successful release clears down.
+ window.addEventListener('mouseup',e=>{
+   if(down?.device==='mouse'&&down.gesture==='box'&&e.button===0){
+     if(!finishBox(down,e))dropPointer()
+   }
+ },true);
+ world.onpointerleave=()=>{setCursor('default');mouse=null;land.hover=undefined;cursor.hidden=true;land.ghost.visible=false};
+ window.addEventListener('pointerup',e=>{
    const p=down;if(!p||p.id!==e.pointerId)return;
-   down=null;
    const x=e.clientX,z=e.clientY;
+   if(finishBox(p,e))return;
+   // A short drag may end before the browser delivers its first move.
+   if(x!==p.dx||z!==p.dz)movePointer(e);
+   down=null;box.hidden=true;pointerMoved=true;
    if(observer){
      if(!p.drag&&p.btn===0){
        if(v.wide)v.inspect(v.ground(x,z))
@@ -894,30 +990,25 @@ export function colony(session?:RoomLink){
      }
      return
    }
-   if(!box.hidden){
-      box.hidden=true;
-      if(!e.shiftKey)clear();
-      for(const u of sim.active){
-        const a=land.point(u,1);
-        if(a.visible&&(a.x-x)*(a.x-p.x)<=0&&(a.z-z)*(a.z-p.z)<=0){sel.add(u.id);land.focus=undefined}
-      }
-      refresh()
-   }else if(!p.drag){
-     if(p.btn===2)order(x,z,land.hit(x,z),e.shiftKey);
-     if(p.btn===0)action(x,z,e.shiftKey,e.pointerType==='touch')
+   if(!p.drag){
+     // Aim at the press point so a slight slip cannot redirect the order.
+     if(p.btn===2&&x>=0&&z>=0&&x<innerWidth&&z<innerHeight)order(p.x,p.z,land.hit(p.x,p.z),e.shiftKey);
+     if(p.btn===0){lastWasClick=true;action(x,z,e.shiftKey,e.pointerType==='touch')}
    }
+ },true);
+ window.addEventListener('pointercancel',e=>{if(down?.id===e.pointerId)dropPointer()},true);
+ world.onlostpointercapture=e=>{
+   if(down?.id!==e.pointerId)return;
+   if(down.gesture!=='box')dropPointer();
+   else if(!e.buttons&&down.drag)finishBox(down,e)
  };
- const dropPointer=()=>{if(down?.start)cancel();box.hidden=true;down=null};
- world.onpointercancel=dropPointer;
- world.onlostpointercapture=dropPointer;
  window.addEventListener('blur',dropPointer);
  world.ondblclick=e=>{
-    if(watching||active||aim)return;
+    if(!lastWasClick||watching||active||aim)return;
     const hit=land.hit(e.clientX,e.clientY);
     if(!hit)land.home();else if('role'in hit&&!hit.enemy){
       clear();for(const u of sim.active){
-        const p=land.point(u,1);
-        if(u.role===hit.role&&p.visible&&p.x>=0&&p.z>=0&&p.x<=innerWidth&&p.z<=innerHeight)sel.add(u.id)
+        if(u.role===hit.role&&land.inBox(u,0,0,innerWidth,innerHeight))sel.add(u.id)
       }
       refresh(true)
     }
@@ -948,6 +1039,10 @@ export function colony(session?:RoomLink){
  document.onkeydown=e=>{
    if(table?.active||table?.transitioning)return;
    if(help.open||prefs.open||treePanel.open||library.dialog.open||end.open)return;
+   if(down?.gesture==='box'){
+     down.shift=e.shiftKey;
+     if(e.code==='Escape'){dropPointer();e.preventDefault();return}
+   }
    if(session?.comms.key(e)){hud.hidden=false;v.keys.clear();return}
    if(observer){
      if(e.metaKey||e.ctrlKey)return
@@ -979,7 +1074,10 @@ export function colony(session?:RoomLink){
    if(actions[e.code]){e.preventDefault();if(!e.repeat)actions[e.code]()}
    else v.keys.add(e.code)
  };
- document.onkeyup=e=>v.keys.delete(e.code);
+ document.onkeyup=e=>{
+   if(down?.gesture==='box')down.shift=e.shiftKey;
+   v.keys.delete(e.code)
+ };
  window.addEventListener('resize',()=>{if(!table?.transitioning)land.resize()});
  const progressBars=new Map<number,HTMLElement>();
  const bars=new Map<number,HTMLElement>();
@@ -1016,14 +1114,17 @@ export function colony(session?:RoomLink){
      popup(s,d,s.progress<1?3.1:4.8)
    }
  }
- function hover(){
+ function hover():Cursor{
    const stroke=down?.drag?down.start:undefined;
-   attackCursor(false);
-   if(v.wide||!mouse||down&&!stroke||prefs.open||help.open||treePanel.open||library.dialog.open||end.open){
-     land.hover=undefined;land.ghost.visible=false;cursor.hidden=true;return
+   if(v.wide||!mouse||prefs.open||help.open||treePanel.open||library.dialog.open||end.open){
+     land.hover=undefined;land.ghost.visible=false;cursor.hidden=true;return 'default'
+   }
+   if(down&&!stroke){
+     land.hover=undefined;land.ghost.visible=false;cursor.hidden=true;
+     return !down.drag?currentCursor:down.gesture==='box'?'box':'pan'
    }
    const {x,z}=mouse;
-   cursor.style.left=Math.max(3,x>innerWidth-272?x-263:x+19)+'px';
+   cursor.style.left=Math.max(3,x>innerWidth-272?x-263:x+30)+'px';
    cursor.style.top=Math.max(3,z<92?z+20:z-82)+'px';
    if(active){
      const position=v.ground(x,z);
@@ -1033,42 +1134,49 @@ export function colony(session?:RoomLink){
        const count=plan.sites.length;
        cursor.textContent=(count?catalogue[active].title+' × '+count+' · '+textCost(plan.cost):'')+
          (plan.reason?(count?' · 跳过 '+(plan.points.length-count)+' 段，':'')+plan.reason:plan.fitted?' · 贴合林缘':'');
-       cursor.style.color=plan.reason?'#ffb090':'#b9e7b6';return
+       cursor.style.color=plan.reason?'#ffb090':'#b9e7b6';return count?'build':'blocked'
      }
      const plan=land.placement(active,position,rot,active==='gate'?land.hit(x,z):undefined,movingCamp);
      const {plot,reason}=plan;
      land.hover=undefined;land.preview(active,plan);cursor.hidden=false;
      const size=plan.wall?'已对齐'+label(plan.wall):(plot.right-plot.left+1)+'×'+(plot.bottom-plot.top+1)+' 格';
      cursor.textContent=reason||catalogue[active].title+' · '+size+' · '+textCost(movingCamp?sim.campCost:catalogue[active].cost);
-     cursor.style.color=reason?'#ffb090':'#b9e7b6'
+     cursor.style.color=reason?'#ffb090':'#b9e7b6';return reason?'blocked':'build'
    }else{
      const o=land.hover=land.hit(x,z);cursor.hidden=!o;cursor.style.color='#ffe3ae';
      if(watching){
        if(o)cursor.textContent=ownerName(o)+title(o)+' · '+('role'in o||o.building?health(o)+' 生命':'剩余 '+o.amount)
-       return
+       return o?'inspect':'default'
      }
-     if(aim){cursor.hidden=false;cursor.textContent=commands[aim]+(aim==='enter'?' · 点击己方主城、哨站或城堡':' · 选择目的地');return}
-     if(o&&'role'in o&&o.role==='transport'&&!o.enemy){cursor.textContent='运输船 · '+caption(o)+' · 右击登船';return}
+     const group=sel.size?party():[];
+     const reason=o?.enemy&&duel?duel.attackBlocker(group,o):undefined;
+     const intent=targetCursor(sim,group,o,aim,land.focus,reason!=='');
+     if(aim){cursor.hidden=false;cursor.textContent=commands[aim]+(aim==='enter'?' · 点击己方主城、哨站或城堡':' · 选择目的地');return intent}
+     if(intent==='rally'){
+       if(o)cursor.textContent='右键设置集结点 · '+ownerName(o)+title(o);
+       return intent
+     }
      if(o?.enemy&&duel){
-       const reason=land.focus&&roster(land.focus.kind)?'右键设置集结点':duel.attackBlocker(party(),o);
-       if(!reason)attackCursor(true);
        cursor.textContent=(reason||'右键攻击')+' · '+ownerName(o)+title(o)+' · '+health(o)+' 生命'+
          ('role'in o?' · 近防 '+armor(duel.sideFor(o),o.role,false)+' 远防 '+armor(duel.sideFor(o),o.role,true):'');
        if(!reason&&sim.traits.highGround&&'role'in o&&!vessel(o.role)){
          cursor.textContent+=' · 地势 '+(altitude(o)/100).toFixed(2);
-         if(party().some(u=>downhill(sim,u,o)))cursor.textContent+=' · 居高临下 +'+sim.traits.highGround.power
+         if(group.some(u=>downhill(sim,u,o)))cursor.textContent+=' · 居高临下 +'+sim.traits.highGround.power
        }
-       cursor.style.color=duel.ally(o)?'#a4efc1':'#ffb5a2';return
+       cursor.style.color=duel.ally(o)?'#a4efc1':'#ffb5a2';return intent
      }
-     if(o&&'kind'in o&&o.kind==='fish'){cursor.textContent='鱼群 · 剩余 '+o.amount+' 食物 · 渔船可捕捞';return}
-     if(!o&&sim.traits.highGround&&party().some(u=>roles[u.role].family==='ranged')){
+     if(o&&'kind'in o&&o.kind==='fish'){cursor.textContent='鱼群 · 剩余 '+o.amount+' 食物 · 渔船可捕捞';return intent}
+     if(!o&&sim.traits.highGround&&group.some(u=>roles[u.role].family==='ranged')){
        const p=v.ground(x,z);
        if(!duel||duel.visible(p)){cursor.hidden=false;cursor.textContent='地势 '+(altitude(p)/100).toFixed(2)}
      }
      if(o)cursor.textContent=title(o)+('kind'in o?' · '+(planned(o)?'已规划，可通行':o.building&&o.progress<1?Math.floor(o.progress*100)+'%':o.kind in resources?o.amount+' '+names[resources[o.kind as Source].good]:buildingInfo(o))+
-       (workers().length&&o.building&&o.damage?' · 右键维修，每 1 木材恢复 '+(sim.learned.has('works2')?18:12)+' 耐久':
-          party().some(u=>u.role==='merchant')&&['market','hall'].includes(o.kind)?' · 右键指定商路':
-          workers().length&&(o.progress<1||isSource(o))?' · 右键'+instr(o):''):' · '+caption(o))
+       (intent==='repair'?' · 右键维修，每 1 木材恢复 '+(sim.learned.has('works2')?18:12)+' 耐久':
+        intent==='blocked'?' · 维修需要木材':
+        intent==='trade'?' · 右键指定商路':intent==='store'?' · 右键交付物资':
+        intent==='build'||isSource(o)&&intent!=='inspect'?' · 右键'+instr(o):''):
+        ' · '+caption(o)+(intent==='board'?' · 右击登船':intent==='follow'?' · 右键跟随':''));
+     return intent
    }
  }
  if(net&&session){
@@ -1134,7 +1242,7 @@ export function colony(session?:RoomLink){
      table=new Table(land,places,{
        pause,paused:()=>paused,comms:watching?undefined:session?.comms,
        before(){
-         session?.comms.close();prev=0;v.keys.clear();land.hover=undefined;mouse=null;down=null;box.hidden=true;cancel();
+         session?.comms.close();prev=0;v.keys.clear();land.hover=undefined;mouse=null;dropPointer();cancel();
          landmarks();table!.go(0,true);save()
        },
        after(){prev=0;land.resize();refresh(true);save()},
@@ -1158,8 +1266,13 @@ export function colony(session?:RoomLink){
      if(xrFrame)table.draw(t,elapsed,debt*20,xrFrame);
      return
    }
-   if(active||t-lastDraw>95)hover();
+   // Coalesce pointer events. Shallow views scan the whole map, so retain
+   // the existing HUD rate there. Placement still tracks every frame.
+   if(active||t-lastDraw>95||pointerMoved&&v.pitch>.5&&t-lastHover>=32){
+     setCursor(hover());pointerMoved=false;lastHover=t
+   }
    if(t-lastDraw>95){refresh();indicators();if(duel){battleBars();result()}lastDraw=t}
+   if(down?.gesture==='box'&&down.drag)previewBox(down);
    land.frame(t,elapsed,debt*20);drawAtlas?.();el('splash').hidden=true
  }
  land.renderer.setAnimationLoop(frame)

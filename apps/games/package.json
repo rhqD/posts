@@ -28,7 +28,7 @@
     "bench:mcp": "node tests/mcp-cost.mjs",
     "test:mcp": "node --test tests/mcp-actions.mjs tests/mcp-intelligence.mjs tests/mcp.mjs",
     "test:online": "node tests/room-browser.mjs && node tests/eight-browser.mjs",
-    "test:browser": "node tests/commands-browser.mjs && node tests/traits-browser.mjs && node tests/navigation-browser.mjs && node tests/restore-camera.mjs && node tests/ages-browser.mjs && node tests/duel-browser.mjs && node tests/military-browser.mjs && node tests/land-browser.mjs && node tests/motion-browser.mjs && node tests/research-browser.mjs && node tests/grand-browser.mjs && node tests/grand-browser.mjs --huge && node tests/huge-battle-browser.mjs && node tests/maps-browser.mjs && node tests/harbor-browser.mjs && node tests/shore-browser.mjs",
+    "test:browser": "node tests/cursors-browser.mjs && node tests/picking-browser.mjs && node tests/commands-browser.mjs && node tests/traits-browser.mjs && node tests/navigation-browser.mjs && node tests/restore-camera.mjs && node tests/ages-browser.mjs && node tests/duel-browser.mjs && node tests/military-browser.mjs && node tests/land-browser.mjs && node tests/motion-browser.mjs && node tests/research-browser.mjs && node tests/grand-browser.mjs && node tests/grand-browser.mjs --huge && node tests/huge-battle-browser.mjs && node tests/maps-browser.mjs && node tests/harbor-browser.mjs && node tests/shore-browser.mjs",
     "test:visuals": "node tests/visuals.mjs",
     "reference": "node reference.mjs"
   },

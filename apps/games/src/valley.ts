@@ -27,6 +27,7 @@ import {lightPass} from './light';
 export type Entity=Site|Person;
 const tint={rock:new T.Color(0xa6a092),gold:new T.Color(0xecbb44),berry:new T.Color(0xa54929)};
 export const ground=(p:Point)=>Math.max(0,surface(p.x,p.z));
+const unitHeight=(role:Role)=>vessel(role)?role==='fishing'?2.45:5:mounted(role)?2.71:wheeled(role)?2.53:1.84;
 const sunOffset=new T.Vector3(-54,72,44);
 const shipModels=new Map<string,T.Group>();
 function vesselModel(role:Role,enemy=false,rank=0){
@@ -147,7 +148,7 @@ export class Valley{
  private readonly guide=new PlotGuide();
  private readonly stroke=new WallMarks(this.plans.mesh.material);
  ghostColor=new T.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false});
- tempM=new T.Matrix4();selected=new Set<number>();focus?:Site;hover?:Entity;
+ tempM=new T.Matrix4();selected=new Set<number>();boxPreview?:Set<number>;focus?:Site;hover?:Entity;
  mist?:T.CanvasTexture;fogRevision=-1;
  constructor(sim:Settlement,public duel?:Duel,classic=true,tableOnly=false){
   this.sim=sim;if(tableOnly)this.quality=0;
@@ -222,8 +223,23 @@ export class Valley{
   if(this.sun.shadow.mapSize.x!==n){this.sun.shadow.map?.dispose();this.sun.shadow.map=null;this.sun.shadow.mapSize.set(n,n)}
  }
  point(p:Point,h=0){
-   const a=this.projection.set(p.x,ground(p)+h,p.z).project(this.view.camera);
-   return {x:(a.x+1)*innerWidth*.5,z:(1-a.y)*innerHeight*.5,visible:a.z<1&&a.z>-1}
+   const camera=this.view.camera;
+   const a=this.projection.set(p.x,ground(p)+h,p.z).applyMatrix4(camera.matrixWorldInverse);
+   const pixels=innerHeight*.5*camera.projectionMatrix.elements[5]/(camera instanceof T.PerspectiveCamera?Math.max(camera.near,-a.z):1);
+   a.applyMatrix4(camera.projectionMatrix);
+   return {x:(a.x+1)*innerWidth*.5,z:(1-a.y)*innerHeight*.5,visible:a.z<1&&a.z>-1,pixels}
+ }
+ // Use the last rendered pose, including interpolation between simulation ticks.
+ // The box covers the body, not the wider click tolerance or selection ring.
+ inBox(u:Person,left:number,top:number,right:number,bottom:number){
+   const p=this.history.get(u)?.drawn??u,feet=this.point(p);
+   if(this.view.wide)return feet.visible&&feet.x+3>=left&&feet.x-3<=right&&feet.z+3>=top&&feet.z-3<=bottom;
+   const head=this.point(p,unitHeight(u.role));
+   if(!feet.visible&&!head.visible)return false;
+   const radius=vessel(u.role)?1.48:mounted(u.role)||wheeled(u.role)?.76:.34;
+   const width=Math.max(2,radius*feet.pixels),depth=Math.max(2,width*Math.sin(this.view.pitch));
+   return Math.max(feet.x,head.x)+width>=left&&Math.min(feet.x,head.x)-width<=right&&
+     Math.max(feet.z,head.z)+depth>=top&&Math.min(feet.z,head.z)-depth<=bottom
  }
  private picker=new T.Raycaster();
  private intersections:T.Intersection[]=[];
@@ -233,19 +249,16 @@ export class Valley{
    const g=v.ground(x,z);
    let facade:Site|undefined;
    const ray=this.picker;
-   if(v.fixed){
-     ray.setFromCamera(new T.Vector2(x*2/innerWidth-1,1-z*2/innerHeight),v.camera);
-     ray.far=ray.ray.origin.distanceTo(this.projection.set(g.x,ground(g),g.z))+.22
-   }
-   // Use the projected vertical silhouette of units, trunks and tall buildings.
-   const scale=v.pixels;
+   ray.setFromCamera(new T.Vector2(x*2/innerWidth-1,1-z*2/innerHeight),v.camera);
+   ray.far=ray.ray.origin.distanceTo(this.projection.set(g.x,ground(g),g.z))+.22;
+   // Use projected vertical silhouettes for units and resources.
    let best=1,hit:Entity|undefined;
    const check=(p:Entity,h:number,r:number,handicap:number)=>{
-     if('role' in p&&vessel(p.role)){h=p.role==='fishing'?2.45:5;r=1.68}
-     const b=this.point(p,.05),a=this.point(p,h);
+     const at='role' in p?this.history.get(p)?.drawn??p:p;
+     const b=this.point(at,.05),a=this.point(at,h);
      if(!a.visible||!b.visible)return;
      const t=clamp(((x-b.x)*(a.x-b.x)+(z-b.z)*(a.z-b.z))/Math.max(1,(a.x-b.x)**2+(a.z-b.z)**2),0,1);
-     const cost=Math.hypot(x-b.x-(a.x-b.x)*t,z-b.z-(a.z-b.z)*t)/Math.max(9,r*scale)+handicap;
+     const cost=Math.hypot(x-b.x-(a.x-b.x)*t,z-b.z-(a.z-b.z)*t)/Math.max(9,r*b.pixels)+handicap;
      if(cost<best){best=cost;hit=p}
    };
    for(const s of v.pitch>.5?this.sim.nearby(g,25):this.sim.sites){
@@ -256,9 +269,11 @@ export class Valley{
        continue
      }
      if(s.building){
-       // At a low fixed angle, a roof can cover the footprint of the house
-       // behind it. Test only the nearby visible meshes, including scaffolding.
-       if(v.fixed&&Math.abs(g.z-s.z)<24){
+       // At low angles the ray may pass over many sites before reaching
+       // terrain. Skip meshes to either side, leaving room for roof overhang.
+       const {origin,direction}=ray.ray;
+       const offset=(s.x-origin.x)*direction.z-(s.z-origin.z)*direction.x;
+       if(Math.abs(offset)<Math.max(s.w,s.d)+2){
          this.objects.get(s.id)?.traverseVisible(o=>{
            if(!(o instanceof T.Mesh))return;
            const hits=this.intersections;hits.length=0;
@@ -266,22 +281,24 @@ export class Valley{
            for(const h of hits)if(h.distance<ray.far){ray.far=h.distance;facade=s}
          })
        }
-       if(Math.abs(g.x-s.x)<s.w/2&&Math.abs(g.z-s.z)<s.d/2){hit=s;best=.47}
-       const tall=(s.enemy?this.duel!.sideFor(s).age:this.sim.age)>1;
-       const h=s.progress<1?1.55:({hall:8.7,dock:4.6,house:tall?4.77:3.4,mill:5.8,barracks:tall?4.86:3.56,market:3.6,academy:5.7,field:.48,lumber:tall?3.54:2.2,quarry:tall?3.54:2.1,palisade:2.1,watch:6.6,wall:3,gate:4,range:3.4,stable:3.4,smith:4.1,castle:8.2,workshop:4.1,monastery:5.3,monument:8.2} as any)[s.kind];
-       check(s,h,s.w*.53,.19)
+       // A footprint covers open courtyards and unfinished sites. Outside it,
+       // only the actual roof/walls can intercept a ground order.
+       if(gap(g,s)===0&&best>.47){hit=s;best=.47}
      }else if(s.kind==='tree')check(s,3.65*treeScale(s),1.1,.15);
      else check(s,s.kind==='deer'?1.55:.96,Math.max(.77,s.w*.64),.08)
    }
-   for(const u of this.sim.active)check(u,mounted(u.role)?2.71:wheeled(u.role)?2.53:1.84,mounted(u.role)||wheeled(u.role)?.88:.53,-.21);
-   if(this.duel)for(const u of this.duel.otherUnits.filter(u=>!u.shelter))if(this.duel.visible(u)){
-     const radius=mounted(u.role)||wheeled(u.role)?1:.74;
-     check(u,mounted(u.role)?2.71:wheeled(u.role)?2.53:1.84,radius,this.selected.size?-.38:-.21)
-   }
+   const checkUnit=(u:Person,other:boolean)=>{
+     const big=mounted(u.role)||wheeled(u.role);
+     const radius=vessel(u.role)?1.68:big?(other?1:.88):(other?.74:.53);
+     check(u,unitHeight(u.role),radius,other&&this.selected.size?-.38:-.21)
+   };
+   for(const u of this.sim.active)checkUnit(u,false);
+   if(this.duel)for(const u of this.duel.otherUnits)if(!u.shelter&&this.duel.visible(u))checkUnit(u,true);
    if(facade){
      if(!hit||'kind' in hit&&hit.building)return facade;
      // Preserve clicks on workers, livestock and trunks in front of the wall.
-     const center=this.projection.set(hit.x,ground(hit)+1,hit.z);
+     const at='role' in hit?this.history.get(hit)?.drawn??hit:hit;
+     const center=this.projection.set(at.x,ground(at)+1,at.z);
      if(center.distanceTo(ray.ray.origin)>ray.far+.7)return facade
    }
    return hit
@@ -346,11 +363,11 @@ export class Valley{
    for(const obj of [stem.m,stem.trunk]){obj.setMatrixAt(stem.i,this.tempM);obj.instanceMatrix.needsUpdate=true}
    if(t>=1){stem.done=true;this.cleared.add(s.treeIndex)}
  }
- private history=new WeakMap<Person,{x:number;z:number;yaw:number;stride:number;weight:number}>();
+ private history=new WeakMap<Person,{x:number;z:number;yaw:number;stride:number;weight:number;drawn:Point}>();
  private lastTime=0;
  private saveMotion(u:Person){
    let h=this.history.get(u);
-   if(!h){h={x:0,z:0,yaw:0,stride:0,weight:+u.moving};this.history.set(u,h)}
+   if(!h){h={x:0,z:0,yaw:0,stride:0,weight:+u.moving,drawn:{x:u.x,z:u.z}};this.history.set(u,h)}
    h.x=u.x;h.z=u.z;h.stride=u.stride;h.yaw=u.angle
  }
  beforeStep(){
@@ -503,8 +520,9 @@ export class Valley{
      if(table&&!table.contains(u.x,u.z))continue;
      const h=this.history.get(u),f=h&&Math.abs(h.x-u.x)+Math.abs(h.z-u.z)<1.5?1-alpha:0;
      const x=u.x+(h?h.x-u.x:0)*f,z=u.z+(h?h.z-u.z:0)*f,y=surface(x,z);
+     if(h){h.drawn.x=x;h.drawn.z=z}
      const yaw=u.angle+(h?Math.atan2(Math.sin(h.yaw-u.angle),Math.cos(h.yaw-u.angle)):0)*f;
-     const selected=!u.enemy&&this.selected.has(u.id);
+     const selected=!u.enemy&&(this.boxPreview??this.selected).has(u.id);
      const side=!u.enemy?0:this.duel?.ally(u)?1:2;
      if(vessel(u.role)){
        let model=this.ships.get(u);

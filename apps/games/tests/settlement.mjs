@@ -28,7 +28,6 @@ for(const [kind,source] of Object.entries(resources)){
  assert.equal(sim.units[3].role,'scout');
  if(kind==='fish')continue; // the ship tests cover this water-only resource
  const field=kind==='field';
- if(field)sim.add('mill',24,25,4.8,4.8,true);
  const s=field?foundation(sim,kind):closest(sim,kind);
  assert.equal(sim.collect(sim.units[3],s),false);
  if(field)until(sim,()=>s.progress===1);
@@ -36,6 +35,10 @@ for(const [kind,source] of Object.entries(resources)){
  const i=source.good,before=sim.stock[i];
  until(sim,()=>team.some(u=>u.job==='store'));
  assert.equal(sim.stock[i],before,'cargo must reach a depot first');
+ if(field){
+   assert(!sim.buildings.some(b=>b.kind==='mill'));
+   assert.equal(sim.site(team.find(u=>u.job==='store').target).kind,'hall')
+ }
  assert.ok(team.some(u=>u.load===10));
  until(sim,()=>sim.delivered[i]>0);
  assert.equal(sim.stock[i],before+sim.delivered[i]);
@@ -62,7 +65,7 @@ for(const [kind,spec] of Object.entries(catalogue)){
    sim.age=requiredAge(kind);
  }
  if(kind==='hall')sim.age=3;
- const needed={field:'mill',stable:'barracks',range:'barracks',market:'mill',workshop:'smith'}[kind];
+ const needed={stable:'barracks',range:'barracks',market:'mill',workshop:'smith'}[kind];
  if(needed){
    assert.match(sim.placement(kind,-23,33,0).reason,/需先建成/);
    sim.add(needed,26,24,4,4,true)
@@ -647,7 +650,6 @@ console.log('Natural woodline detour, old routes, diagonal tree seals, felling, 
 // Follow an actual route even after a save in the middle of stepping aside.
 for(const kind of ['house','field']){
  const a=new Settlement(),[worker,idle,traveller]=a.units;
- if(kind==='field')a.add('mill',-33,14,4.8,4.8,true);
  const point={x:-23,z:33};
  for(const u of [worker,idle,traveller])Object.assign(u,point);
  idle.good=1;idle.load=5;
@@ -692,3 +694,87 @@ for(const kind of ['house','field']){
  a.undoTraining(b);assert.equal(b.queue,1);assert.equal(a.stock[0],fee+1)
 }
 console.log('Footprint evacuation, field work, saved orders and capped training batches OK');
+
+// Use paid foundations and a separate crew. Completion can join a staffed
+// site, including after reload, without ever picking up a manually stopped unit.
+{
+ const town=new Settlement(),[a,b,c]=farmers(town);
+ const first=town.build('palisade',-26,17,0,[a,c]);
+ const second=town.build('palisade',-23,17,0,[b]);
+ const last=town.build('palisade',-17,17,0,[b],true);
+ assert(first&&second&&last);
+ town.groupAction('stop',[c]);
+ const away={x:-21,z:32};
+ assert(town.orders([b],away,undefined,'move',true));
+ until(town,()=>first.progress>0);
+ first.progress=.996;
+ const loaded=new Settlement(town.save()),[builder,foreman,stopped]=farmers(loaded);
+ until(loaded,()=>loaded.site(first.id).progress===1);
+ assert.equal(builder.job,'build');
+ assert.equal(builder.target,second.id);
+ assert.equal(foreman.target,second.id);
+ assert.equal(stopped.job,'idle');
+ until(loaded,()=>loaded.site(last.id).progress===1);
+ until(loaded,()=>dist(foreman,away)<.55);
+ assert.equal(stopped.job,'idle');
+ assert.equal(loaded.stock[1],240-24)
+}
+{
+ const t=new Settlement(),[u]=farmers(t);
+ const repair=t.sites[0],other=t.add('house',-24,32,3,3,true);
+ const unfinished=t.add('house',-15,34,3,3,true);
+ repair.damage=other.damage=8;unfinished.progress=.3;
+ const enemy=t.add('palisade',-23,29,3,1,true);enemy.progress=.2;enemy.enemy=true;
+ t.paths.reset(t.sites);
+ const wood=t.stock[1];
+ assert(t.orders([u],repair,repair));
+ until(t,()=>!repair.damage);assert.equal(u.target,other.id);assert.equal(u.job,'repair');
+ until(t,()=>!other.damage);assert.equal(u.job,'build');assert.equal(u.target,unfinished.id);
+ until(t,()=>unfinished.progress===1);assert.equal(u.job,'idle');
+ assert.equal(enemy.progress,.2);assert.equal(t.stock[1],wood-2)
+}
+{
+ // A closer site surrounded by a sealed wall must not stall all the helpers.
+ const t=new Settlement(),[u]=farmers(t);
+ for(const s of t.sites)if(!s.building&&s.x<-10&&s.z>26)s.removed=true;
+ const done=t.add('house',-23,29,3,3,true);done.progress=.999;
+ const sealed=t.add('house',-23,36,2,2,true);sealed.progress=.4;
+ for(const [x,z,w,d] of [[-23,33,7,1],[-23,39,7,1],[-26,36,1,7],[-20,36,1,7]])t.add('wall',x,z,w,d,true);
+ const open=t.add('house',-35,32,3,3,true);open.progress=.4;
+ t.paths.reset(t.sites);
+ assert(t.orders([u],done,done));
+ until(t,()=>done.progress===1);assert.equal(u.target,open.id);
+ until(t,()=>open.progress===1);assert.equal(u.job,'idle');assert.equal(sealed.progress,.4)
+}
+for(const kind of ['berry','gold','rock','deer','sheep','tree']){
+ const t=new Settlement(),[a,b]=farmers(t);
+ const s=closest(t,kind);s.amount=1;
+ const goal={x:-21,z:32};
+ assert.equal(t.orders([a,b],s,s),2);
+ assert(t.orders([b],goal,undefined,'move',true));
+ until(t,()=>s.removed);
+ until(t,()=>a.job==='collect'&&a.target!==s.id);
+ assert.equal(t.site(a.target).kind,kind);
+ until(t,()=>dist(b,goal)<.6&&b.job==='idle');
+ assert.equal(b.load,0)
+}
+{
+ const t=new Settlement(),[u,v]=farmers(t);
+ const first=t.add('field',-23,33,5,4,true),next=t.add('field',-17,33,5,4,true);
+ first.amount=1;
+ assert.equal(t.orders([u,v],first,first),2);
+ until(t,()=>first.amount===0);
+ until(t,()=>[u,v].every(w=>w.job==='collect'&&w.target===next.id));
+ assert(t.delivered[0]>0);
+ assert(first.ready>t.time)
+}
+{
+ // Saved before the optional construction marker was introduced.
+ const t=new Settlement(),[u]=farmers(t);
+ const batch=t.buildWall('palisade',{x:-26,z:17},{x:-20,z:17},0,[u]);
+ const data=JSON.parse(t.save());
+ for(const o of data.units[0].orders)delete o.construction;
+ const loaded=new Settlement(JSON.stringify(data));
+ until(loaded,()=>batch.every(w=>loaded.site(w.id).progress===1))
+}
+console.log('Nearest reachable jobs, repair chains, manual priority, same-resource continuation and saves OK');

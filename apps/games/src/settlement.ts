@@ -55,7 +55,7 @@ export {barrier};
 export type Job='idle'|'move'|'build'|'collect'|'store'|'repair'|'enter'|'trade';
 export type Formation='square'|'line'|'column';
 export type Mode='move'|'advance'|'patrol'|'enter';
-export type Order=Point & {mode:Mode;site?:number};
+export type Order=Point & {mode:Mode;site?:number;construction?:true};
 export interface Site extends Point{
  migrated?:boolean;campWood?:number;serial?:boolean;paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
  gateBase?:{id:number,kind:Wall,hp:number};
@@ -1197,7 +1197,7 @@ export class Settlement{
      if(!queue){this.resetOrders(u);this.task(u,'build',batch[0])}
      for(let i=queue?0:1;i<batch.length;i++){
        const b=batch[i];
-       (u.orders??=[]).push({x:b.x,z:b.z,mode:'move',site:b.id})
+       (u.orders??=[]).push({x:b.x,z:b.z,mode:'move',site:b.id,construction:true})
      }
    }
    return batch
@@ -1290,7 +1290,7 @@ export class Settlement{
    const s=this.site(u.target);
    if(u.target&&!s){
      if(u.role==='fishing'&&u.load){this.returnCatch(u);return}
-     this.stop(u);if(u.role==='fishing')this.fish(u);return
+     this.stop(u);if(u.role==='fishing'&&!u.orders?.length)this.fish(u);return
    }
    if(!u.rev&&u.destination){
      const work=u.work;
@@ -1442,6 +1442,7 @@ export class Settlement{
      const x=(i%cols-(cols-1)/2)*1.2,z=(Math.floor(i/cols)-(rows-1)/2)*1.25;
      const o:Order=vessel(u.role)?{mode,site:s?.id,x:p.x,z:p.z}:{mode,site:s?.id,x:p.x+x*cos+z*sin,z:p.z-x*sin+z*cos};
      if(append&&(u.job!=='idle'||u.command||u.orders?.length)){
+       if(builder(u.role)&&s?.building&&s.progress<1&&mode==='move')o.construction=true;
        if((u.orders??=[]).length<20){u.orders.push(o);placed++}
        continue
      }
@@ -1481,23 +1482,45 @@ export class Settlement{
      buckets.get(key)!.push(u);
    }
  }
- private finishBuilding(s:Site){
-   for(const u of this.units){
-     if(u.job!=='build'||u.target!==s.id)continue;
-     this.stop(u);
-     if(u.role!=='worker'||u.orders?.length)continue;
-     if(s.kind==='field'){this.collect(u,s);continue}
-     if(s.kind!=='lumber'&&s.kind!=='quarry')continue;
-     const sites=this.nearby(s,18).filter(t=>isSource(t)&&dist(s,t)<=18&&
-       (s.kind==='lumber'?t.kind==='tree':t.kind==='gold'||t.kind==='rock'));
-     sites.sort((a,b)=>gap(s,a)-gap(s,b)||dist(u,a)-dist(u,b));
-     for(const t of sites)if(this.collect(u,t))break
+ // Dispatch only on completion. Idle villagers, including anyone told to
+ // stop, are never polled for work. An explicit queue has first refusal.
+ private finishWork(u:Person,s:Site){
+   const repairing=u.job==='repair';
+   this.stop(u);
+   if(!builder(u.role))return;
+   // Another crew may already have completed part of a queued wall.
+   while(u.orders?.[0]?.construction){
+     const next=this.site(u.orders[0].site!);
+     if(next&&next.progress<1)break;
+     u.orders.shift()
    }
+   if(u.orders?.length)return;
+   if(!repairing){
+     if(s.kind==='field'&&this.collect(u,s))return;
+     if(s.kind==='lumber'||s.kind==='quarry'){
+       const sites=this.nearby(s,18).filter(t=>isSource(t)&&dist(s,t)<=18&&
+         (s.kind==='lumber'?t.kind==='tree':t.kind==='gold'||t.kind==='rock'));
+       sites.sort((a,b)=>gap(s,a)-gap(s,b)||dist(u,a)-dist(u,b)||a.id-b.id);
+       for(const t of sites)if(this.collect(u,t))return
+     }
+   }
+   // Keep the same ordering on all peers. Only repair crews may spend wood.
+   const sites=this.buildings.filter(b=>b!==s&&(b.progress<1||repairing&&b.damage&&this.stock[1]>0));
+   sites.sort((a,b)=>gap(u,a)-gap(u,b)||a.id-b.id);
+   for(const b of sites)if(this.task(u,b.progress<1?'build':'repair',b))return
+ }
+ private finishBuilding(s:Site){
+   for(const u of this.units)if(u.job==='build'&&u.target===s.id)this.finishWork(u,s)
  }
  replacement(u:Person,s:Site){
-   if(s.kind==='field'&&s.ready>0){u.work=0;return}
-   const nearby=this.nearby(s,15).filter(a=>a.kind===s.kind&&isSource(a)&&dist(a,s)<15).sort((a,b)=>dist(a,u)-dist(b,u));
-   for(const a of nearby)if(this.collect(u,a))return;
+   if(!u.orders?.length){
+     const nearby=this.nearby(s,18).filter(a=>a!==s&&a.kind===s.kind&&isSource(a)&&
+       (!a.building||this.owns(a))&&dist(a,s)<=18);
+     nearby.sort((a,b)=>gap(u,a)-gap(u,b)||a.id-b.id);
+     for(const a of nearby)if(this.collect(u,a))return;
+     // Without a ripe alternative, a farmer stays for the next crop.
+     if(s.kind==='field'&&!s.removed&&s.ready&&this.task(u,'collect',s))return
+   }
    if(u.load)this.deposit(u);else this.stop(u)
  }
  training(s:Site,dt:number){
@@ -1583,9 +1606,8 @@ export class Settlement{
        if(u.job==='collect')this.replacement(u,s);else this.stop(u);
        continue
      }
-     if(u.job==='build'&&s?.progress===1){
-        this.finishBuilding(s);
-        continue;
+     if(s&&(u.job==='build'&&s.progress===1||u.job==='repair'&&!s.damage)){
+       this.finishWork(u,s);continue
      }
      if((u.target&&!s)||!u.destination&&u.rev!==this.paths.rev){this.resetOrders(u);continue}
      if(u.rev!==this.paths.rev&&this.paths.clearRoute(u))u.rev=this.paths.rev;
@@ -1634,9 +1656,12 @@ export class Settlement{
        if(this.garrison(s).length<slots(s)){u.shelter=s.id;u.x=s.x;u.z=s.z}
        else this.tell('驻军已满')
      }else if(u.job==='repair'){
-       if(!s.damage||!this.stock[1]){this.stop(u);continue}
+       if(!this.stock[1]){this.stop(u);continue}
        u.work+=dt;
-       if(u.work>=.5){u.work-=.5;this.stock[1]--;s.damage=Math.max(0,s.damage-(this.learned.has('works2')?18:12))}
+       if(u.work>=.5){
+         u.work-=.5;this.stock[1]--;s.damage=Math.max(0,s.damage-(this.learned.has('works2')?18:12));
+         if(!s.damage)this.finishWork(u,s)
+       }
      }else if(u.job==='store'){
        let amount=u.load;
        const bonus=depotBonus(s.kind,s.level);
@@ -1650,11 +1675,7 @@ export class Settlement{
        this.income(s,u.good,amount);u.good=-1;u.load=0;
        const back=u.resume?this.lookup(u.resume):undefined;
        this.stop(u);
-       if(back){
-         if(isSource(back))this.collect(u,back);
-         else if(back.kind==='field'&&back.ready>0)this.task(u,'collect',back);
-         else this.replacement(u,back)
-       }
+       if(back&&(!isSource(back)||!this.collect(u,back)))this.replacement(u,back)
      }else if(u.job==='build'){
        const start=planned(s);
        const seconds=catalogue[s.kind as Kind].time*(s.migrated?(this.traits.relocate?.timePercent??100)/100:1);
@@ -1680,6 +1701,10 @@ export class Settlement{
        if(!s.amount){
          if(s.kind==='field'){
            s.ready=this.time+this.fallow;
+           // Redirect the rest of the crew once, not on every fallow tick.
+           for(const other of this.units)if(other!==u&&other.job==='collect'&&other.target===s.id){
+             if(other.load)this.deposit(other,s.id);else this.replacement(other,s)
+           }
          }else{
            s.removed=true;s.fallen=this.time;
            if(s.kind==='tree')this.index?.falling.add(s);

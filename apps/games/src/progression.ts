@@ -5,7 +5,7 @@ export const ranks=['','Ⅰ','Ⅱ','Ⅲ','Ⅳ'];
 export const ages=['','拓荒时代','封建时代','城堡时代','帝国时代'];
 export const maxAge=ages.length-1;
 export const unlocks=['','基础建造与卫兵','集市、射手营、马厩、铁匠铺与石城防','大学、城堡、修道院与工坊','帝国纪念堂与最高阶科技'];
-export const prerequisites:Partial<Record<Kind,Kind>>={field:'mill',market:'mill',stable:'barracks',range:'barracks',workshop:'smith'};
+export const prerequisites:Partial<Record<Kind,Kind>>={market:'mill',stable:'barracks',range:'barracks',workshop:'smith'};
 const gates:Partial<Record<Kind,number>>={market:2,range:2,stable:2,smith:2,wall:2,gate:2,academy:3,castle:3,monastery:3,workshop:3,monument:4};
 export const requiredAge=(k:Kind)=>gates[k]||1;
 export const baseline=(k:Kind)=>Math.max(1,requiredAge(k)-1);

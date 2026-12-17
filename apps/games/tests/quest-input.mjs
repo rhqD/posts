@@ -117,7 +117,8 @@ export async function checkOrders(page,path,snap){
  await check(/已选 3 个单位/);
  await holdLeft();
  assert.match(await palette(),/村民建造.*住宅.*木30/);
- assert.doesNotMatch(await palette(),/城堡|农田/);
+ assert.match(await palette(),/农田.*木45/);
+ assert.doesNotMatch(await palette(),/城堡/);
  await aimLeft(-.400,-.196,-.648);await snap('left-build');
  await press();await check(/旋转建筑/);
  await press('right','b-button');await check(/左手建造/);
