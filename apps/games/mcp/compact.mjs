@@ -5,7 +5,7 @@ export function pick(data,keys){
 }
 
 const goods=['food','wood','gold','stone']
-const core=['seconds','phase','me','watchedSeat','team','civilization','winningTeam','eliminated','age','capital',...goods,
+const core=['seconds','phase','me','watchedSeat','team','civilization','winningTeam','draw','eliminated','age','capital',...goods,
   'population','capacity','reserved','workers','idleWorkers','army','visibleEnemies','nearestEnemy','groups']
 export function economy(state,fields=core){
   return pick(state,fields)
@@ -20,16 +20,21 @@ export function describeRow(row,{detail,fields},catalog=false){
 
 export function receipt({receivedTurn,effect}){
   const {stockDelta,created,messages,building,removed,formation,units,unitCount}=effect
-  return {receivedTurn,
+  const deliveries=units?.filter(u=>u.dropoffId).map(u=>pick(u,['id','carrying','load','dropoffId','resumeTargetId']))
+  return {receivedTurn,...pick(effect,['orderId','status','tracked']),
+    ...(deliveries?.length&&{deliveries}),
     ...(stockDelta&&{delta:Object.fromEntries(Object.entries(stockDelta).filter(([,v])=>v))}),
     ...(created&&{created:created.slice(0,8),...(created.length>8&&{createdCount:created.length})}),
     ...(building&&pick(building,['queue','locked','rally'])),
+    ...(building?.production?.length&&{production:building.production}),
     ...(building?.project&&{project:building.project.kind}),
     ...(units&&{units:unitCount??units.length}),
     ...(messages?.length&&{messages}),removed,formation}
 }
 
 export function failure(e){
+  if(e.code==='RULESET_MISMATCH')return {code:e.code,message:e.message,requiredVersion:e.requiredVersion}
+  if(e.code==='UPDATE_FAILED'||e.code==='UPDATE_BUSY')return {code:e.code,message:e.message}
   if(e.code==='SERVER_BUSY')return {code:e.code,message:e.message,retryAfterSeconds:e.retryAfterSeconds}
   const issue=e.issues?.[0]
   if(issue)return {code:'BAD_INPUT',message:(issue.path.join('.')||'参数')+' 无效'+

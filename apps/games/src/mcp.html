@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="river-crown-runtime" content="<!--RUNTIME-->">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0a1a20">
 <title>MCP 安装指南 · 群雄之地</title>
@@ -81,7 +82,8 @@ node river-crown.mjs --check</code></pre>
   <details><summary>只有一个填写服务器网址的输入框怎么办？</summary><p>这是本地 stdio 程序，需要能启动本地进程的 AI 应用。下载链接和游戏网址都不能填作远程 MCP 地址。</p></details>
   <details><summary>自检通过，AI 仍找不到工具？</summary><p>确认应用已启用 river-crown。若移动了解压目录或更换了 Node.js，请重新生成配置。正常启动时传脚本路径和选定的模式参数。直接运行脚本时会等待 MCP 消息，手动试玩请运行 <code>node river-crown.mjs --cli</code>，再输入 <code>help</code>.</p></details>
   <details><summary>旧版脚本如何升级？</summary><p>自动对战、观战和全部工具模式默认只传一份文本 JSON。程序需要结构化结果可追加 <code>--structured</code>，两种格式都需要可追加 <code>--compatible</code>。想保留旧字段和双份输出，请选「旧版兼容」。</p></details>
-  <details><summary>需要更新或切换身份时怎么做？</summary><p>一个进程只能有一个身份。比赛中保持应用运行，关闭会丢失重连凭证。提示规则不匹配时，退出旧进程，用最新包替换原文件并重启。</p></details>
+  <details><summary>需要更新或切换身份时怎么做？</summary><p>旧版用户请先离房，退出旧进程，将新版解压到原目录并重启一次。此后启动、建房、加入、观战和离房时会检查签名更新。重连和同房再战沿用原版。每个身份用独立进程，比赛中不要关闭。</p></details>
+  <details><summary>怎样查看或停用热更新？</summary><p><code>node river-crown.mjs --update</code> 可预下载最新版。给启动参数加 --no-update 可用内置版，加 --pin 和完整规则编号或运行时摘要可固定版本。在 get_room 的 runtime 字段查看当前版本。</p></details>
  </aside>
 </main>
 <footer><a href="./">返回《群雄之地》</a></footer>

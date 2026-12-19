@@ -11,6 +11,7 @@ for(const [i,k] of ['guard','guard','elite','elite','ranger','ranger','healer','
 add(a,'barracks',-37,37);add(a,'smith',-35,22);
 for(const [k,x,z] of [['castle',-12,16],['monastery',-29,21],['range',-28,35],['stable',-12,24],['workshop',-21,35],['wall',-15,34],['gate',-12,34],['wall',-9,34],['watch',-34,32],['monument',-22,13],['house',-36.5,28],['house',-31,15]]){
  const base=k==='gate'?add(a,'wall',x,z):undefined;
+ d.reveal(); // Refresh vision after building the preceding structures.
  assert.equal(a.placement(k,x,z,0).reason,'',k);
  if(base)base.removed=true;
  add(a,k,x,z);
@@ -41,17 +42,29 @@ try{
  assert.equal(await page.locator('[data-cmd=choose]').count(),7);await snap('militaryCamps');
  await click('[data-cmd="tab"][data-i="2"]');assert.equal(await page.locator('[data-cmd=choose]').count(),4);
  await key('g');await key('Control+3');await click('[data-shape=line]');await key('x');await page.mouse.move(1200,30);await wait(2100);await page.screenshot({path:'.test/military.png'});
+ assert.equal(await page.locator('#groupList button').count(),1)
+ await page.locator('#groupList button').click({button:'right'})
+ await page.locator('#groupList input').fill('前锋')
+ await key('Enter')
+ await page.waitForFunction(()=>document.querySelector('#groupList button').textContent.includes('前锋'))
+ await click('[data-stance=defensive]');await click('[data-shape=box]')
+ await key('v');await key('Control+4');await key('3');await key('k');await key('4')
+ await page.waitForSelector('[data-cmd=guard].chosen')
+ await key('l');await click('#groupList button:nth-child(2)')
+ await page.waitForSelector('[data-cmd=follow].chosen')
+ await click('[data-shape=line]');await key('x')
  await page.mouse.dblclick(510,420);assert.match(await txt('#portrait h3'),/× 2/);
  await key('v');await key('3');assert.match(await txt('#portrait h3'),/10/);
  await key('f');await page.mouse.click(1050,555);
  await page.keyboard.down('Shift');await page.mouse.click(645,611,{button:'right'});await page.keyboard.up('Shift');
- let save=await read();assert.equal(save.formation,'line');assert.equal(save.groups[3].length,10);
+ let save=await read();assert.equal(save.formation,'line');assert.equal(save.groups[3].length,10);assert.equal(save.groupNames[3],'前锋');
  assert.ok(save.units.some(u=>u.march?.mode==='advance'&&u.orders?.length));
  await key('p');await page.mouse.click(700,508);save=await read();
  assert.ok(save.units.some(u=>u.march?.mode==='patrol'));
  await click('#settings');await click('[data-difficulty="2"]');await click('#continue');
- await key('y');assert.equal(await page.locator('.newKind').count(),21);assert.equal(await page.locator('.topic').count(),114);await snap('techBranches');await page.locator('[data-branch=range]').first().click();await wait(1000);
- await click('[data-cmd=train][data-kind=ranger]');await click('[data-cmd=upgrade]');await snap('rangeUpgrade');
+ await key('y');assert.equal(await page.locator('.newKind').count(),21);assert.equal(await page.locator('.topic').count(),120);await snap('techBranches');await page.locator('[data-branch=range]').first().click();await wait(1000);
+ await click('[data-cmd=upgrade]');await click('[data-cmd=train][data-kind=ranger]');
+ assert.deepEqual(await page.locator('.workSlots button').evaluateAll(items=>items.map(b=>b.dataset.type)),['research','train']);await snap('rangeUpgrade');
  await key('g');await key('x');
  save=await read();assert.equal(save.duel.difficulty,2);assert.ok(save.units.filter(u=>u.role!=='worker').every(u=>u.hold));
  await page.reload();await ready();await key('3');assert.match(await txt('#portrait h3'),/10/);

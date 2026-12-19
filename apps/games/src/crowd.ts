@@ -149,6 +149,13 @@ export class Crowd{
      mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
      p={mesh,attr,used:this.serial,layer:overlay(mesh,style.tint)};this.book.set(key,p)
    }
+   // Only the occluded tint uses the distant model. Both passes share
+   // instance transforms and the same pose rows. Wagons have one model.
+   if(this.silhouettes&&tier>0&&!wheeled(r)&&p.layer.geometry===p.mesh.geometry){
+     const proxy=figure(r,rank,0,variant);
+     proxy.setAttribute('actor',p.attr);
+     p.layer.geometry=proxy
+   }
    p.used=this.serial;return p
  }
  portrait(r:Role,rank:number){
@@ -176,7 +183,7 @@ export class Crowd{
      m.visible=m.count>0;
      p.layer.count=m.count;p.layer.visible=this.silhouettes;
      if(!m.count){
-       if(this.serial-p.used>600){this.scene.remove(m);p.layer.dispose();m.geometry.dispose();m.dispose();this.book.delete(key)}
+       if(this.serial-p.used>600){this.release(p);this.book.delete(key)}
        continue
      }
      for(const a of [m.instanceMatrix,attr]){
@@ -185,8 +192,13 @@ export class Crowd{
    }
    if(this.row)this.texture.value.needsUpdate=true
  }
+ private release({mesh,layer}:Packet){
+   this.scene.remove(mesh);
+   if(layer.geometry!==mesh.geometry)layer.geometry.dispose();
+   layer.dispose();mesh.geometry.dispose();mesh.dispose()
+ }
  dispose(){
-   for(const {mesh,layer} of this.book.values()){this.scene.remove(mesh);layer.dispose();mesh.geometry.dispose();mesh.dispose()}
+   for(const p of this.book.values())this.release(p)
    this.book.clear();this.texture.value.dispose();
    for(const {paints,tint} of this.styles){
      for(const mat of paints)mat.dispose();

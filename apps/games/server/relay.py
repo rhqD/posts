@@ -1,5 +1,7 @@
 """Private room relay. Nothing here runs the simulation or reads home data."""
 import asyncio
+import base64
+import hashlib
 import zlib
 from collections import Counter, deque
 from itertools import islice
@@ -29,8 +31,8 @@ def read_civilizations():
 
 CIVILIZATIONS = read_civilizations()
 MAPS = ("grand", "highland", "forest", "islands")
-OPS = set("orders attack escort board build wall stop hold deposit unload rally formation "
-          "cancel release toggleGate startUpgrade cancelUpgrade startTopic study recruit "
+OPS = set("orders attack escort stance retreat guard follow cancelNext tribute board build wall stop hold deposit unload rally formation "
+          "cancel release toggleGate setAutoReseed startUpgrade cancelUpgrade startTopic study recruit "
           "undoTraining trade resign alliance".split())
 ROOMS = {}
 PRESSURE = Pressure()
@@ -41,6 +43,11 @@ PLAYER_SLOTS = 32
 VIEWER_SLOTS = 24
 MAX_SEATS = 8
 MAX_WATCHERS = 8
+# A guard order can carry both a 200-unit selection and 200 target IDs.
+MAX_MESSAGE_BYTES = 4096
+CP_PERIOD = 300  # 30 simulation seconds
+CP_LIMIT = 768 * 1024
+CP_RAW_LIMIT = 12 * 1024 * 1024
 GRACE = 120
 # 10 bundles / second, exactly two 50ms simulation ticks per bundle.
 PERIOD = .1
@@ -61,11 +68,21 @@ def label(s, n):
 def valid(c):
     if not isinstance(c, dict) or not isinstance(c.get("op"), str) or c["op"] not in OPS:  # closed command vocabulary
         return False
+    if c["op"] == "tribute":
+        return (c.keys() == {"op", "target", "key"} and type(c["target"]) is int
+                and 0 <= c["target"] < MAX_SEATS and c["key"] in ("food", "wood", "gold", "stone"))
     if c["op"] == "alliance":
         return (c.keys() == {"op", "target", "key"} and type(c["target"]) is int
                 and 0 <= c["target"] < MAX_SEATS
                 and c["key"] in ("offer", "accept", "decline", "cancel", "break"))
-    if c.keys() - {"op", "ids", "p", "q", "key", "n", "target", "append"}:
+    if c["op"] in ("guard", "follow"):
+        targets = c.get("targets")
+        if (not isinstance(targets, list) or not 1 <= len(targets) <= 200 or
+                any(type(i) is not int or not 0 <= i < 10_000_000 for i in targets)):
+            return False
+    elif "targets" in c:
+        return False
+    if c.keys() - {"op", "targets", "ids", "p", "q", "key", "n", "target", "append"}:
         return False
     ids = c.get("ids", [])
     if not isinstance(ids, list) or len(ids) > 200:
@@ -92,6 +109,16 @@ def valid(c):
     return True
 
 
+class RulesetMismatch(ValueError):
+    """No seat has been allocated. Clients may retry once with this exact ruleset."""
+    def __init__(self, version):
+        super().__init__("游戏版本不同，请所有玩家刷新页面后重新建房")
+        self.required = version
+
+    def packet(self):
+        return dict(type="error", text=str(self), code="RULESET_MISMATCH", requiredVersion=self.required)
+
+
 class Busy(ValueError):
     """A temporary rejection. Old clients can still display its text."""
     def __init__(self, reason, text):
@@ -116,6 +143,7 @@ def capacity():
                 slots=len(people), connected=sum(bool(p.ws) for p in people),
                 viewers=sum(len(r.watchers) for r in ROOMS.values()),
                 historyBytes=sum(r.bytes for r in ROOMS.values()),
+                checkpointBytes=sum(len(cp["data"]) for r in ROOMS.values() for cp in r.checkpoints),
                 limits=dict(slots=PLAYER_SLOTS, viewers=VIEWER_SLOTS),
                 pressure=PRESSURE.report(), rejected=dict(REJECTIONS))
 
@@ -143,6 +171,7 @@ def admit(hello):
 
 
 class Peer:
+    cp = False
     ws = None
     batched = False
     chat_id = 0
@@ -165,6 +194,7 @@ class Seat(Peer):
         self.ws = None
         self.ready = bot
         self.away = monotonic()
+        self.disconnected = False
         self.resigned_at = None
         self.loaded = False
         self.pending = []
@@ -184,6 +214,69 @@ def new_code(exclude=None):
         code = ''.join(secrets.choice('ABCDEFGHJKLMNPQRSTUVWXYZ23456789') for _ in range(8))
         if code != exclude and all(code not in (room.code, room.watch_code) for room in ROOMS.values()):
             return code
+
+
+class CheckpointUpload:
+    """One bounded upload. Only the designated connection can contribute chunks."""
+    def __init__(self, room, candidates):
+        self.at = room.turn
+        self.round = room.round
+        self.peers = {p: p.ws for p in candidates}
+        self.writer = candidates[0]
+        self.proofs = {}
+        self.buffer = bytearray()
+        self.size = 0
+        self.inflater = zlib.decompressobj(31)
+        self.remaining = CP_RAW_LIMIT
+        self.digest = hashlib.sha256()
+        for p in candidates:
+            p.post(dict(type="cpRequest", round=self.round, at=self.at, upload=p is self.writer))
+
+    def receive(self, room, p, msg):
+        if (not p.ws or p.ws is not self.peers.get(p) or msg.get("round") != self.round
+                or msg.get("at") != self.at or room.turn - self.at > 150):
+            return False
+        if msg["type"] == "cpProof":
+            proof, digest = msg.get("proof"), msg.get("digest")
+            if (p in self.proofs or not isinstance(proof, str) or not re.fullmatch("[0-9a-f]{64}", proof)
+                    or (p is self.writer and (not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest)))
+                    or not msg.get("hash") or msg["hash"] != room.hashes.get(self.at, {}).get(room.seats.index(p))):
+                return False
+            self.proofs[p] = proof
+            if p is self.writer:
+                self.expected = digest
+        elif msg["type"] == "cpPart":
+            total, offset, body = msg.get("bytes"), msg.get("offset"), msg.get("data")
+            if (p is not self.writer or p not in self.proofs or type(total) is not int
+                    or not 0 < total <= CP_LIMIT or self.size not in (0, total)
+                    or type(offset) is not int or offset != len(self.buffer) or offset >= total
+                    or not isinstance(body, str) or len(body) > 3840):
+                return False
+            try:
+                block = base64.b64decode(body, validate=True)
+                if len(block) != min(2880, total - offset):
+                    return False
+                # Incremental validation: never materialize a full uncompressed world.
+                raw = self.inflater.decompress(block, self.remaining + 1)
+                self.remaining -= len(raw)
+                if self.remaining < 0 or self.inflater.unused_data or self.inflater.unconsumed_tail:
+                    room.upload = None
+                    return False
+                self.digest.update(raw)
+            except (ValueError, zlib.error):
+                room.upload = None
+                return False
+            self.buffer.extend(block)
+            self.size = total
+        else:
+            return False
+        if self.size and len(self.buffer) == self.size and len(self.proofs) == len(self.peers):
+            room.upload = None
+            digest = self.digest.hexdigest()
+            if self.inflater.eof and digest == self.expected and len(set(self.proofs.values())) == 1:
+                room.checkpoints.append(dict(at=self.at, round=self.round, digest=digest, proof=self.proofs[p],
+                    hash=room.hashes[self.at][room.seats.index(p)], data=bytes(self.buffer)))
+        return True
 
 
 class Room:
@@ -216,6 +309,8 @@ class Room:
         self.log = []
         self.log_turns = array('I')
         self.hashes = {}
+        self.checkpoints = deque(maxlen=2)
+        self.upload = None
         self.fail = ""
         self.completed = set()
         for seat in self.seats:
@@ -227,6 +322,33 @@ class Room:
                 seat.away = self.changed
         # Previous public messages are now all visible in the lobby.
         self.chat = deque(((0, msg) for _, msg in self.chat), maxlen=25)
+
+    def request_checkpoint(self):
+        if self.upload and self.turn - self.upload.at > 150:
+            self.upload = None
+        if not self.series or not self.turn or self.turn % CP_PERIOD:
+            return
+        live = [p for p in self.seats if p.ws and not p.bot and not p.resigned and p.loaded and p.cp]
+        if live:
+            # Rotate the writer. A second client independently hashes the same
+            # state but never uploads a second copy. A single human can play bots.
+            i = (self.turn // CP_PERIOD - 1) % len(live)
+            self.upload = CheckpointUpload(self, (live[i:] + live[:i])[:2])
+
+    def checkpoint_for(self, hello, start, through):
+        if not self.series or hello.get("cp") != 1 or hello.get("version") != self.version:
+            return None
+        if start and through - start < CP_PERIOD:
+            return None
+        before = hello.get("beforeCP")
+        if type(before) is not int or hello.get("round") != self.round:
+            before = through + 1
+        # A warm connection already has a newer world. Never rewind it, and
+        # never use a player turn beyond the delayed spectator release cutoff.
+        for cp in reversed(self.checkpoints):
+            if start < cp["at"] <= through and cp["at"] < before and cp["round"] == self.round:
+                return {**cp, "data": base64.b64encode(cp["data"]).decode("ascii")}
+        return None
 
     def cast(self, msg):
         for p in [*self.seats, *self.watchers]:
@@ -307,6 +429,8 @@ class Room:
         self.delayed.clear()
         self.batch.clear()
         self.archive.clear()
+        self.checkpoints.clear()
+        self.upload = None
         self.log.clear()
         self.log_turns = array('I')
         # Return network slots on the result screen, even if the tab stays open.
@@ -328,7 +452,7 @@ class Room:
             raise ValueError(self.fail)
         version = hello.get("version")
         if version != self.version and not (self.version in WATCH_BUILDS and version in WATCH_BUILDS):
-            raise ValueError("游戏版本不同，请所有玩家刷新页面后重新建房")
+            raise RulesetMismatch(self.version)
         if hello.get("type") == "watch":
             if hello.get("code") != self.watch_code or hello.get("token"):
                 raise ValueError("观战码无效")
@@ -350,7 +474,12 @@ class Room:
             raise ValueError("对局已开始，须从原标签页重连")
         if len(self.seats) >= MAX_SEATS:
             raise Busy("roomPlayers", "房间已满")
-        p = Seat(label(hello.get("name"), 12) or "领主", self.next_team())
+        name = label(hello.get("name"), 12) or "领主"
+        # A fresh process cannot prove ownership of a disconnected seat.
+        # Keep the grace period for its real token and do not allocate a ghost.
+        if any(not p.bot and p.disconnected and p.ws is None and p.name == name for p in self.seats):
+            raise ValueError("大厅仍保留同名离线席位，请用原连接重连，或等席位释放后再加入")
+        p = Seat(name, self.next_team())
         if hello.get("civilization") in CIVILIZATIONS:
             p.civilization = hello["civilization"]
         self.seats.append(p)
@@ -370,9 +499,27 @@ class Room:
         if self.series and msg.get("round") != self.round:
             return  # A command that crossed a round boundary cannot affect a new game.
         if typ == "say":
+            # Private messages are ephemeral. Never put them into the public
+            # catch-up buffer, even if a lobby seat later changes teams.
+            private = msg.get("team", False)
+            if type(private) is not bool:
+                return
+            point = msg.get("ping")
+            if point is not None and (not self.started or not private or not isinstance(point, dict)
+                                      or set(point) != {"x", "z"} or any(type(n) is not int or abs(n) > 368 for n in point.values())):
+                return
             text = label(msg.get("text"), 100)
             if text:
                 packet = dict(type="say", who=i, text=text)
+                if private:
+                    self.chat_id += 1
+                    packet.update(team=True, id=self.chat_id, name=p.name)
+                    if point is not None:
+                        packet["ping"] = point
+                    for seat in self.seats:
+                        if seat.team == p.team:
+                            seat.post(packet)
+                    return
                 if self.series:
                     self.chat_id += 1
                     packet.update(id=self.chat_id, name=p.name)
@@ -527,6 +674,7 @@ class Room:
             actions.extend([i, c] for c in p.pending)
             p.pending.clear()
         self.turn += 1
+        self.request_checkpoint()
         # Send and retain a single immutable UTF-8 payload. Decoded dicts
         # and Python integers for every unit ID multiply long-game RAM use.
         frame = pack([self.turn, actions]).encode()
@@ -566,9 +714,18 @@ class Room:
         return frames()
 
 
-async def sender(ws, queue):
+async def sender(ws, queue, prefix=None):
     try:
         while True:
+            if prefix is not None and queue.empty():
+                rows = list(islice(prefix, 32))
+                if rows:
+                    await ws.send(b'{"type":"history","rows":[' + b','.join(rows) + b']}', text=True)
+                    await asyncio.sleep(0)
+                else:
+                    prefix = None
+                    await ws.send('{"type":"historyEnd"}')
+                continue
             msg = await queue.get()
             if isinstance(msg, bytes):
                 await ws.send(msg, text=True)
@@ -596,6 +753,9 @@ async def client(ws):
         observer = hello["type"] == "watch"
         room, seat = admit(hello)
         seat.ws = ws
+        if not observer:
+            seat.disconnected = False
+        seat.cp = hello.get("cp") == 1 and room.version == hello["version"]
         seat.outbox = asyncio.Queue(160)
         through = room.through(seat)
         start = hello.get("after", 0)
@@ -611,37 +771,62 @@ async def client(ws):
             head["token"] = seat.key
         else:
             head.update(watchDelayMs=int(WATCH_DELAY * 1000), watchBatch=WATCH_BATCH if seat.batched else 1)
+        cp = room.checkpoint_for(hello, start, through)
+        if cp and hello.get("mounted") is True:
+            # A WebGL scene retains entity references. Re-enter with the
+            # same seat before replacing it, without transferring the CP twice.
+            head["reloadCP"] = True
+            start = through  # no old replay on the connection being replaced
+            cp = None
+        if cp:
+            head["checkpoint"] = cp
+            start = cp["at"]
         replay = room.replay(start, through)
+        # The browser can still save an entire local replay. Send its cold
+        # history only AFTER caught; it is never executed during initial sync.
+        prefix = None
+        if hello.get("archive") is True and seat.cp and not head.get("reloadCP"):
+            end = start if cp else hello.get("missingPrefix", 0)
+            if type(end) is int and 0 < end <= start:
+                prefix = room.replay(0, end)
         room.announce()
         if room.series:
             seen = hello.get("chatAfter", 0)
             seat.chat_id = seen if type(seen) is int and 0 <= seen <= room.chat_id else 0
             room.send_chat(seat, flush=room.return_at is not None)
         await ws.send(pack(head))
+        del head, cp
         while rows := list(islice(replay, 32)):
             batch = b'{"type":"replay","rows":[' + b','.join(rows) + b']}'
             await ws.send(batch, text=True)
             await asyncio.sleep(0)
         await ws.send(pack(dict(type="caught")))
-        writer = asyncio.create_task(sender(ws, seat.outbox))
+        writer = asyncio.create_task(sender(ws, seat.outbox, prefix))
         budget, last = 24, monotonic()
         async for raw in ws:
             if seat.ws is not ws or observer or seat not in room.seats:
                 return
+            msg = json.loads(raw)
+            if (room.upload and not room.finished and not room.fail and isinstance(msg, dict)
+                    and msg.get("type") == "cpPart" and room.upload.receive(room, seat, msg)):
+                # Strictly sequenced 4 KiB chunks have a separate per-checkpoint budget.
+                continue
             now = monotonic()
             budget, last = min(24, budget+(now-last)*12)-1, now
             if budget < 0:
                 await ws.close(4008, "rate")
                 return
-            msg = json.loads(raw)
             if isinstance(msg, dict):
-                room.receive(seat, msg)
+                if msg.get("type") == "cpProof" and room.upload:
+                    room.upload.receive(room, seat, msg)
+                else:
+                    room.receive(seat, msg)
     except (ConnectionClosed, TimeoutError, asyncio.TimeoutError, RecursionError):
         pass
     except ValueError as reason:
         if not seat:
             try:
-                if isinstance(reason, Busy):
+                if isinstance(reason, (Busy, RulesetMismatch)):
                     await ws.send(pack(reason.packet()))
                 else:
                     await ws.send(pack(dict(type="error", text=str(reason) if type(reason) is ValueError else "无效请求")))
@@ -657,6 +842,7 @@ async def client(ws):
         elif seat and seat.ws is ws and seat in room.seats:
             seat.ws = None
             seat.away = monotonic()
+            seat.disconnected = True
             if not room.started:
                 seat.ready = False
             room.announce()
@@ -675,7 +861,7 @@ def health(connection, request):
 async def main():
     origin = os.environ.get("ORIGIN", "https://games.renhanquan.com")
     port = int(os.environ.get("PORT", "8791"))
-    async with serve(client, "127.0.0.1", port, origins=[origin], process_request=health, max_size=3072,
+    async with serve(client, "127.0.0.1", port, origins=[origin], process_request=health, max_size=MAX_MESSAGE_BYTES,
                      max_queue=12, compression=None, ping_interval=15, ping_timeout=20, close_timeout=2,
                      extensions=[ServerPerMessageDeflateFactory(
                          server_max_window_bits=11, compress_settings={"memLevel": 4, "level": 1})]):

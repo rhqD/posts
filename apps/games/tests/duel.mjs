@@ -58,3 +58,21 @@ const run=(d,seconds)=>{for(let i=0;i<seconds*20&&!d.winner;i++)d.tick(.05)};
  assert.equal(d.winner,'blue');
  console.log('Player victory from starting resources');
 }
+
+{
+ const blue=new Settlement(),duel=new Duel(blue)
+ const b=blue.add('market',-19,18,4,4,true)
+ blue.stock[2]=200
+ assert(blue.trade(b,3,true))
+ const scout=blue.units[3],mine=blue.sites.find(s=>s.kind==='gold'&&!duel.known(s))
+ const move=p=>{scout.x=p.x;scout.z=p.z;duel.reveal()}
+ move(mine)
+ mine.amount-=5
+ move(blue.buildings[0])
+ const seen=mine.amount
+ mine.amount=0;mine.removed=true
+ const data=blue.save(duel.snapshot()),restored=new Duel(new Settlement(data),data)
+ assert.equal(restored.blue.orderTarget(mine.id).amount,seen)
+ assert.deepEqual(restored.red.market.base,[115,100,132])
+ assert.equal(restored.blue.market,restored.red.market)
+}

@@ -2,11 +2,13 @@ import {barrier,planned,isWall,Wall,Panel,wallLine,wallAxes,oblique,panelsInters
 import {type Plot,address,index,gx,gz,snap,tile,world,treeHalf,resourceHalf,footprint,oriented,overlaps,covers,eachCell,stampPlot} from './plots';
 import {fitWoodlines} from './wall-fit';
 import {channels,dockShore,shoals,water} from './water';
-import {byId,durability,grade,gathering,smithFamilies,Topic} from './technology';
+import {byId,subjectId,durability,grade,gathering,smithFamilies,Topic} from './technology';
 import {seaRows} from './geography';
 import {grand,huge,forestMap,islands,west,eastern,boundary,gridWidth,buildEdge,chunkSize,worldId} from './scale';
 import {deposits,bank, shore,width,bridges, clamp, fields, land, random, river, stone, trees} from './map';
-import {prerequisites,ages,maxAge,Project,upgradePlan,requirement,housing,yieldPerHarvest,depotBonus,baseline,discovery,exchangeRate,capacityPerWorker,requiredAge,unlocks} from './progression';
+import {disconnected} from './reachability';
+import {Market,lot} from './market';
+import {researchHome,prerequisites,ages,maxAge,Project,upgradePlan,requirement,housing,yieldPerHarvest,depotBonus,baseline,discovery,capacityPerWorker,requiredAge,unlocks} from './progression';
 
 export {requiredAge};
 export type Point={x:number,z:number};
@@ -18,8 +20,8 @@ export const catalogue={
  house:{title:'住宅',desc:'增加 5 人的人口上限',cost:[0,30,0,0],w:4.1,d:3.6,time:9,hp:450},
  lumber:{title:'伐木场',desc:'完工后村民自动伐木，就近交付',cost:[0,55,0,0],w:4.8,d:3.9,time:12,hp:500},
  quarry:{title:'采矿场',desc:'完工后村民自动采金或采石，就近交付',cost:[0,65,0,0],w:4.5,d:4.1,time:12,hp:500},
- mill:{title:'磨坊',desc:'就近存放所有食物',cost:[0,70,0,0],w:4.8,d:4.8,time:14,hp:600},
- field:{title:'农田',desc:'完工后自动耕种，收完休耕 20 秒',cost:[0,45,0,0],w:5,d:4,time:7,hp:150},
+ mill:{title:'磨坊',desc:'交付食物，管理全城自动补种',cost:[0,70,0,0],w:4.8,d:4.8,time:14,hp:600},
+ field:{title:'农田',desc:'收完后需补种，可在磨坊开启自动补种',cost:[0,45,0,0],w:5,d:4,time:7,hp:150},
  barracks:{title:'兵营',desc:'招募城镇卫兵',cost:[0,100,0,40],w:5.7,d:4.6,time:20,hp:850},
  hall:{title:'城镇中心',desc:'训练村民、存放所有物资，人口上限 +8',cost:[0,180,0,120],w:7.7,d:6.4,time:27,hp:1400},
  market:{title:'集市',desc:'出售物资或用黄金购买资源',cost:[0,85,0,0],w:5.2,d:4.3,time:15,hp:630},
@@ -33,8 +35,8 @@ export const catalogue={
  gate:{title:'城门',desc:'建在己方已完工的木墙或石墙上，可锁死或允许友方通行',cost:[0,25,0,40],...panelSize,time:10,hp:610},
  castle:{title:'城堡',desc:'自动防御、驻军与训练亲卫',cost:[0,100,0,260],w:7,d:6.6,time:45,hp:2300},
  monastery:{title:'修道院',desc:'训练修士',cost:[0,130,30,0],w:5.1,d:4.8,time:22,hp:780},
- workshop:{title:'工坊',desc:'生产攻城车',cost:[0,145,25,0],w:5.7,d:4.8,time:24,hp:850},
- dock:{title:'船坞',desc:'沿岸建造，生产渔船、运输船、贸易船和箭船',cost:[0,105,0,0],w:4.8,d:4.8,time:19,hp:980},
+ workshop:{title:'工坊',desc:'生产近战冲车与远程攻城器械',cost:[0,145,25,0],w:5.7,d:4.8,time:24,hp:850},
+ dock:{title:'船坞',desc:'沿岸建造，生产渔船、运输船、贸易船和四类战船',cost:[0,105,0,0],w:4.8,d:4.8,time:19,hp:980},
  monument:{title:'帝国纪念堂',desc:'获得持续的黄金收入',cost:[0,280,220,250],w:7.6,d:7.4,time:60,hp:2100}
 } as const;
 export type Kind=keyof typeof catalogue;
@@ -48,27 +50,38 @@ export const resources={
 } as const;
 export type Source=keyof typeof resources;
 import {bonus,savedPack,discount,Pack} from './civilizations';
-import {belongs,vessel,roles,Role,trainer,roster,primary,roleTitle,nextTier,builder,wheeled,mounted,trainingSeconds} from './roster';
+import {dismount} from './siege';
+import {ramSpeed,vehicle,seatsIn,canRide,trebuchetTicks,belongs,fleetLine,warship,vessel,roles,Role,trainer,roster,primary,roleTitle,nextTier,builder,wheeled,mounted,trainingSeconds} from './roster';
 export {roles,type Role,trainer,roster};
 export const slots=(s:Site)=>s.progress<1||s.removed?0:s.kind==='hall'?8:s.kind==='castle'?12:s.kind==='watch'?4:0;
 export {barrier};
 export type Job='idle'|'move'|'build'|'collect'|'store'|'repair'|'enter'|'trade';
-export type Formation='square'|'line'|'column';
-export type Mode='move'|'advance'|'patrol'|'enter';
-export type Order=Point & {mode:Mode;site?:number;construction?:true};
+import {slotsFor,Formation,Stance,Tactics,Link,military,canRetreat} from './tactics'
+export type {Formation} from './tactics'
+export type Mode='move'|'advance'|'patrol'|'enter'|'defend';
+export type Order=Point & {mode:Mode;site?:number;construction?:true;pace?:number};
+export type Research=Project & {role?:Role;topic?:string;toGate?:boolean;ticket?:number};
+export type Production={ticket:number,role?:Role,project?:Research};
+export const productionLimit=5;
 export interface Site extends Point{
- migrated?:boolean;campWood?:number;serial?:boolean;paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
+ // Tickets are local to one building. They order both kinds of paid work
+ // and prevent a delayed cancellation from targeting the next slot.
+ lastTicket?:number;tickets?:number[];waiting?:Research[];
+ reseeding?:boolean; migrated?:boolean;campWood?:number;serial?:boolean;paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
  gateBase?:{id:number,kind:Wall,hp:number};
- span?:number;locked?:boolean;durability?:number;level:number;upgrade?:Project & {role?:Role;topic?:string;toGate?:boolean};bonus?:Goods;
+ span?:number;locked?:boolean;durability?:number;level:number;upgrade?:Research;bonus?:Goods;
  id:number;kind:Source|Kind;building:boolean;w:number;d:number;amount:number;max:number;progress:number;rotation:number;
- queue:number;training:number;ready:number;fallen:number;treeIndex:number;removed:boolean; rally?:Point
+ queue:number;training:number;ready:number;fallen:number;treeIndex:number;removed:boolean; rally?:Point; rallyUnit?:number
 }
-export interface Person extends Point{
- hpBonus?:number;boarding?:number;landPassengers?:boolean;leg?:boolean;
+export interface Person extends Point,Tactics{
+ scouting?:number;hpBonus?:number;boarding?:number;bridgeAt?:number;landPassengers?:boolean;leg?:boolean;
  escort?:number;originMarket?:number;tradeHub?:number;rank?:number;shelter?:number;hold?:boolean;orders?:Order[];march?:Order;origin?:Point;chasing?:boolean|number;
- owner?:number;team?:number;enemy?:boolean;damage?:number;command?:number;strike?:number;flash?:number;deployment?:number;
+ owner?:number;team?:number;enemy?:boolean;damage?:number;command?:number;breach?:number;strike?:number;flash?:number;deployment?:number;
  id:number;role:Role;angle:number;job:Job;target:number;resume:number;good:number;load:number;work:number;
  exitRoute?:number[];route:number[];destination:Point|null;moving:boolean;stride:number;rev:number
+}
+export function packing(u:Person){
+ return !!(u.deployment&&(u.route.length||u.exitRoute?.length||u.job==='move'&&u.rev===0&&u.destination))
 }
 export function label(t:Site){return t.building?catalogue[t.kind as Kind].title:resources[t.kind as Source].title}
 export function buildingHealth(s:Site){
@@ -103,6 +116,10 @@ export function prepareValley(){
  stone.push({...home,r:4});
 }
 const N=gridWidth,H=N/2,K=N*N;
+// Let normal short searches finish without building any component labels.
+// Probe typical enclosures first. Only a near-exhaustive traversal
+// warrants a full connectivity check for unusually large fortifications.
+const probeSteps=4096,probeCells=32768,deepSearch=262144;
 const directions=[1,-1,N,-N,N+1,N-1,-N+1,-N-1];
 const sq=(a:number)=>a*a;
 const limit=boundary;
@@ -160,7 +177,24 @@ type Crossing={start:number;goal:number;grid:Uint8Array;segment:number[]};
 class Paths{
  private corridors:Crossing[]=[];
  // Every team has its own gate permissions, with shared pathfinding buffers.
+ // Neutral animals cannot pass any gate. Allocate this mask only in battle.
+ wild?:Uint8Array
+ enableWildlife(sites:Site[]){
+   if(this.wild)return
+   this.wild=this.terrain.slice()
+   for(const s of sites)if(s.building&&!s.removed&&!planned(s)&&s.kind!=='field')stampPlot(this.wild,footprint(s))
+ }
  private teams=new Map<number,Uint8Array>();
+ // A later route can reuse a corridor. Its contents and LRU order affect lockstep.
+ checkpointRoutes(){
+   return this.corridors.map(({start,goal,grid,segment})=>({
+     start,goal,team:[...this.teams].find(([,g])=>g===grid)![0],segment
+   }))
+ }
+ restoreRoutes(rev:number,rows:ReturnType<Paths['checkpointRoutes']>){
+   this.rev=rev
+   this.corridors=rows.map(({start,goal,team,segment})=>({start,goal,grid:this.teams.get(team)!,segment}))
+ }
  configure(teams:number[]){
    for(const team of new Set(teams))this.teams.set(team,new Uint8Array(K))
  }
@@ -244,6 +278,7 @@ class Paths{
  }
  buildings(sites:Site[]){
    this.corridors.length=0;this.rev++;
+   this.wild?.set(this.terrain)
    if(this.teams.size){for(const grid of this.teams.values())grid.set(this.terrain)}
    else{this.blocked.set(this.terrain);this.redGrid.set(this.terrain)}
    for(const s of sites)if(s.building&&!s.removed&&!planned(s)&&s.kind!=='field')this.raster(s)
@@ -254,6 +289,7 @@ class Paths{
  }
  private raster(s:Site){
    const plot=footprint(s),open=s.kind==='gate'&&s.progress===1&&!s.locked;
+   if(this.wild)stampPlot(this.wild,plot)
    if(this.teams.size){
      for(const [team,grid] of this.teams)if(!open||team!==s.team)stampPlot(grid,plot);
      return
@@ -299,7 +335,7 @@ class Paths{
  // A* for the individual formation slots. Costs and the octile heuristic
  // are integers, so the next priority can only be 0..28 above the current one.
  private toward(start:number,goal:number,grid:Uint8Array){
-   if(goal<0)return -1;
+   if(goal<0||disconnected(grid,this.rev,start,goal))return -1;
    const bucket=this.frontier,g=this.distances,prev=this.prev;
    const tx=goal%N,tz=Math.floor(goal/N);
    const estimate=(a:number)=>{
@@ -313,7 +349,7 @@ class Paths{
      seen[start]=this.generation
    }else g.fill(2147483647);
    g[start]=0;
-   let priority=estimate(start),pending=1;
+   let priority=estimate(start),pending=1,expanded=0;
    for(let i=0;i<29;i++)(bucket[i]??=[]).length=0;
    bucket[priority%29].push(start);
    while(pending){
@@ -321,6 +357,8 @@ class Paths{
      const k=bucket[priority%29].pop()!;pending--;
      if(k===goal)return k;
      if(g[k]+estimate(k)!==priority)continue;
+     if((++expanded===probeSteps||expanded===deepSearch)&&
+        disconnected(grid,this.rev,start,goal,expanded===probeSteps?probeCells:K))return -1;
      for(const off of directions){
        const a=k+off,diag=Math.abs(off)>1&&Math.abs(off)!==N;
        const cost=g[k]+(diag?14:10);
@@ -336,7 +374,7 @@ class Paths{
  // Long journeys within a formation share a verified middle section. Both
  // connectors are still searched on the current grid with diagonal clearance.
  private journey(u:Person,start:number,goal:number,grid:Uint8Array){
-   if(goal<0)return null;
+   if(goal<0||disconnected(grid,this.rev,start,goal))return null;
    const nearby=(a:number,b:number)=>Math.abs(gx(a)-gx(b))<24&&Math.abs(gz(a)-gz(b))<24;
    const long=grand&&Math.max(Math.abs(gx(goal)-gx(start)),Math.abs(gz(goal)-gz(start)))>58;
    if(long){
@@ -363,7 +401,7 @@ class Paths{
  }
  // Selecting a buried trunk starts work on an exposed edge of the same
  // connected grove. Only a tree touching the previous row can be considered.
- woodline(u:Person,tree:Site){
+ woodline(u:Person,tree:Site,observe?:(s:Site)=>Site|undefined){
    const red=u.team??!!u.enemy;
    if(this.resourceSpot(tree,red,woodEdge)>=0)return tree;
    const seen=new Set([tree.id]),queue=[tree],span=2*treeHalf+1;
@@ -373,7 +411,7 @@ class Paths{
      while(head<end){
        const t=queue[head++],center=cell(t);
        for(const s of this.nearby(t,(span+1)*.5)){
-         if(s.kind!=='tree'||s.removed||seen.has(s.id))continue;
+         if(s.kind!=='tree'||s.removed||seen.has(s.id)||observe&&observe(s)!==s)continue;
          const k=cell(s);
          if(Math.abs(stepX(k)-stepX(center))>span||Math.abs(gz(k)-gz(center))*2>span)continue;
          seen.add(s.id);
@@ -416,6 +454,25 @@ class Paths{
    const distant=grand&&dist(u,p)>36;
    const work=edge?this.resourceSpot(site,u.team??!!u.enemy,edge,distant?u:undefined):-1;
    if(edge&&work<0)return null;
+   const radius=.93,axis=oblique(site);
+   const usable=(k:number)=>{
+     const dx=gx(k)-p.x,dz=gz(k)-p.z;
+     const gap2=axis?wallGapSquared(axis,dx,dz,site.span):
+       sq(Math.max(0,Math.abs(dx)-site.w*.5))+sq(Math.max(0,Math.abs(dz)-site.d*.5));
+     return !this.base[k]&&(!plan||gap2>.34*.34)&&(edge?exposed(edge,grid,center,k):site.kind==='field'
+        ?Math.abs(dx)<=site.w*.31&&Math.abs(dz)<=site.d*.31:gap2<=radius*radius)
+   }
+   // An unreachable centre does not imply an unreachable building. A wall
+   // usually has one walkable face in each of two different components.
+   const approaches=()=>{
+     const cells:number[]=[]
+     const w=Math.ceil(site.w+2),h=Math.ceil(site.d+2)
+     for(let j=-h;j<=h;j++)for(let i=-w;i<=w;i++){
+       const k=center+j*N+i
+       if(!grid[k]&&usable(k))cells.push(k)
+     }
+     return cells
+   }
    if(distant){
      // A worker must reach the outside of the future wall, even on a long march.
      const a=wallAxes(site.rotation),side=((u.z-p.z)*a.x-(u.x-p.x)*a.z)<0?-1:1;
@@ -424,6 +481,18 @@ class Paths{
      if(target>=0&&(edge||distance<=.93&&(!plan||distance>.34))){
        const route=this.journey(u,start,target,grid);
        if(route)return route
+     }
+     const spots=approaches()
+     if(spots.every(k=>disconnected(grid,this.rev,start,k)))return null
+     // The default wall approach can be on the inside. Try the face
+     // nearest the attacker once, then preserve local work-spot selection.
+     if(barrier(site.kind)){
+       const distance2=(k:number)=>sq(gx(k)-u.x)+sq(gz(k)-u.z)
+       const near=spots.reduce((a,b)=>a<0||distance2(b)<distance2(a)?b:a,-1)
+       if(near!==target){
+         const route=this.journey(u,start,near,grid)
+         if(route)return route
+       }
      }
    }
    // A local work order must not clear 2.36 million cells.
@@ -434,17 +503,14 @@ class Paths{
      seen[start]=this.generation
    }else prev.fill(-1);
    prev[start]=start;queue[0]=start;
-   const radius=.93,axis=oblique(site);
    // Workers on the same job prefer separate, adjacent work spots.
    const reserved=people.filter(a=>a!==u&&a.target===site.id).map(a=>a.route.length?a.route[0]:cell(a));
    let fallback=-1,stopAfter=K;
    while(head<tail&&head<stopAfter){
+     if((head===probeSteps||head===deepSearch)&&fallback<0&&
+        approaches().every(k=>disconnected(grid,this.rev,start,k,head===probeSteps?probeCells:K)))return null
      const k=queue[head++];
-     const dx=gx(k)-p.x,dz=gz(k)-p.z;
-     const gap2=axis?wallGapSquared(axis,dx,dz,site.span):
-       sq(Math.max(0,Math.abs(dx)-site.w*.5))+sq(Math.max(0,Math.abs(dz)-site.d*.5));
-     if(!this.base[k]&&(!plan||gap2>.34*.34)&&(edge?exposed(edge,grid,center,k):site.kind==='field'
-        ?Math.abs(dx)<=site.w*.31&&Math.abs(dz)<=site.d*.31:gap2<=radius*radius)){
+     if(usable(k)){
        if(!reserved.some(a=>sq(gx(a)-gx(k))+sq(gz(a)-gz(k))<.77)){found=k;break}
        if(fallback<0){fallback=k;stopAfter=head+320}
      }
@@ -469,7 +535,7 @@ class Paths{
 }
 // Shared by both factions. Entries retain their IDs after depletion so a worker
 // on the return journey can still look up its former resource.
-class SiteIndex{
+export class SiteIndex{
  byId=new Map<number,Site>();
  structures:Site[]=[];
  objects:Site[]=[];
@@ -502,8 +568,13 @@ class SiteIndex{
  }
 }
 const noTraits:Pack['traits']={};
+import {emptyColumns,updateMarches,trackMarch,restoreColumns,engine,leash,separated} from './marches'
+import {BattleEvents} from './battle-events'
 export class Settlement{
- age=1;formation:Formation='square';groups:Record<number,number[]>={};
+ events=new BattleEvents()
+ marches=emptyColumns()
+ autoReseed=false
+ age=1;formation:Formation='square';groups:Record<number,number[]>={};groupNames:Record<number,string>={};
  get active(){return this.units.filter(u=>!u.shelter)}
  learned=new Set<string>();
  research:Partial<Record<Kind,number>>={};
@@ -533,6 +604,11 @@ export class Settlement{
  get structures(){return this.index?.structures??this.sites}
  get objects(){return this.index?.objects??this.sites}
  nearby(p:Point,r:number){return this.index?.near(p,r)??this.sites}
+ orderFailed(message:string){
+   this.events.lastRejection=message
+   this.events.rejected++
+   this.tell(message)
+ }
  tell:(msg:string)=>void=()=>{};income:(s:Site,i:number,n:number)=>void=()=>{};
  pack?:Pack;
  get civilization(){return this.pack?.id}
@@ -543,8 +619,13 @@ export class Settlement{
    return rule?.families.some(f=>f===roles[role].family)?rule:undefined
  }
  permits(role:Role){return belongs(role,this.civilization)}
- speedOf(role:Role){const spec=roles[role];return spec.speed*(1+bonus(this.pack,spec.family,'speed')/100)}
+ speedOf(role:Role,cart?:Person){
+   const spec=roles[role],crew=role==='siege'&&cart?this.garrison(cart).length:0
+   return spec.speed*(1+bonus(this.pack,spec.family,'speed')/100)*(1+crew*ramSpeed)
+ }
+ readonly market:Market;
  constructor(saved?:string,opponent?:Settlement){
+   this.market=opponent?.market??new Market();
    prepareValley();
    this.paths=opponent?.paths??new Paths((p,r)=>this.nearby(p,r));
    this.index=opponent?.index??(huge?new SiteIndex():undefined);
@@ -554,15 +635,16 @@ export class Settlement{
      this.nextId=1000000;
      if(saved){
        const d=JSON.parse(saved).duel.red;this.pack=savedPack(d.civilization);
-       this.units=d.units;this.stock=d.stock;this.delivered=d.delivered;
+       this.units=d.units;this.autoReseed=d.autoReseed===true;this.events.restore(d.stats);this.marches=restoreColumns(d.marches,d.units);this.stock=d.stock;this.delivered=d.delivered;
        this.age=d.age;this.nextId=d.nextId;
        this.promotions=d.promotions||{};this.restoreResearch(d.research,d.learned);
-       this.restoreRoutes()
+       this.restoreRoutes(d.trebuchetTicks)
      }
      return
    }
    if(saved){
      const d=JSON.parse(saved);this.pack=savedPack(d.civilization);
+     if(d.market!==undefined)this.market.restore(d.market);
      if(d.format!==2||d.world!==worldId)throw new Error('incompatible save');
      if(huge){
        // This world has a versioned deterministic layout. Rebuild untouched
@@ -595,7 +677,7 @@ export class Settlement{
            building:false,level:1,progress:1,rotation:0,queue:0,training:0,ready:0,treeIndex:-1})
        }
      }
-     this.groups=d.groups||{};this.formation=d.formation||'square';
+     this.autoReseed=d.autoReseed===true;this.events.restore(d.stats);this.marches=restoreColumns(d.marches,d.units);this.groups=d.groups||{};this.groupNames=d.groupNames||{};this.formation=d.formation||'square';
      this.stock=d.stock;this.delivered=d.delivered;this.time=d.time;this.units=d.units;this.sites=d.sites;this.nextId=d.nextId;
      this.age=Number.isInteger(d.age)?clamp(d.age,1,maxAge):1;
      for(const s of this.sites){
@@ -603,6 +685,8 @@ export class Settlement{
          if(s.amount>0&&!s.removed)s.amount+=mineStock-s.max;
          s.max=mineStock
        }
+       // Legacy timers are spent plots. Loading a game must never buy seed.
+       if(s.kind==='field')s.ready=0
        // Old flocks used a regrowth timer. A depleted animal stays depleted.
        if(s.kind==='sheep'||s.kind==='deer'||s.kind==='berry'){
          s.ready=0;
@@ -617,7 +701,7 @@ export class Settlement{
      if(!huge)this.treeLayout=restoreForest(this.sites);
      if(!this.objects.some(s=>s.kind==='fish'))this.addFish();
      this.paths.reset(this.sites);
-     this.restoreRoutes();
+     this.restoreRoutes(d.trebuchetTicks);
      return
    }
    this.add('hall',home.x,home.z,7.7,6.4,true);
@@ -645,8 +729,11 @@ export class Settlement{
    this.addFish();
    this.paths.reset(this.sites)
  }
- private restoreRoutes(){
+ private restoreRoutes(savedTicks=60){
    for(const u of this.units){
+     // Saves before timed deployment used a 60-step scale.
+     if(u.role==='trebuchet'&&u.deployment)
+       u.deployment=Math.round(clamp(u.deployment/(savedTicks||60),0,1)*trebuchetTicks);
      u.rev=0;
      if(u.shelter||vessel(u.role)||u.exitRoute?.length)continue;
      // A save made aboard a retired public ferry resumes on the departure
@@ -685,27 +772,93 @@ export class Settlement{
        return false
      })
    }
-   return JSON.stringify({format:2,civilization:this.civilization,mineStock,world:worldId,firstTree,forestSize:huge?trees.length:undefined,grove,
+   return JSON.stringify({format:2,market:this.market.base,trebuchetTicks,civilization:this.civilization,mineStock,world:worldId,firstTree,forestSize:huge?trees.length:undefined,grove,
      harvest,depositCount:harvest?deposits.length:undefined,stock,delivered,time,units,sites:savedSites,
-     nextId,age,research,learned:[...this.learned],promotions:this.promotions,duel,groups:this.groups,formation:this.formation})
+     nextId,autoReseed:this.autoReseed,stats:this.events.stats(),marches:this.marches,age,research,learned:[...this.learned],promotions:this.promotions,duel,groups:this.groups,groupNames:this.groupNames,formation:this.formation})
  }
  level(k:Kind){return k==='hall'?this.age:this.research[k]??baseline(k)}
  get carry(){return capacityPerWorker(2+grade(this.learned,'haul'))}
- get fallow(){return this.learned.has('crop2')?12:20}
+ get reseedSeconds(){return this.learned.has('crop2')?4:catalogue.field.time}
+ get canAutoReseed(){return this.autoReseed&&this.buildings.some(b=>b.kind==='mill'&&b.progress===1)}
+ setAutoReseed(b:Site,on:boolean){
+   if(b.kind!=='mill'||!this.owns(b)||b.progress!==1||b.removed)return false
+   this.autoReseed=on
+   this.tell(on?'自动补种已开启':'自动补种已关闭')
+   return true
+ }
+ private replant(u:Person,s:Site){
+   if(s.kind!=='field'||!this.owns(s)||s.removed||!builder(u.role)||s.amount)return false
+   if(s.reseeding)return this.task(u,'build',s)
+   if(s.progress!==1)return false
+   const missing=this.short(catalogue.field.cost)
+   if(missing){this.tell('农田已收完 · '+missing);return false}
+   if(!this.task(u,'build',s))return false
+   this.pay(catalogue.field.cost)
+   s.reseeding=true;s.progress=0
+   return true
+ }
+ workload(b:Site){return b.queue+Number(!!b.upgrade)+(b.waiting?.length??0)}
+ private nextTicket(b:Site){
+   // Old saves always finish their active research before resuming training.
+   if(!b.tickets&&b.queue)b.tickets=Array.from({length:b.queue},(_,i)=>i+1);
+   return b.lastTicket=(b.lastTicket??b.queue)+1
+ }
+ production(b:Site){
+   const items:Production[]=[];
+   if(b.upgrade)items.push({ticket:b.upgrade.ticket??0,project:b.upgrade});
+   for(let i=0;i<b.queue;i++)items.push({ticket:b.tickets?.[i]??i+1,role:b.line?.[i]??this.troop(b)});
+   if(b.waiting?.length){
+     for(const project of b.waiting)items.push({ticket:project.ticket!,project});
+     items.sort((a,b)=>a.ticket-b.ticket)
+   }
+   return items
+ }
+ private dispatch(b:Site){
+   const first=b.waiting?.[0];
+   if(!b.upgrade&&first&&(!b.queue||first.ticket!<b.tickets![0])){
+     b.upgrade=b.waiting!.shift();
+     if(!b.waiting!.length)delete b.waiting;
+     delete b.serial
+   }
+ }
+ private enqueue(b:Site,job:Research,message:string){
+   this.pay(job.cost);
+   job.ticket=this.nextTicket(b);
+   if(!this.workload(b))b.upgrade=job;
+   else (b.waiting??=[]).push(job);
+   this.tell(b.upgrade===job?message:'已加入研究队列');
+   return true
+ }
+ projectFor(b:Site,topic?:string,role?:Role){
+   if(!b.upgrade&&!b.waiting)return;
+   const matches=(p:Research)=>!p.toGate&&p.topic===topic&&p.role===role;
+   return b.upgrade&&matches(b.upgrade)?b.upgrade:b.waiting?.find(matches)
+ }
  workingOn(id:string){
-   return this.structures.find(b=>b.upgrade?.topic===id&&!b.removed&&this.owns(b))
+   return this.structures.find(b=>!b.removed&&this.owns(b)&&this.projectFor(b,id))
+ }
+ productionSite(kind:Site['kind'],preferred?:Site){
+   let best:Site|undefined,score=Infinity;
+   for(const b of this.structures){
+     if(b.kind!==kind||b.removed||b.progress!==1||!this.owns(b))continue;
+     const n=this.workload(b);
+     if(n<score||n===score&&b===preferred){best=b;score=n}
+     if(!score&&(!preferred||best===preferred))break
+   }
+   return best
  }
  labFor(t:Topic,preferred?:Site){
-   const score=(b:Site)=>(b.upgrade?100:0)+(b===preferred?-10:b.queue);
-   return this.workingOn(t.id)||this.buildings.filter(b=>b.kind===t.kind&&b.progress===1).sort((a,b)=>score(a)-score(b))[0]
+   return this.workingOn(t.id)||this.productionSite(t.kind,preferred)
  }
  topicBlocker(t:Topic,b?:Site){
    if(this.learned.has(t.id))return '已研究';
-   if(this.workingOn(t.id))return '研究中';
+   if(t.subject&&this.researchAt(t.subject))return '研究中';
+   const lab=this.workingOn(t.id);
+   if(lab)return lab.upgrade?.topic===t.id?'研究中':'已排队';
    if(this.age<t.age)return '需进入'+ages[t.age];
    if(t.requires&&!this.learned.has(t.requires))return '先研究'+byId.get(t.requires)!.title;
    if(!b||b.kind!==t.kind||!b.building||b.removed||!this.owns(b)||b.progress<1)return '需建成'+catalogue[t.kind].title;
-   if(b.upgrade)return '建筑忙碌';
+   if(this.workload(b)>=productionLimit)return '生产队列已满';
    if(t.kind==='smith'&&t.id.includes('Attack')&&this.researchAt('smith'))return '旧锻造项目研究中';
    return this.short(t.cost)
  }
@@ -714,9 +867,7 @@ export class Settlement{
    if(!t)return false;
    const reason=this.topicBlocker(t,b);
    if(reason){this.tell(reason);return false}
-   this.pay(t.cost);
-   b.upgrade={cost:t.cost,time:t.time,elapsed:0,topic:id};
-   this.tell('开始研究'+t.title);return true
+   return this.enqueue(b,{cost:t.cost,time:t.time,elapsed:0,topic:id},'开始研究'+t.title)
  }
  // Old games used one level for all attack branches and another for transport.
  private inheritLines(){
@@ -729,14 +880,14 @@ export class Settlement{
    s.durability=durability(this.learned,s.kind as Kind);
    if(s.kind==='field'){
      const next=yieldPerHarvest(s.level);
-     if(!s.ready)s.amount+=next-s.max;
+     if(s.amount>0)s.amount+=next-s.max;
      s.max=next;
    }
  }
- rank(r:Role){return r==='galley'?grade(this.learned,'fleet'):primary(r)?this.level(trainer[r])-baseline(trainer[r]):this.promotions[r]||0}
+ rank(r:Role){return fleetLine(r)?grade(this.learned,fleetLine(r)):primary(r)?this.level(trainer[r])-baseline(trainer[r]):this.promotions[r]||0}
  private promote(u:Person){u.rank=this.rank(u.role);if(u.role==='worker'&&this.learned.has('loom1'))u.hpBonus=15}
  studying(r:Role){
-   return primary(r)?this.researchAt(trainer[r]):this.buildings.find(b=>b.upgrade?.role===r)
+   return primary(r)?this.researchAt(trainer[r]):this.buildings.find(b=>this.projectFor(b,undefined,r))
  }
  studyBlocker(b:Site,r:Role){
    if(!b.building||b.kind!==trainer[r]||b.removed||b.progress<1||!this.owns(b))return '需要对应建筑';
@@ -744,7 +895,7 @@ export class Settlement{
    const next=nextTier(r,this.rank(r));
    if(!next)return '进阶已完成';
    if(this.studying(r))return '全城正在研究';
-   if(b.upgrade)return '这座建筑正在研究';
+   if(this.workload(b)>=productionLimit)return '生产队列已满';
    if(this.age<next.age)return '需进入'+ages[next.age];
    return this.short(next.cost)
  }
@@ -753,8 +904,7 @@ export class Settlement{
    if(reason){this.tell(reason);return false}
    if(primary(r))return this.startUpgrade(b);
    const plan=nextTier(r,this.rank(r))!;
-   this.pay(plan.cost);b.upgrade={cost:plan.cost,time:plan.time,elapsed:0,role:r};
-   this.tell('开始研究'+plan.title);return true
+   return this.enqueue(b,{cost:plan.cost,time:plan.time,elapsed:0,role:r},'开始研究'+plan.title)
  }
  // Old saves used two extra worker types. Use their historical costs only
  // while loading, never as live roles or as part of the multiplayer roster.
@@ -801,6 +951,11 @@ export class Settlement{
      const high=Math.max(baseline(k),saved?.[k]||0,...own.filter(b=>b.kind===k).map(b=>b.level));
      if(high>baseline(k))this.research[k]=Math.min(this.age,high)
    }
+   // Older saves record shared improvements as subject levels only.
+   for(const t of byId.values())if(t.subject&&t.level){
+     if(this.learned.has(t.id))this.research[t.subject]=Math.max(this.level(t.subject),t.level);
+     if(this.level(t.subject)>=t.level)this.learned.add(t.id)
+   }
    this.inheritLines();
    this.restoreVillagers();
    // Refuse to overwrite a save when an author has removed or renamed a unit.
@@ -811,10 +966,14 @@ export class Settlement{
    for(const b of own)if(b.line?.some(r=>!this.permits(r)))throw Error('Unavailable queued unit');
    const pending=new Set<string>();
    for(const b of own){
+     if(b.queue&&!b.tickets){
+       b.tickets=Array.from({length:b.queue},(_,i)=>i+1);
+       b.lastTicket??=b.queue
+     }
      // Earlier land queues kept receipts for units that had already spawned.
      if(b.paid&&b.paid.length>b.queue)b.paid.splice(0,b.paid.length-b.queue);
-     if(b.upgrade&&!b.upgrade.toGate){
-       const job=b.upgrade;
+     for(const {project:job} of this.production(b)){
+       if(!job||job.toGate)continue;
        // Training stores a fraction. Age projects store seconds, so rescale
        // legacy saves once while preserving progress and the paid cost.
        if(b.kind==='hall'&&!job.topic&&!job.role){
@@ -828,7 +987,7 @@ export class Settlement{
        const key=job.topic?'topic:'+job.topic:job.role?'unit:'+job.role:'building:'+b.kind;
        const stale=job.topic?!byId.has(job.topic)||this.learned.has(job.topic):
          !job.role&&b.level<this.level(b.kind as Kind);
-       if(stale||pending.has(key))this.cancelUpgrade(b);
+       if(stale||pending.has(key))this.cancelUpgrade(b,job.ticket??0);
        else pending.add(key)
      }
      this.applyResearch(b)
@@ -847,19 +1006,32 @@ export class Settlement{
    this.promote(u);this.units.push(u);return u
  }
  private lookup(id:number){return this.index?this.index.byId.get(id):this.sites.find(s=>s.id===id)}
+ // The acting side's team mask, independent of local camera and spectator mode.
+ canSee?:(p:Point)=>boolean
+ scouted:(Point & {seat:number})[]=[]
+ observe?:(s:Site)=>Site|undefined
+ orderTarget(id:number){
+   const s=this.lookup(id)
+   if(s&&!s.building&&this.observe){
+     const known=this.observe(s)
+     return known&&!known.removed?known:undefined
+   }
+   return s?.removed?undefined:s
+ }
  site(id:number){const s=this.lookup(id);return s?.removed?undefined:s}
  get buildings(){return this.structures.filter(s=>s.building&&!s.removed&&this.owns(s))}
  get capacity(){return Math.min(200,this.buildings.reduce((n,s)=>n+(s.progress<1?0:housing(s.kind,s.level)),0))}
  get reserved(){return this.buildings.reduce((n,b)=>n+b.queue,0)}
  short(c:readonly number[]){const i=c.findIndex((a,i)=>a>this.stock[i]);return i<0?'':names[i]+'不足，还差 '+(c[i]-this.stock[i])}
  pay(c:readonly number[],factor=1){c.forEach((n,i)=>this.stock[i]-=Math.round(n*factor))}
- researchAt(kind:Site['kind']){return this.structures.find(s=>s.kind===kind&&!s.removed&&s.upgrade&&!s.upgrade.toGate&&!s.upgrade.role&&!s.upgrade.topic&&this.owns(s))}
+ researchAt(kind:Site['kind']){return this.structures.find(s=>s.kind===kind&&!s.removed&&this.owns(s)&&this.projectFor(s))}
  get advancing(){return this.researchAt('hall')}
  upgradeBlocker(s:Site){
    if(!this.owns(s)||!s.building||s.progress<1||s.removed)return '请先完成建造';
    if(s.upgrade?.toGate)return '正在改建城门';
-   if(s.upgrade?.topic)return '这座建筑正在研究科技';
-   if(s.upgrade?.role)return '这座建筑正在研究其他兵种';
+   const home=researchHome(s.kind);
+   if(home)return '请前往'+catalogue[home].title+'研究';
+   if(this.workload(s)>=productionLimit)return '生产队列已满';
    if(this.researchAt(s.kind))return s.kind==='hall'?'正在推进时代':'全城正在研究这项科技';
    const plan=upgradePlan(s);
    if(!plan)return s.kind==='hall'?'已达帝国时代':'此类科技已全部研究';
@@ -873,15 +1045,22 @@ export class Settlement{
    const reason=this.upgradeBlocker(s);
    if(reason){this.tell(reason);return false}
    const plan=upgradePlan(s)!;
-   this.pay(plan.cost);
-   s.upgrade={...plan,elapsed:0};
-   this.tell(s.kind==='hall'?'开始迈向'+ages[this.age+1]:'开始研究'+discovery(s.kind as Kind,s.level+1));
-   return true
+   return this.enqueue(s,{...plan,elapsed:0},s.kind==='hall'?'开始迈向'+ages[this.age+1]:'开始研究'+discovery(s.kind as Kind,s.level+1))
  }
- cancelUpgrade(s:Site){
-   if(!s.upgrade||!this.owns(s))return false;
-   this.pay(s.upgrade.cost,-1);
-   delete s.upgrade;this.tell('已取消，物资已退回');
+ cancelUpgrade(s:Site,ticket?:number){
+   if(s.removed||!this.owns(s))return false;
+   const active=s.upgrade;
+   if(active&&(ticket===undefined||ticket===(active.ticket??0))){
+     this.pay(active.cost,-1);
+     delete s.upgrade;
+     this.dispatch(s)
+   }else{
+     const i=s.waiting?.findIndex(job=>job.ticket===ticket)??-1;
+     if(i<0)return false;
+     this.pay(s.waiting!.splice(i,1)[0].cost,-1);
+     if(!s.waiting!.length)delete s.waiting
+   }
+   this.tell('已取消，物资已退回');
    return true
  }
  toggleGate(s:Site){
@@ -910,6 +1089,7 @@ export class Settlement{
    job.elapsed+=dt;
    if(job.elapsed+1e-8<job.time)return;
    delete s.upgrade;
+   this.dispatch(s);
    // Only saves made before gates became worker-built can contain this job.
    if(job.toGate){
      const loss=(s.damage||0)/buildingHealth(s);
@@ -920,11 +1100,12 @@ export class Settlement{
    if(job.topic){
      const t=byId.get(job.topic)!;
      this.learned.add(t.id);
-     if(t.id==='loom1'||t.id.startsWith('fleet'))for(const u of this.units)this.promote(u);
-     if(t.id.startsWith('masonry'))for(const b of this.buildings)this.applyResearch(b);
-     if(t.id==='crop2')for(const field of this.buildings){
-       if(field.kind==='field'&&field.ready)field.ready=Math.max(this.time,field.ready-8)
+     if(t.subject&&t.level){
+       this.research[t.subject]=t.level;
+       for(const b of this.buildings)if(b.kind===t.subject)this.applyResearch(b)
      }
+     if(t.id==='loom1'||t.kind==='dock')for(const u of this.units)this.promote(u);
+     if(t.id.startsWith('masonry'))for(const b of this.buildings)this.applyResearch(b);
      this.tell(t.title+'研究完成 · 全城生效');return
    }
    if(job.role){
@@ -939,6 +1120,7 @@ export class Settlement{
    }else{
      const k=s.kind as Kind;
      this.research[k]=s.level+1;
+     if(researchHome(k))this.learned.add(subjectId(k,s.level+1));
      if(k==='smith')this.inheritLines();
      for(const b of this.buildings)if(b.kind===k)this.applyResearch(b);
      for(const u of this.units)if(trainer[u.role]===k)this.promote(u);
@@ -948,9 +1130,10 @@ export class Settlement{
  trade(s:Site,index:number,buy:boolean){
    if(s.kind!=='market'||s.removed||s.progress<1||!this.owns(s)||![0,1,3].includes(index))return false;
    const from=buy?2:index,to=buy?index:2;
-   if(this.stock[from]<50){this.tell(names[from]+'不足 50');return false}
-   const gain=exchangeRate(s.level);
-   this.stock[from]-=50;this.stock[to]+=gain;
+   const quote=this.market.quote(index,s.level),cost=buy?quote.buy:lot,gain=buy?lot:quote.sell;
+   if(this.stock[from]<cost){this.orderFailed(names[from]+'不足，需要 '+cost);return false}
+   this.stock[from]-=cost;this.stock[to]+=gain;
+   this.market.settle(index,buy);
    this.tell('交易完成 · +'+gain+' '+names[to]);return true
  }
  troop(b:Site):Role{return b.line?.[0]||roster(b.kind)||'guard'}
@@ -963,7 +1146,8 @@ export class Settlement{
  }
  // Quote the *next* queue slot separately from the job already in progress.
  nextDuration(b:Site|undefined,role:Role){
-   return this.productionTime(role,!!b?.queue&&b.line?.[b.queue-1]===role)
+   const tail=b?.waiting?.at(-1);
+   return this.productionTime(role,!!b?.queue&&b.line?.[b.queue-1]===role&&(!tail||tail.ticket!<b.tickets![b.queue-1]))
  }
  private productionTime(role:Role,repeat:boolean){
    const base=trainingSeconds(role,this.rank(role),this.learned.has('shipwright1'));
@@ -971,33 +1155,46 @@ export class Settlement{
    return rule?Math.round(base*rule.timePercent/10)/10:base
  }
  private completed(s:Site,role:Role){
-   s.queue--;s.line?.shift();s.paid?.shift();s.training=0;
+   s.queue--;s.line?.shift();s.paid?.shift();s.tickets?.shift();s.training=0;
+   this.dispatch(s);
    // Only a real launch/spawn can pass the bonus down the line.
-   if(s.queue&&s.line?.[0]===role&&this.serialFor(role))s.serial=true;
+   if(!s.upgrade&&s.queue&&s.line?.[0]===role&&this.serialFor(role))s.serial=true;
    else delete s.serial
  }
- recruit(b:Site,requested?:Role,batch=false){
+ recruit(b:Site,requested?:Role,batch:boolean|number=false){
+   const count=typeof batch==='boolean'?(batch?5:1):batch
+   if(!Number.isInteger(count)||count<1||count>5)return false
    const kind=requested||roster(b.kind);
    if(!kind||!this.permits(kind)||trainer[kind]!==b.kind||this.age<roles[kind].age||b.progress<1||b.removed||!this.owns(b))return false;
    const fee=this.fee(kind);
    const room=this.capacity-this.units.length-this.reserved;
-   for(let i=0;i<(batch?5:1);i++){
-     const err=i>=room?'人口已满，先建住宅':b.queue>=5?'训练队列已满':this.short(fee);
+   for(let i=0;i<count;i++){
+     const err=i>=room?'人口已满，先建住宅':this.workload(b)>=productionLimit?'生产队列已满':this.short(fee);
      if(err){this.tell(err);return i>0}
      b.line??=Array(b.queue).fill(this.troop(b));
+     const ticket=this.nextTicket(b);
+     (b.tickets??=[]).push(ticket);
      this.pay(fee);b.line.push(kind);
      if(b.kind==='dock'||this.pack)(b.paid??=[]).push(fee);
      b.queue++
    }
    return true
  }
- undoTraining(s:Site){
-   if(!s.queue||!this.owns(s))return;
-   const role=s.line?.pop()||this.troop(s);this.pay(s.paid?.pop()||roles[role].cost,-1);
-   if(!--s.queue){s.training=0;delete s.serial}
-   this.tell(s.kind==='dock'?'已取消一艘船，费用已退回':'已取消一名训练，费用已退回')
+ undoTraining(s:Site,ticket?:number){
+   if(!s.queue||s.removed||!this.owns(s))return false;
+   const i=ticket===undefined?s.queue-1:s.tickets?s.tickets.indexOf(ticket):ticket-1;
+   if(!Number.isInteger(i)||i<0||i>=s.queue)return false;
+   if(!s.tickets){
+     s.tickets=Array.from({length:s.queue},(_,n)=>n+1);
+     s.lastTicket??=s.queue
+   }
+   const role=s.line?.splice(i,1)[0]||this.troop(s);
+   this.pay(s.paid?.splice(i,1)[0]||roles[role].cost,-1);
+   s.tickets.splice(i,1);s.queue--;
+   if(i===0){s.training=0;delete s.serial;this.dispatch(s)}
+   this.tell(s.kind==='dock'?'已取消一艘船，费用已退回':'已取消一名训练，费用已退回');
+   return true
  }
-
 
  buildingBlocker(k:Kind){
    const age=k==='hall'?3:requiredAge(k),need=prerequisites[k];
@@ -1007,6 +1204,19 @@ export class Settlement{
  }
  // Resolve against actual occupied cells, including short and oblique panels.
  // At a shared post prefer the nearest section, never an adjacent empty cell.
+ private plotSeen(plot:Plot,visible=this.canSee){
+   if(!visible)return true
+   // Occupancy rounds to the nearest half-unit, fog floors to whole units.
+   // The outer quarters of a boundary tile can be in a different fog cell.
+   let seen=true
+   eachCell(plot,(i,j)=>{
+     if(!seen)return
+     const x=world(i),z=world(j)
+     seen=visible({x,z})&&(i%2!==0||visible({x:x-.25,z}))&&
+       (j%2!==0||visible({x,z:z-.25})&&(i%2!==0||visible({x:x-.25,z:z-.25})))
+   })
+   return seen
+ }
  private gatePlot(p:Point){
    const i=tile(p.x),j=tile(p.z);
    let wall:Site|undefined,best=Infinity;
@@ -1028,6 +1238,7 @@ export class Settlement{
    }
    const {x,z,w,d,rotation,span}=wall??{...snap(p),...panelSize,rotation:0,span:undefined};
    const plot=footprint({kind:'gate',x,z,w,d,rotation,span});
+   if(!this.plotSeen(plot))reason='需在己方视野内建造'
    return {x,z,w,d,rotation,span,plot,reason,wall}
  }
  camp(b:Site){
@@ -1062,8 +1273,28 @@ export class Settlement{
  // Site searches for computer players prefer empty plots so they do not
  // repeatedly displace their own economy or a teammate's formation.
  vacant(k:Kind,x:number,z:number){
-   const p=this.placement(k,x,z,0);
+   const p=k==='gate'?this.gatePlot({x,z}):this.checkPlot(k,snap({x,z}),0,catalogue[k].cost,this.canSee,true);
    return !p.reason&&!(this.players??[this]).some(s=>s.units.some(u=>!u.shelter&&covers(p.plot,tile(u.x),tile(u.z))))
+ }
+ // Read-only, shared by the placement guide and MCP. Do not snap orders to
+ // suggestions: the player must still choose the exact foundation.
+ suggestions(k:Kind,center:Point,rot:number,from:Site|undefined,radius:number,limit:number){
+   const candidates:(Point & {d:number})[]=[]
+   for(let dx=-radius;dx<=radius;dx+=.5)for(let dz=-radius;dz<=radius;dz+=.5){
+     const d=dx*dx+dz*dz
+     if(d>radius*radius)continue
+     const p={x:center.x+dx,z:center.z+dz,d}
+     if(Math.max(Math.abs(p.x),Math.abs(p.z))<=boundary&&(!this.canSee||this.canSee(p)))candidates.push(p)
+   }
+   candidates.sort((a,b)=>a.d-b.d)
+   const sites:ReturnType<Settlement['placement']>[]=[]
+   for(const p of candidates){
+     const test=this.placement(k,p.x,p.z,rot,from)
+     if(test.reason||sites.some(t=>dist(t,test)<1.5))continue
+     sites.push(test)
+     if(sites.length>=limit)break
+   }
+   return sites
  }
  placement(k:Kind,x:number,z:number,rot:number,from?:Site){
    if(k==='gate')return this.gatePlot({x,z});
@@ -1071,14 +1302,22 @@ export class Settlement{
    if(from)test.reason=(from.kind===k?this.campBlocker(from):'营地类型不符')||test.reason;
    return {...test,rotation:rot,span:undefined,wall:undefined}
  }
- private checkPlot(k:Kind,{x,z,span}:Panel,rot:number,cost:readonly number[]=catalogue[k].cost){
+ private checkPlot(k:Kind,{x,z,span}:Panel,rot:number,cost:readonly number[]=catalogue[k].cost,visible=this.canSee,vacancyOnly=false){
    const spec=catalogue[k],{w,d}=oriented(span??spec.w,spec.d,rot);
    const plot=footprint({kind:k,x,z,w,d,rotation:rot,span});
    let reason=this.buildingBlocker(k)||this.short(cost);
    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(rot)||
      Math.abs(x)+w/2>buildEdge||Math.abs(z)+d/2>buildEdge)
      return {x,z,w,d,plot,reason:'超出可建设范围'};
+   if(!this.plotSeen(plot,visible))return {x,z,w,d,plot,reason:'需在己方视野内建造'}
    if(!reason&&k==='dock'&&(!dockShore(x,z)||bridges.some(m=>Math.abs(z-m)<5&&Math.abs(x-river(m))<10)))reason='请将船坞中心放在岸线上，避开桥梁';
+   // AI scans hundreds of plots and only needs a boolean. Reject occupied
+   // sites before sampling terrain, keeping the usual error order for players.
+   const conflict=()=>this.nearby({x,z},14).some(s=>{
+     if(s.removed||Math.abs(x-s.x)>14||Math.abs(z-s.z)>14||!overlaps(plot,footprint(s)))return false;
+     return !(barrier(k)&&barrier(s.kind))||panelsIntersect(x-s.x,z-s.z,rot,s.rotation,span,s.span)
+   })?'与建筑或资源重叠':'';
+   if(!reason&&vacancyOnly)reason=conflict();
    if(!reason&&k!=='dock'){
      const y=land(x,z);
      eachCell(plot,(i,j)=>{
@@ -1089,10 +1328,7 @@ export class Settlement{
        else if(Math.abs(land(a,b)-y)>.82)reason='地面起伏太大'
      })
    }
-   if(!reason&&this.nearby({x,z},14).some(s=>{
-     if(s.removed||Math.abs(x-s.x)>14||Math.abs(z-s.z)>14||!overlaps(plot,footprint(s)))return false;
-     return !(barrier(k)&&barrier(s.kind))||panelsIntersect(x-s.x,z-s.z,rot,s.rotation,span,s.span)
-   }))reason='与建筑或资源重叠';
+   if(!reason&&!vacancyOnly)reason=conflict();
    if(!reason&&!barrier(k)){
      for(const side of this.players??[this.rival]){
        if(!side||side===this||this.friendlyTo?.(side))continue;
@@ -1101,14 +1337,14 @@ export class Settlement{
    }
    return {x,z,w,d,plot,reason}
  }
- wallPlan(k:Wall,start:Point,end:Point,rotation:number,visible?:(p:Point)=>boolean){
+ wallPlan(k:Wall,start:Point,end:Point,rotation:number,visible=this.canSee){
    const spec=catalogue[k],a=snap(start),b=snap(end),line=wallLine(a,b,rotation);
    const fit=fitWoodlines(a,b,line,this,visible);
    const {points,rot}=fit??line;
    let reason='';
    const sites=[],plots=[],valid:boolean[]=[];
    for(const p of points){
-     const test=this.checkPlot(k,p,rot);
+     const test=this.checkPlot(k,p,rot,spec.cost,visible);
      const error=visible&&!visible(p)?'需在己方视野内建造':test.reason||this.short(spec.cost.map(n=>n*(sites.length+1)));
      plots.push(test.plot);valid.push(!error);
      if(error){reason||=error;continue}
@@ -1206,6 +1442,16 @@ export class Settlement{
    if(!b.building||!this.owns(b)||b.removed||b.progress===1)return;
    // Pre-pack relocation sites always cost 20 wood.
    this.pay(b.migrated?[0,b.campWood??20,0,0]:catalogue[b.kind as Kind].cost,-1);
+   if(b.reseeding){
+     delete b.reseeding;b.progress=1
+     for(const u of this.units){
+       if(u.target===b.id&&u.job==='build')this.stop(u)
+       // Finish carrying the last harvest, without buying this field back.
+       if(u.job==='store'&&u.resume===b.id)u.resume=0
+     }
+     this.tell('已取消补种，木材已退回')
+     return
+   }
    if(b.gateBase){
      const original=this.lookup(b.gateBase.id);
      if(original&&original.removed&&original.kind===b.gateBase.kind&&this.owns(original)){
@@ -1228,8 +1474,11 @@ export class Settlement{
    u.moving=path.length>0;u.rev=1;u.work=0;
    return true
  }
+ private availableSource(s:Site){
+   return (s.building||!this.observe||this.observe(s)===s)&&isSource(s)
+ }
  private fish(u:Person,preferred?:Site){
-   const nodes=preferred?[preferred]:this.objects.filter(b=>b.kind==='fish'&&isSource(b)).sort((a,b)=>dist(u,a)-dist(u,b));
+   const nodes=preferred?[preferred]:this.objects.filter(b=>b.kind==='fish'&&this.availableSource(b)).sort((a,b)=>dist(u,a)-dist(u,b));
    for(const s of nodes)if(s.kind==='fish'&&isSource(s)&&this.sail(u,s,'collect',s.id))return true;
    return false
  }
@@ -1262,19 +1511,29 @@ export class Settlement{
    return this.sail(u,o)
  }
  board(group:Person[],boat:Person){
-   if(boat.role!=='transport'||!this.units.includes(boat))return 0;
+   if(!seatsIn(boat.role)||boat.shelter||boat.boarding||!this.units.includes(boat))return 0;
+   const land=vehicle(boat.role)
+   if(land&&boat.moving){this.tell('请先让车辆停稳');return 0}
    if(boat.moving){this.tell('等运输船停靠后再登船');return 0}
    const k=this.paths.free(boat,this.team??this.enemy);
    if(k<0||dist(boat,{x:gx(k),z:gz(k)})>4.75){this.tell('先让运输船驶近岸边');return 0}
-   let n=0,left=10-this.garrison(boat).length;
+   let n=0,left=seatsIn(boat.role)-this.garrison(boat).length-this.units.filter(t=>t.boarding===boat.id).length;
    for(const u of group){
-     if(u.shelter||vessel(u.role)||!this.units.includes(u)||left<=0)continue;
+     if(u.shelter||u.boarding===boat.id||!canRide(u.role,boat.role)||!this.units.includes(u)||left<=0)continue;
+     if(vehicle(u.role)&&(this.garrison(u).length||this.units.some(p=>p.boarding===u.id)))continue;
      this.resetOrders(u);
      if(this.task(u,'move',{x:gx(k),z:gz(k)})){u.boarding=boat.id;left--;n++}
    }
-   this.tell(n?'正在登船 · '+n+' 人':'没有空位或无法登船');return n
+   this.tell(land?(n?'正在登车 · '+n+' 人':'请选合适的步兵并确认空位和通路'):
+     n?'正在登船 · '+n+' 人':'没有空位或无法登船');return n
  }
  unload(boat:Person){
+   if(!this.units.includes(boat)||boat.shelter)return false
+   if(vehicle(boat.role)){
+     this.resetOrders(boat)
+     return dismount(this,boat)>0
+   }
+   if(boat.role!=='transport')return false
    const k=this.paths.free(boat,this.team??this.enemy);
    if(k<0||dist(boat,{x:gx(k),z:gz(k)})>4.75){this.tell('靠岸后才能卸载');return false}
    for(const u of this.garrison(boat)){
@@ -1284,7 +1543,7 @@ export class Settlement{
  }
  private navigation(u:Person,dt:number){
    if(u.job==='idle'){
-     if(u.orders?.length)this.begin(u,u.orders.shift()!);
+     if(!u.chasing&&!u.command&&u.orders?.length&&!this.begin(u,u.orders.shift()!))this.orderFailed('排队指令无法执行');
      return
    }
    const s=this.site(u.target);
@@ -1294,11 +1553,14 @@ export class Settlement{
    }
    if(!u.rev&&u.destination){
      const work=u.work;
-     if(!this.sail(u,u.destination,u.job,u.target)){this.stop(u);return}
+     if(!this.sail(u,u.destination,u.job,u.target)){
+       this.events.unreachable(u,this.time,'PATH_BLOCKED',u.command||u.target)
+       this.stop(u);delete u.command;delete u.march;delete u.chasing;return
+     }
      u.work=work
    }
    if(u.route.length){
-     const k=u.route[u.route.length-1],dx=gx(k)-u.x,dz=gz(k)-u.z,d=Math.hypot(dx,dz),step=roles[u.role].speed*dt;
+     const k=u.route[u.route.length-1],dx=gx(k)-u.x,dz=gz(k)-u.z,d=Math.hypot(dx,dz),step=Math.min(roles[u.role].speed,!u.chasing&&u.pace||Infinity)*dt;
      const turn=Math.atan2(dx,dz)-u.angle;
      u.angle+=clamp(Math.atan2(Math.sin(turn),Math.cos(turn)),-dt*3,dt*3);
      if(d<=step){u.x=gx(k);u.z=gz(k);u.route.pop()}
@@ -1309,16 +1571,16 @@ export class Settlement{
    if(u.job==='collect'&&s?.kind==='fish'){
      u.work+=dt*(2+.2*grade(this.learned,'fish'));
      if(u.work>=1){u.work--;s.amount--;u.good=0;u.load++;
-       if(!s.amount){s.removed=true;this.paths.rev++}
+       if(!s.amount){this.events.onExhausted?.(s);s.removed=true;this.paths.rev++}
        if(u.load>=this.capacityOf(u)||!s.amount){u.resume=s.id;this.returnCatch(u)}
      }
      return
    }
    if(u.job==='store'&&s?.kind==='dock'){
-     const next=this.site(u.resume);
+     const next=this.orderTarget(u.resume);
      this.stock[0]+=u.load;this.delivered[0]+=u.load;this.income(s,0,u.load);
      u.load=0;u.good=-1;this.stop(u);
-     if(!u.orders?.length&&(!next||!this.fish(u,next)))this.fish(u);
+     if(!u.orders?.length&&(!next||!this.begin(u,{mode:'move',site:next.id,x:next.x,z:next.z})))this.fish(u);
      return
    }
    if(u.job==='trade'&&s){
@@ -1331,9 +1593,10 @@ export class Settlement{
    }
    if(u.landPassengers)this.unload(u);
    this.stop(u)
+   this.nextLeg(u)
  }
  stop(u:Person){
-   delete u.boarding;delete u.landPassengers;
+   delete u.scouting;delete u.boarding;delete u.landPassengers;delete u.bridgeAt;
    u.route=[];u.job='idle';u.target=0;u.destination=null;u.moving=false;u.work=0;u.resume=0
  }
  task(u:Person,job:Job,p:Point|Site,resume=0){
@@ -1357,7 +1620,7 @@ export class Settlement{
    if(s.kind==='fish')return this.fish(u,s);
    const good=resources[s.kind as Source].good;
    if(u.load&&(u.good!==good||u.load>=this.capacityOf(u)))return this.deposit(u,s.id);
-   const target=s.kind==='tree'?this.paths.woodline(u,s):s;
+   const target=s.kind==='tree'?this.paths.woodline(u,s,this.observe):s;
    return !!target&&this.task(u,'collect',target)
  }
  capacityOf(u:Person){return u.role==='fishing'?15+grade(this.learned,'fish')*5:this.carry}
@@ -1371,7 +1634,82 @@ export class Settlement{
    return this.task(u,'trade',market)
  }
  resetOrders(u:Person){
-   this.stop(u);delete u.escort;delete u.originMarket;delete u.tradeHub;delete u.command;delete u.march;delete u.origin;delete u.orders;delete u.hold;delete u.chasing
+   this.events.onOverride?.(u)
+   this.stop(u);this.clearDirectives(u)
+ }
+ clearDirectives(u:Person){
+   delete u.column;delete u.strayedAt;delete u.warned
+   delete u.escort;delete u.originMarket;delete u.tradeHub;delete u.command;delete u.breach;delete u.march;delete u.origin;delete u.orders;delete u.hold;delete u.chasing
+   delete u.link;delete u.protect;delete u.leader;delete u.post;delete u.anchor;delete u.returning;delete u.pace;delete u.patrol;delete u.waypoint
+ }
+ setRetreat(group:Person[],on:boolean){
+   for(const u of group)if(this.owns(u)&&canRetreat(u)){
+     if(on)u.retreat=true
+     else delete u.retreat
+   }
+ }
+ setStance(group:Person[],key:Stance){
+   for(const u of group)if(military(u)&&this.owns(u)){
+     u.stance=key;delete u.hold
+     if(!u.command&&u.chasing){
+       delete u.chasing;this.stop(u)
+       if(u.march)this.task(u,'move',u.march)
+     }
+     delete u.anchor;delete u.returning
+   }
+ }
+ // A group order carries unit IDs, never the local control group number.
+ // Only own and start-team targets share vision for the lifetime of the link.
+ linkTarget(id:number):Person|Site|undefined{
+   const b=this.site(id)
+   if(b?.building&&!planned(b)&&(this.owns(b)||this.team!==undefined&&b.team===this.team))return b
+   for(const s of this.players??[this]){
+     if(s.team!==this.team)continue
+     const u=s.units.find(t=>t.id===id&&!t.shelter)
+     if(u)return u
+   }
+ }
+ linkPlan(group:Person[],mode:Link,ids:number[]){
+   const candidates=[...new Set(ids)].map(id=>this.linkTarget(id))
+   const picks=new Set(ids)
+   const plan=new Map<Person,number[]>()
+   for(const u of group){
+     if(!this.owns(u)||u.shelter||picks.has(u.id)||mode==='guard'&&!military(u))continue
+     const eligible=candidates.filter(t=>t&&('kind'in t?mode==='guard'&&(!vessel(u.role)||t.kind==='dock'):vessel(u.role)===vessel(t.role)))
+     if(eligible.length)plan.set(u,eligible.map(t=>t!.id))
+   }
+   return plan
+ }
+ link(group:Person[],mode:Link,ids:number[]){
+   const plan=this.linkPlan(group,mode,ids)
+   let i=0
+   for(const [u,targets] of plan){
+     this.resetOrders(u);u.link=mode;u.protect=targets;u.leader=targets[i++%targets.length]
+   }
+   if(!plan.size)this.tell('请选择同队目标，陆海单位不能互相跟随')
+   return !!plan.size
+ }
+ private trail(u:Person){
+   let t=this.linkTarget(u.leader!)
+   if(!t&&u.protect){
+     for(const id of u.protect)if(t=this.linkTarget(id)){u.leader=id;break}
+   }
+   if(!t||u.orders?.length){
+     const orders=u.orders;this.resetOrders(u);u.orders=orders;return
+   }
+   const d='kind'in t?gap(u,t):dist(u,t)
+   const radius=(vessel(u.role)?4.4:2.4)+(u.link==='follow'?1.3:0)
+   const guarding=u.link==='guard'&&'role'in t&&engine(t)
+   if(guarding||u.strayedAt!==undefined)separated(this,u,!!guarding&&d>8,t.id)
+   if(u.chasing&&d<=(guarding&&'role'in t?leash(u,t):radius+4))return
+   if(u.chasing){delete u.chasing;this.stop(u)}
+   if(d<radius){if(u.job==='move')this.stop(u)}
+   else if(d>radius+.8&&(!u.moving||!u.destination||dist(t,u.destination)>1.5)){
+     if(!this.task(u,'move',t)){this.events.unreachable(u,this.time,'NO_PATH',t.id);this.resetOrders(u);this.orderFailed('无法到达目标')}
+   }
+ }
+ cancelNext(group:Person[]){
+   for(const u of group)u.orders?.shift()
  }
  escort(group:Person[],leader:Person){
    if(!this.units.includes(leader)||leader.shelter||roles[leader.role].family==='support')return false;
@@ -1391,9 +1729,30 @@ export class Settlement{
    }
  }
  private begin(u:Person,o:Order){
-   const s=o.site?this.site(o.site):undefined;
-   if(o.site&&!s)return false;
-   if(vessel(u.role))return this.shipOrder(u,o,s);
+   const raw=o.site?this.lookup(o.site):undefined
+   const s=raw&&!raw.building&&this.observe?this.observe(raw):raw
+   if(o.site&&(!s||s.removed))return false;
+   if(s&&s!==raw){
+     // A remembered source may no longer exist. Walk to its last known
+     // location without validating its live stock until sight is restored.
+     if(!this.task(u,'move',{x:s.x,z:s.z}))return false
+     if(canGather(u,s))u.scouting=s.id
+     return true
+   }
+   if(o.pace)u.pace=o.pace;else delete u.pace
+   delete u.post
+   if(o.mode==='defend'){
+     if(!military(u)||!this.task(u,'move',o))return false
+     u.post={x:o.x,z:o.z}
+     return true
+   }
+   if(vessel(u.role)){
+     const ok=this.shipOrder(u,o,s);
+     if(ok&&warship(u.role)&&(o.mode==='advance'||o.mode==='patrol')){
+       u.march=o;if(o.mode==='patrol')u.origin={x:u.x,z:u.z}
+     }
+     return ok
+   }
    if(o.mode==='enter'){
      if(!s||!slots(s)||wheeled(u.role)||this.garrison(s).length>=slots(s))return false;
      return this.task(u,'enter',s)
@@ -1401,6 +1760,7 @@ export class Settlement{
    if(s){
      if(u.role==='merchant'&&(s.kind==='market'||s.kind==='hall'))return this.tradeRoute(u,s);
      if(builder(u.role)&&s.progress<1)return this.task(u,'build',s);
+     if(builder(u.role)&&s.kind==='field'&&!s.amount)return this.replant(u,s)
      if(builder(u.role)&&s.building&&s.damage)return this.task(u,'repair',s);
      if(canGather(u,s)&&isSource(s))return this.collect(u,s);
      if(u.load&&accepts(s,u.good))return this.task(u,'store',s);
@@ -1415,41 +1775,91 @@ export class Settlement{
  }
  groupAction(op:'hold'|'stop'|'deposit'|'unload',g:Person[]){
    for(const u of g){
-     if(op==='unload'){if(u.role==='transport')this.unload(u);continue}
+     if(op==='unload'){if(seatsIn(u.role))this.unload(u);continue}
      if(op==='deposit'&&!u.load)continue
      this.resetOrders(u)
      if(op==='hold')u.hold=true
      if(op==='deposit')this.deposit(u)
    }
  }
- setRally(b:Site,p:Point){b.rally={x:p.x,z:p.z}}
- setFormation(shape:Formation){this.formation=shape}
+ setRally(b:Site,p:Point,leader?:Person){
+   if(leader&&this.owns(leader)&&!leader.shelter&&vessel(leader.role)===(b.kind==='dock'))b.rallyUnit=leader.id
+   else delete b.rallyUnit
+   b.rally={x:p.x,z:p.z}
+ }
+ setFormation(shape:Formation,group:Person[]=[]){
+   this.formation=shape
+   for(const u of group.length?group:this.units)if(this.owns(u))u.shape=shape
+ }
+ private nextLeg(u:Person){
+   this.events.onArrival?.(u)
+   if(u.chasing)return
+   if(!u.march){
+     delete u.pace
+     if(u.post&&dist(u,u.post)>1.5)u.post={x:u.x,z:u.z}
+     return
+   }
+   if(u.origin&&!u.orders?.length){
+     const loop=u.patrol
+     let next=u.origin
+     if(loop){
+       u.waypoint=((u.waypoint??1)+1)%loop.length
+       next=loop[u.waypoint]
+     }else u.origin={x:u.x,z:u.z}
+     if((loop||dist(u,next)>.55)&&this.task(u,'move',next)){u.march={...next,mode:'patrol'};return}
+   }
+   delete u.march;delete u.origin;delete u.patrol;delete u.waypoint;delete u.pace
+ }
  orders(group:Person[],p:Point,s?:Site,mode:Mode='move',append=false){
    group=group.filter(u=>!u.shelter&&this.owns(u));
    if(!group.length||s?.building&&!this.owns(s))return 0;
+   if(!append&&mode==='move'&&s?.kind==='field'&&s.progress===1&&!s.amount&&group.some(u=>builder(u.role))){
+     const missing=this.short(catalogue.field.cost)
+     if(missing){this.orderFailed(missing);return 0}
+   }
    if(islands){
      const deep=!s&&bank(p.x,p.z)<-3;
-     group=group.filter(u=>vessel(u.role)||!deep&&!this.paths.across(u,s??p));
-     if(!group.length){this.tell('跨海需要运输船，请先在岸边建造船坞');return 0}
+     group=group.filter(u=>{
+       if(vessel(u.role)||!deep&&!this.paths.across(u,s??p))return true
+       this.events.unreachable(u,this.time,'NEEDS_TRANSPORT',s?.id)
+       return false
+     })
+     if(!group.length){this.orderFailed('跨海需要运输船，请先在岸边建造船坞');return 0}
    }
-   const cols=this.formation==='column'?1:this.formation==='line'?Math.min(10,group.length):Math.ceil(Math.sqrt(group.length));
-   const rows=Math.ceil(group.length/cols);
-   const dx=p.x-group.reduce((a,u)=>a+u.x,0)/group.length,dz=p.z-group.reduce((a,u)=>a+u.z,0)/group.length;
-   const theta=Math.atan2(dx,dz),sin=Math.sin(theta),cos=Math.cos(theta);
-   group.sort((a,b)=>(a.x-b.x)*cos-(a.z-b.z)*sin);
+   const shape=group.every(u=>u.shape===group[0].shape)?group[0].shape??this.formation:this.formation
+   const slots=new Map<Person,Point>(),speeds=new Map<Person,number>()
+   if(!s&&mode!=='enter')for(const sea of [false,true]){
+     const cohort=group.filter(u=>vessel(u.role)===sea)
+     if(cohort.length<2||sea&&shape==='square'&&!cohort.some(u=>u.shape))continue
+     const sync=cohort.every(military),speed=Math.min(...cohort.map(u=>this.speedOf(u.role,u)))
+     for(const [u,slot] of slotsFor(cohort,shape,p)){
+       slots.set(u,slot)
+       if(sync)speeds.set(u,speed)
+     }
+   }
+   const joined:Person[]=[]
    let placed=0;
-   for(const [i,u] of group.entries()){
-     const x=(i%cols-(cols-1)/2)*1.2,z=(Math.floor(i/cols)-(rows-1)/2)*1.25;
-     const o:Order=vessel(u.role)?{mode,site:s?.id,x:p.x,z:p.z}:{mode,site:s?.id,x:p.x+x*cos+z*sin,z:p.z-x*sin+z*cos};
-     if(append&&(u.job!=='idle'||u.command||u.orders?.length)){
+   for(const u of group){
+     const dest=slots.get(u)??p
+     const o:Order={mode,site:s?.id,x:dest.x,z:dest.z,pace:speeds.get(u)}
+     if(append&&mode==='patrol'&&u.origin&&u.march?.mode==='patrol'&&!u.orders?.length){
+       const loop=u.patrol??=[u.origin,{x:u.march.x,z:u.march.z}]
+       if(loop.length<20){loop.push({x:o.x,z:o.z});placed++}
+       continue
+     }
+     if(append&&(u.job!=='idle'||u.command||u.orders?.length||u.chasing&&!u.link)){
        if(builder(u.role)&&s?.building&&s.progress<1&&mode==='move')o.construction=true;
        if((u.orders??=[]).length<20){u.orders.push(o);placed++}
        continue
      }
      this.resetOrders(u);
-     if(this.begin(u,o))placed++
+     if(this.begin(u,o)||dest!==p&&this.begin(u,{...o,x:p.x,z:p.z})){placed++;joined.push(u)}
+     else if(mode!=='enter')this.events.unreachable(u,this.time,'NO_PATH',s?.id)
    }
-   if(placed!==group.length)this.tell(mode==='enter'?'请选择有空位的己方主城、哨站或城堡':placed?'部分单位无法到达':'无法到达目标');
+   if(!append&&!s&&joined.length&&(mode==='move'||mode==='advance')&&
+     joined.every(u=>military(u)&&vessel(u.role)===vessel(joined[0].role)))
+     trackMarch(this,joined,p,mode==='advance')
+   if(placed!==group.length)this.orderFailed(mode==='enter'?'请选择有空位的己方主城、哨站或城堡':placed?'部分单位无法到达':'无法到达目标');
    return placed
  }
  // Yield space at a shared destination without pushing units through a wall.
@@ -1458,13 +1868,13 @@ export class Settlement{
    for(const u of this.units){
      if(u.shelter||u.moving)continue;
      const boat=vessel(u.role),space=boat?3.4:1;
-     const boarding=u.role==='transport'&&this.units.some(t=>t.boarding===u.id);
+     const boarding=seatsIn(u.role)>0&&this.units.some(t=>t.boarding===u.id);
      const key=Math.floor(u.x/space)+Math.floor(u.z/space)*N+(boat?N*N:0);
      for(let i=-1;i<=1;i++)for(let j=-1;j<=1;j++){
        const near=buckets.get(key+i+N*j);if(!near)continue;
        for(const v of near){
          const d=dist(u,v),radius=boat?3.4:.82;
-         if(d>=radius||u.hold||u.job!=='idle'||boarding)continue;
+         if(d>=radius||u.hold||u.deployment||u.bridgeAt!==undefined||u.job!=='idle'||boarding)continue;
          const a=d>.001?Math.atan2(u.x-v.x,u.z-v.z):u.id*2.4,r=Math.min(.14,radius-d);
          const p={x:u.x+r*Math.sin(a),z:u.z+r*Math.cos(a)};
          if(boat){
@@ -1498,14 +1908,14 @@ export class Settlement{
    if(!repairing){
      if(s.kind==='field'&&this.collect(u,s))return;
      if(s.kind==='lumber'||s.kind==='quarry'){
-       const sites=this.nearby(s,18).filter(t=>isSource(t)&&dist(s,t)<=18&&
+       const sites=this.nearby(s,18).filter(t=>dist(s,t)<=18&&this.availableSource(t)&&
          (s.kind==='lumber'?t.kind==='tree':t.kind==='gold'||t.kind==='rock'));
        sites.sort((a,b)=>gap(s,a)-gap(s,b)||dist(u,a)-dist(u,b)||a.id-b.id);
        for(const t of sites)if(this.collect(u,t))return
      }
    }
    // Keep the same ordering on all peers. Only repair crews may spend wood.
-   const sites=this.buildings.filter(b=>b!==s&&(b.progress<1||repairing&&b.damage&&this.stock[1]>0));
+   const sites=this.buildings.filter(b=>b!==s&&dist(u,b)<=25&&(b.progress<1||repairing&&b.damage&&this.stock[1]>0));
    sites.sort((a,b)=>gap(u,a)-gap(u,b)||a.id-b.id);
    for(const b of sites)if(this.task(u,b.progress<1?'build':'repair',b))return
  }
@@ -1514,12 +1924,12 @@ export class Settlement{
  }
  replacement(u:Person,s:Site){
    if(!u.orders?.length){
-     const nearby=this.nearby(s,18).filter(a=>a!==s&&a.kind===s.kind&&isSource(a)&&
+     // One purchase per plot. Late deliveries join the paid foundation.
+     if(s.kind==='field'&&!s.removed&&(s.reseeding||this.canAutoReseed)&&this.replant(u,s))return
+     const nearby=this.nearby(s,18).filter(a=>a!==s&&a.kind===s.kind&&this.availableSource(a)&&
        (!a.building||this.owns(a))&&dist(a,s)<=18);
      nearby.sort((a,b)=>gap(u,a)-gap(u,b)||a.id-b.id);
      for(const a of nearby)if(this.collect(u,a))return;
-     // Without a ripe alternative, a farmer stays for the next crop.
-     if(s.kind==='field'&&!s.removed&&s.ready&&this.task(u,'collect',s))return
    }
    if(u.load)this.deposit(u);else this.stop(u)
  }
@@ -1553,7 +1963,7 @@ export class Settlement{
  }
  private walkStep(u:Person,route:number[],dt:number){
    const k=route[route.length-1],dx=gx(k)-u.x,dz=gz(k)-u.z,length=Math.hypot(dx,dz);
-   const speed=(u.load&&u.role==='worker'?2.24:this.speedOf(u.role))*dt;
+   const speed=Math.min(u.load&&u.role==='worker'?2.24:this.speedOf(u.role,u),!u.chasing&&u.pace||Infinity)*dt;
    if(length>.01){
      const delta=Math.atan2(dx,dz)-u.angle;
      u.angle+=clamp(Math.atan2(Math.sin(delta),Math.cos(delta)),-dt*13,dt*13);
@@ -1570,12 +1980,29 @@ export class Settlement{
        s.pulse=(s.pulse||0)+dt;
        if(s.pulse>=10){s.pulse-=10;const n=s.level===4?35:15;this.stock[2]+=n;this.income(s,2,n)}
      }
+     if(s.rallyUnit&&Math.round(this.time*20)%6===0){
+       const leader=this.units.find(u=>u.id===s.rallyUnit&&!u.shelter)
+       if(leader)s.rally={x:leader.x,z:leader.z}
+       else delete s.rallyUnit
+     }
      if(s.upgrade)this.upgradeStep(s,dt);
      else if(s.queue)this.training(s,dt);
-     if(s.kind==='field'&&s.ready&&s.ready<=this.time){s.amount=s.max;s.ready=0}
+
    }
    for(const u of this.units){
      if(u.shelter)continue;
+     if(u.link&&!u.exitRoute?.length&&Math.round(this.time*20)%6===0)this.trail(u)
+     // Keep the route intact until the last packing step, even when yielding
+     // a construction site or reloading a large-map save without cached paths.
+     if(u.role==='trebuchet'){
+       if(packing(u)){u.deployment=u.deployment!-1;u.moving=false;continue}
+       if(!u.route.length&&!u.exitRoute?.length&&u.job!=='move'&&
+          (u.hold||u.stance==='stand'||u.command||u.chasing||u.deployment)){
+         const before=u.deployment||0
+         u.deployment=Math.min(trebuchetTicks,before+1)
+         if(before<trebuchetTicks&&u.deployment===trebuchetTicks)this.events.onSiegeReady?.(u)
+       }
+     }
      if(u.exitRoute?.length){
        // Yield first, then replan the original job from the exit. Cargo,
        // queued commands and allied orders belong to the unit's owner.
@@ -1584,12 +2011,27 @@ export class Settlement{
        if(!u.exitRoute.length){delete u.exitRoute;u.rev=0;u.moving=false}
        continue
      }
-     if(u.role==='trebuchet'){
-       // Automatic setup and packing, measured in simulation ticks. Keep the pending route.
-       if(u.route.length){
-         if(u.deployment){u.deployment--;u.moving=false;continue}
-       }else if(u.hold||u.command||u.chasing)u.deployment=Math.min(60,(u.deployment||0)+1)
+     if(u.job==='collect'&&u.moving&&u.target&&this.observe){
+       const source=this.lookup(u.target)
+       if(source&&!source.building&&this.observe(source)!==source){
+         // Retain the route while scouting. Losing sight cannot itself
+         // tell the worker that the chosen source has been depleted.
+         u.scouting=u.target;u.target=0;u.job='move'
+       }
      }
+     if(u.scouting){
+       const node=this.lookup(u.scouting)
+       if(!node||u.job!=='move')delete u.scouting
+       else if(this.observe?.(node)===node){
+         delete u.scouting
+         if(!isSource(node)||!this.begin(u,{mode:'move',site:node.id,x:node.x,z:node.z})){
+           this.stop(u)
+           this.orderFailed(!isSource(node)?'重新侦察后发现资源已耗尽':'无法到达目标')
+         }
+         continue
+       }
+     }
+     if(u.returning&&u.job==='idle'){delete u.returning;delete u.anchor}
      if(vessel(u.role)){this.navigation(u,dt);continue}
      if(u.escort&&Math.round(this.time*20)%6===0){
        const leader=this.units.find(t=>t.id===u.escort&&!t.shelter);
@@ -1598,7 +2040,7 @@ export class Settlement{
        else if(dist(u,leader)>3.65&&(!u.moving||!u.destination||dist(leader,u.destination)>1.5))this.task(u,'move',leader)
      }
      if(u.job==='idle'){
-       if(!u.chasing&&!u.command&&u.orders?.length)this.begin(u,u.orders.shift()!);
+       if(!u.chasing&&!u.command&&u.orders?.length&&!this.begin(u,u.orders.shift()!))this.orderFailed('排队指令无法执行');
        continue
      }
      const s=u.target?this.lookup(u.target):undefined;
@@ -1615,7 +2057,9 @@ export class Settlement{
        const route=this.paths.path(u,u.destination!,s,this.units);
        if(!route){
          if(u.job==='collect'&&s?.kind==='tree'&&this.collect(u,s))continue;
-         this.stop(u);this.tell('通路被阻挡，请重新指派');continue
+         this.events.unreachable(u,this.time,'PATH_BLOCKED',u.command??u.target)
+         this.stop(u);delete u.command;delete u.breach;delete u.march;delete u.chasing
+         this.orderFailed('通路被阻挡，请重新指派');continue
        }
        u.rev=this.paths.rev;u.route=route;
      }
@@ -1626,19 +2070,17 @@ export class Settlement{
      }
      if(!s||u.job==='move'){
        if(u.boarding){
-         const boat=this.units.find(t=>t.id===u.boarding&&t.role==='transport');
+         const boat=this.units.find(t=>t.id===u.boarding&&!t.shelter&&!t.boarding&&canRide(u.role,t.role));
          this.stop(u);
-         if(boat&&dist(u,boat)<=4.75&&this.garrison(boat).length<10)u.shelter=boat.id;
-         else this.tell('运输船已离岸或满载');
+         const land=boat&&vehicle(boat.role)
+         // A cart on the opposite side of a new wall cannot pick up passengers.
+         if(boat&&dist(u,boat)<=(land ? .74 : 4.75)&&(!land||!boat.moving)&&this.garrison(boat).length<seatsIn(boat.role)){
+           u.shelter=boat.id;u.x=boat.x;u.z=boat.z
+         }else this.tell(land?'车辆已移动或满载':'运输船已离岸或满载');
          continue
        }
        this.stop(u);
-       if(!u.chasing&&u.march){
-         if(u.origin&&!u.orders?.length&&dist(u,u.origin)>.55){
-           const back=u.origin;u.origin={x:u.x,z:u.z};u.march={...back,mode:'patrol'};
-           if(!this.task(u,'move',back))delete u.march;
-         }else {delete u.march;delete u.origin}
-       }
+       this.nextLeg(u)
        continue
      }
      u.angle=Math.atan2(s.x-u.x,s.z-u.z);
@@ -1675,10 +2117,15 @@ export class Settlement{
        this.income(s,u.good,amount);u.good=-1;u.load=0;
        const back=u.resume?this.lookup(u.resume):undefined;
        this.stop(u);
-       if(back&&(!isSource(back)||!this.collect(u,back)))this.replacement(u,back)
+       if(back){
+         // A distant deposit can disappear while this villager delivers.
+         const observed=back.building||!this.observe?back:this.observe(back)
+         if(observed&&observed!==back)this.begin(u,{mode:'move',site:back.id,x:back.x,z:back.z})
+         else if(observed&&(!isSource(back)||!this.collect(u,back)))this.replacement(u,back)
+       }
      }else if(u.job==='build'){
        const start=planned(s);
-       const seconds=catalogue[s.kind as Kind].time*(s.migrated?(this.traits.relocate?.timePercent??100)/100:1);
+       const seconds=s.reseeding?this.reseedSeconds:catalogue[s.kind as Kind].time*(s.migrated?(this.traits.relocate?.timePercent??100)/100:1);
        s.progress=Math.min(1,s.progress+dt*(this.learned.has('works1')?1.25:1)/seconds);
        if(start&&s.progress>0){this.paths.startWall(s);this.clearFootprint(s)}
        if(s.progress===1){
@@ -1689,6 +2136,7 @@ export class Settlement{
            }
            this.paths.buildings(this.structures)
          }
+         if(s.reseeding){s.amount=s.max;delete s.reseeding}
          delete s.migrated;delete s.campWood;this.finishBuilding(s);this.tell(label(s)+'已建成')
        }
      }else if(u.job==='collect'&&s.amount){
@@ -1699,9 +2147,10 @@ export class Settlement{
        if((s.kind==='sheep'||s.kind==='deer')&&!s.struck)s.struck=this.time;
        u.work-=1;s.amount--;u.load++;u.good=resources[s.kind as Source].good;
        if(!s.amount){
+         this.events.onExhausted?.(s)
          if(s.kind==='field'){
-           s.ready=this.time+this.fallow;
-           // Redirect the rest of the crew once, not on every fallow tick.
+           if(!this.canAutoReseed)this.tell('农田已收完，可派村民补种')
+           // Return the final harvest before buying seed or finding a new job.
            for(const other of this.units)if(other!==u&&other.job==='collect'&&other.target===s.id){
              if(other.load)this.deposit(other,s.id);else this.replacement(other,s)
            }
@@ -1713,8 +2162,9 @@ export class Settlement{
          }
        }
        if(u.load>=this.capacityOf(u)||!s.amount)this.deposit(u,s.id)
-     }else if(s.kind!=='field'&&s.ready)this.replacement(u,s)
+     }else if(u.job==='collect')this.replacement(u,s)
    }
    if(Math.round(this.time*20)%4===0)this.separate()
+   if(this.marches.plans.length&&Math.round(this.time*20)%5===0)updateMarches(this)
  }
 }

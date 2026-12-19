@@ -20,7 +20,7 @@ try{
  browser=await chromium.launch({channel:'chrome',args:['--enable-gpu','--no-proxy-server','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']})
  const gameSeeds=[[],[],[]],heads=[]
  const newPage=async i=>{
-   const p=await browser.newPage({locale:i===1?'en-US':'zh-CN',viewport:{width:1280,height:810}})
+   const p=await (await browser.newContext({locale:i===1?'en-US':'zh-CN',viewport:{width:1280,height:810}})).newPage()
    p.setDefaultTimeout(22000)
    if(i===0&&!live&&process.env.IWER_PATH)await installViewer(p,process.env.IWER_PATH)
    p.on('pageerror',e=>{errors.push(e.message);console.log('error',i,e.stack?.slice(0,260))})
@@ -123,6 +123,17 @@ try{
      await p.keyboard.press('Escape')
    }
  }
+ if(!live){
+   await a.keyboard.press('g')
+   await a.click('[data-cmd=stance][data-stance=defensive]')
+   await a.click('[data-shape=box]')
+   await a.waitForSelector('[data-shape=box][aria-pressed=true]')
+   await a.keyboard.press('v');await a.keyboard.press('Control+4')
+   await a.keyboard.press('g');await a.keyboard.press('k');await a.keyboard.press('4')
+   await a.waitForSelector('[data-cmd=guard].chosen')
+   await a.keyboard.press('l');await a.keyboard.press('4')
+   await a.waitForSelector('[data-cmd=follow].chosen')
+ }
  console.log('live',live,'loaded')
  for(const p of [a,b]){
    await p.keyboard.press('b')
@@ -219,6 +230,19 @@ try{
    assert.equal(c.url(),watchURL)
    assert.equal((await a.innerText('#watchCode')).split(' ').at(-1),watchCode)
    assert.equal(await c.locator('#roomStart,#pactToggle,#online form').count(),0)
+   assert.equal(await a.locator('#online .battleReport tbody tr').count(),2)
+   const review=await a.context().newPage()
+   review.on('pageerror',err=>errors.push(err.message))
+   const sockets=[]
+   review.on('websocket',ws=>sockets.push(ws.url()))
+   await review.goto(await a.locator('#online .replayLink').evaluate(a=>a.href))
+   await review.locator('#replaySpeed button').last().click()
+   await review.waitForSelector('#replaySpeed[data-verified=true],#networkNotice:not([hidden])',{state:'attached',timeout:24000})
+   assert.equal(await review.locator('#replaySpeed').getAttribute('data-verified'),'true',await review.textContent('#networkNotice'))
+   assert.deepEqual(sockets,[])
+   assert.deepEqual(errors,[])
+   await review.close()
+   console.log('Local replay verified with no live socket')
    assert.equal(await b.innerText('#roomStart'),'Ready')
    await b.click('#roomStart')
    await a.waitForFunction(()=>document.querySelector('#roomSeats').innerText.includes('已准备'))

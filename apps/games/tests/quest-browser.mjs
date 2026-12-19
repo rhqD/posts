@@ -1,4 +1,5 @@
 import {checkOrders} from './quest-input.mjs';
+import {checkRendering} from './quest-rendering.mjs';
 import {X509Certificate,createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {readFileSync} from 'node:fs';
@@ -15,6 +16,7 @@ if(path.startsWith('https://')){
 }
 const browser=await chromium.launch({channel:'chrome',args});
 try{
+ await checkRendering(browser);
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const errors=[];
  page.on('pageerror',e=>{errors.push(e.message);console.log(e.stack?.slice(0,450))});

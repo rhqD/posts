@@ -48,6 +48,7 @@ export class TableChart{
  }
  position(u:number,v:number):Point{return {x:coordinate(u),z:coordinate(v)}}
  locate(p:Point){this.center(p)}
+ hint(p:Point){return this.w.recon.hint(p,13/ratio)}
  ping(point:Point){
    this.destination={...point};this.until=performance.now()+2000;this.last=-Infinity;
    this.marker.position.set(point.x,Math.max(0,surface(point.x,point.z))+.13,point.z)
@@ -102,14 +103,15 @@ export class TableChart{
    c.fillStyle='#0c2025';c.fillRect(0,0,size,size);
    c.save();c.beginPath();c.rect(margin,margin,span,span);c.clip();
    this.terrain(t);
-   for(const s of sim.objects){
-     if(s.removed||s.enemy&&planned(s)||duel&&(!duel.known(s)||s.enemy&&!duel.visible(s)))continue;
+   for(const raw of sim.objects){
+     const s=duel?duel.observed(raw):raw
+     if(!s||s.removed||s.enemy&&planned(s))continue;
      const x=pixel(s.x),z=pixel(s.z);
      if(!s.building){
        if(s.kind!=='gold'&&s.kind!=='rock'&&s.kind!=='fish'&&s.kind!=='berry')continue;
        c.fillStyle=s.kind==='gold'?'#ffcb4c':s.kind==='fish'?'#9aeeea':s.kind==='rock'?'#e5dad1':'#cc7a7b';
        const dot=grand?2.7:5;
-       c.fillRect(x-dot/2,z-dot/2,dot,dot);continue
+       c.globalAlpha=s===raw?1:.5;c.fillRect(x-dot/2,z-dot/2,dot,dot);c.globalAlpha=1;continue
      }
      const r=s.kind==='hall'?11:s.kind==='castle'?9:5;
      c.fillStyle=s.owner!==undefined?colors[s.owner]:s.enemy?'#e64e38':'#2689db';c.strokeStyle=s.kind==='hall'?'#ffe4a1':'#102b3a';
@@ -117,7 +119,12 @@ export class TableChart{
      c.fillRect(x-r,z-r,2*r,2*r);c.strokeRect(x-r,z-r,2*r,2*r);
      if(s.kind==='hall'){c.fillStyle='#fff4d4';c.fillRect(x-4,z-4,8,8)}
    }
+   this.w.recon.draw(c,pixel,colors)
    this.units();
+   for(const a of sim.events.recent(sim.time).slice(0,6)){
+     c.strokeStyle=a.kind==='ping'?'#70eefa':a.level>=4?'#ff5942':'#ffbb51';c.lineWidth=4
+     c.beginPath();c.arc(pixel(a.x),pixel(a.z),12+(sim.time%1)*9,0,2*Math.PI);c.stroke()
+   }
    // Stable central reference for zoom and heading, independent of head movement.
    c.beginPath();
    for(let i=0;i<4;i++){

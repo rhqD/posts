@@ -32,6 +32,10 @@ export function caravan(kind:Role,rank:number){
    b.box(tone,.693*s,1.25,0,.1,1.01,2.29);
    for(let i=-2;i<=2;i++)b.box(hair,s*.771,1.19,i*.51,.09,1.09,.12);
    if(kind==='siege'||kind==='merchant')b.box(kind==='siege'?0x59381f:cloth,.37*s,1.99,0,.99,.164,2.64,0,0,-s*.697);
+   if(kind==='siege'&&s===1){
+     for(const sign of [-1,1])b.box(brass,sign*.48,1.23,1.15,.36,.96,.13);
+     b.box(brass,0,1.59,1.15,.7,.24,.13);continue
+   }
    b.box(brass,0,1.23,s*1.15,1.34,.96,.13);
    b.box(tone,0,1.25,s*1.23,.64,.64,.09,0,0,.785)
  }
@@ -39,6 +43,45 @@ export function caravan(kind:Role,rank:number){
  if(kind==='merchant'){
    for(const side of [-1,1])for(let j=-2;j<=2;j++)b.box(j%2?cloth:0x9a4a2b,side*.752,1.62,j*.47,.064,.39,.468);
    b.box(hair,0,1.01,-1.51,.81,.62,.53);b.box(boot,0,1.22,-1.51,.86,.08,.56)
+ }
+ if(kind==='siege'){
+   // An iron-capped log slides through the open nose of the covered cart.
+   const log=new Figure();
+   log.cyl(0x784126,0,1.15,.31,.195,.195,3.33,10,Math.PI/2);
+   for(const z of [-1.27,-.66,.74,1.52,1.82])log.cyl(iron,0,1.15,z,.22,.22,.095,10,Math.PI/2);
+   log.cyl(0x9da4ab,0,1.15,2.01,.128,.253,.27,8,Math.PI/2);
+   for(const s of [-1,1])for(const z of [-.66,.74])b.beam(iron,[s*.14,1.09,z],[s*.34,1.92,z],.035,5);
+   log.mesh(joint(g,'arm',0,0,0),padded)
+ }
+ if(kind==='ballista'){
+   const bow=new Figure()
+   b.cyl(iron,0,1.55,0,.31,.36,.74,10)
+   bow.box(hair,0,1.88,0,.33,.19,2.94)
+   for(const s of [-1,1]){
+     bow.beam(boot,[0,1.92,.87],[s*.96,1.92,.76],.103,7)
+     bow.beam(iron,[s*.96,1.92,.76],[s*1.63,1.92,.28],.076,6)
+     bow.beam(cloth,[s*1.63,1.92,.28],[0,2.05,-1.1],.019,5)
+     bow.cyl(brass,s*.62,1.91,.84,.15,.15,.42,9)
+     bow.box(brass,s*.138,1.99,0,.04,.04,2.81)
+   }
+   bow.cyl(cloth,0,2.06,.23,.051,.051,2.78,7,Math.PI/2)
+   bow.cyl(iron,0,2.06,1.81,.005,.125,.39,5,Math.PI/2)
+   bow.mesh(joint(g,'arm',0,0,0),padded)
+ }
+ if(kind==='siegetower'){
+   const bridge=new Figure()
+   for(const s of [-1,1]){
+     for(const z of [-1,1])b.box(boot,s*.68,2.84,z,.15,2.79,.15)
+     for(let i=0;i<7;i++)b.box(i%2?hair:tone,s*.65,1.87+i*.24,0,.085,.218,2.05)
+     for(const z of [-1,1])b.beam(brass,[s*.734,1.69,z],[s*.734,3.41,-z],.058,5)
+     b.box(hair,s*.74,3.83,0,.19,.55,2.13)
+     for(let i=-2;i<=2;i++)b.box(boot,s*.74,4.21,i*.46,.21,.23,.23)
+     bridge.box(iron,s*.49,4.47,1.19,.087,1.98,.068)
+   }
+   b.box(boot,0,3.49,0,1.66,.18,2.26)
+   b.cyl(brass,0,3.53,1.1,.12,.12,1.79,9,0,0,Math.PI/2)
+   for(let i=0;i<9;i++)bridge.box(i%2?tone:0x976139,0,3.64+i*.218,1.1,1.31,.203,.137)
+   bridge.mesh(joint(g,'arm',0,0,0),padded)
  }
  if(kind==='tower'||kind==='colossus'){
    const h=kind==='tower'?3.36:2.62;
@@ -81,8 +124,17 @@ export function caravan(kind:Role,rank:number){
    b.box(hair,0,2.61,0,.14,.12,2.68);b.box(tone,0,1.84,0,1.01,.34,1.68)
  }
  if(kind==='breaker'){
-   for(const s of [-1,1])b.box(iron,s*.33,1.87,0,.85,.196,2.52,0,0,-s*.27);
-   for(const z of [-.84,0,.84])b.box(brass,0,2.04,z,1.14,.19,.16)
+   for(const s of [-1,1]){
+     b.beam(hair,[s*.5,1.53,-.38],[s*.5,2.66,.64],.085,6);
+     b.box(boot,s*.5,2.05,.64,.14,1.28,.14)
+   }
+   b.box(brass,0,2.6,.64,1.38,.15,.17);
+   b.cyl(iron,0,1.68,.27,.22,.22,1.62,10,0,0,Math.PI/2);
+   const sling=new Figure();
+   sling.box(0x966642,0,1.68,-.75,.17,.2,2.3);
+   sling.cyl(hair,0,1.84,-1.77,.39,.24,.24,8);
+   sling.oval(0x605853,0,2,-1.77,.29,.26,.29);
+   sling.mesh(joint(g,'arm',0,0,0),padded)
  }
  for(let n=0;n<rank;n++)for(const a of [-1,1]){
    b.box(0xe3bc65,a*.837,1.56-n*.36,0,.074,.13,2.39);

@@ -1,4 +1,7 @@
 import asyncio
+import hashlib
+import base64
+import gzip
 import json
 import unittest
 from pathlib import Path
@@ -10,6 +13,34 @@ import relay
 
 
 class RoomTests(unittest.TestCase):
+    def test_version_mismatch_is_pre_admission(self):
+        r = relay.Room(self.room.version)
+        for watch in (False, True):
+            with self.assertRaises(relay.RulesetMismatch) as caught:
+                r.join(dict(version="ffffffffffffffff", name="guest", type="watch" if watch else "join"))
+            packet = caught.exception.packet()
+            self.assertEqual(packet["requiredVersion"], r.version)
+            self.assertEqual(packet["code"], "RULESET_MISMATCH")
+        self.assertFalse(r.watchers)
+        self.assertFalse(r.seats)
+
+    def test_lobby_rejoin_never_claims_an_offline_seat_by_name(self):
+        room = relay.Room(self.room.version)
+        hello = dict(version=room.version, name="Codex")
+        host = room.join(dict(hello, name="host"))
+        host.ws = object()
+        host.outbox = asyncio.Queue()
+        old = room.join(hello)
+        old.disconnected = True
+        with self.assertRaisesRegex(ValueError, "同名离线"):
+            room.join(dict(hello, name=" Codex "))
+        self.assertEqual(len(room.seats), 2)
+        self.assertIs(room.join(dict(hello, token=old.key)), old)
+        self.assertEqual(len(room.seats), 2)
+        room.advance(old.away + 26)
+        self.assertEqual(room.seats, [host])
+        self.assertIsNot(room.join(hello), old)
+
     def test_civilization_registry(self):
         self.assertEqual(tuple(json.loads(Path(relay.__file__).with_name("civilizations.json").read_text())), relay.CIVILIZATIONS)
         for choice in relay.CIVILIZATIONS:
@@ -36,6 +67,83 @@ class RoomTests(unittest.TestCase):
             seat.loaded = True
         self.room.receive(self.people[0], dict(type="start"))
         assert self.room.started
+
+    def test_checkpoint_election_validation_retention_and_cutoff(self):
+        r = self.room
+        r.series = True
+        for p in self.people[:2]:
+            p.loaded = p.cp = True
+        r.started = True
+        r.round = 1
+        raw = b'{"sample":42}' + bytes(range(256))
+        digest = hashlib.sha256(raw).hexdigest()
+        def submit(turn, mismatch=False, broken=False):
+            r.turn = turn
+            r.request_checkpoint()
+            job = r.upload
+            self.assertEqual(job.writer, self.people[(turn // 300 - 1) % 2])
+            other = self.people[0] if job.writer is self.people[1] else self.people[1]
+            proof = dict(type="cpProof", at=turn, round=1, hash="abc", digest=digest, proof=digest)
+            self.assertFalse(job.receive(r, job.writer, proof))  # no normal check yet
+            for peer in (job.writer, other):
+                r.receive(peer, dict(type="check", at=turn, hash="abc", round=1))
+            self.assertFalse(job.receive(r, job.writer, dict(proof, round=2)))
+            self.assertFalse(job.receive(r, job.writer, dict(proof, hash="bcd")))
+            self.assertTrue(job.receive(r, job.writer, proof))
+            packed = gzip.compress(raw)
+            if broken:
+                packed = packed[:-1]
+            part = dict(type="cpPart", at=turn, round=1, bytes=len(packed),
+                        offset=0, data=base64.b64encode(packed).decode())
+            self.assertFalse(job.receive(r, other, part))
+            self.assertFalse(job.receive(r, job.writer, dict(part, offset=1)))
+            self.assertFalse(job.receive(r, job.writer, dict(part, bytes=relay.CP_LIMIT+1)))
+            self.assertTrue(job.receive(r, job.writer, part))
+            self.assertIsNotNone(r.upload)  # wait for independent proof
+            self.assertTrue(job.receive(r, other, dict(proof, proof="0"*64) if mismatch else proof))
+            self.assertIsNone(r.upload)
+        submit(300)
+        submit(600, mismatch=True)
+        submit(900, broken=True)
+        self.assertEqual([cp["at"] for cp in r.checkpoints], [300])
+        submit(1200)
+        submit(1500)
+        self.assertEqual([cp["at"] for cp in r.checkpoints], [1200,1500])
+        hello = dict(version=r.version, round=1, cp=1)
+        self.assertIsNone(r.checkpoint_for(hello, 0, 1199))
+        self.assertIsNone(r.checkpoint_for(dict(hello, cp=0), 0, 1500))
+        self.assertIsNone(r.checkpoint_for(dict(hello, version="bad"), 0, 1500))
+        self.assertEqual(r.checkpoint_for(hello, 0, 1499)["at"],1200)
+        self.assertEqual(r.checkpoint_for(hello, 0, 1500)["at"],1500)
+        self.assertEqual(r.checkpoint_for(dict(hello, beforeCP=1500), 0, 1500)["at"],1200)
+        self.assertIsNone(r.checkpoint_for(hello, 1490, 1500))
+        self.assertIsNone(r.checkpoint_for(hello, 1500, 1900))
+        r.reset_game()
+        self.assertFalse(r.checkpoints)
+        self.assertIsNone(r.upload)
+
+    def test_checkpoint_single_human_budget_and_timeout(self):
+        r, p = self.room, self.people[0]
+        r.series = r.started = p.cp = p.loaded = True
+        r.round = 1
+        r.turn = 300
+        r.request_checkpoint()
+        self.assertEqual(list(r.upload.peers),[p])
+        r.turn = 451
+        r.request_checkpoint()
+        self.assertIsNone(r.upload)
+        r.turn = 600
+        r.request_checkpoint()
+        r.receive(p, dict(type="check", at=600, hash="abc", round=1))
+        raw = b'a'*2048
+        proof = dict(type="cpProof", at=600, round=1, hash="abc", digest=hashlib.sha256(raw).hexdigest(), proof="a"*64)
+        self.assertTrue(r.upload.receive(r,p,proof))
+        packed = gzip.compress(raw)
+        r.upload.remaining = 1024
+        self.assertFalse(r.upload.receive(r,p,dict(type="cpPart", at=600, round=1, bytes=len(packed),
+                        offset=0, data=base64.b64encode(packed).decode())))
+        self.assertFalse(r.checkpoints)
+        self.assertIsNone(r.upload)
 
     def test_civilizations(self):
         r, host, guest = self.room, *self.people[:2]
@@ -76,6 +184,36 @@ class RoomTests(unittest.TestCase):
         self.start()
         with self.assertRaisesRegex(ValueError, "已开始"):
             self.join(8)
+
+    def test_private_ping_never_replayed(self):
+        r, p = self.room, self.people[0]
+        r.receive(p, dict(type="team", seat=2, team=1))
+        self.start()
+        r.receive(p, dict(type="say", text="hidden", team=True, ping=dict(x=14, z=3)))
+        for seat in self.people:
+            seen = []
+            while not seat.outbox.empty():
+                packet = seat.outbox.get_nowait()
+                if isinstance(packet, dict) and packet.get("type") == "say":
+                    seen.append(packet["text"])
+            self.assertEqual(seen, ["hidden"] if seat.team == p.team else [])
+        self.assertFalse(r.chat)
+        self.assertTrue(relay.valid(dict(op="guard", ids=[1], targets=[2])))
+        muster = dict(op="muster", ids=[1, 2], targets=[2], p=dict(x=0,z=0), q=dict(x=2,z=1))
+        self.assertFalse(relay.valid(muster))
+        self.assertFalse(relay.valid(dict(op="follow", ids=[1], targets=[True])))
+        self.assertFalse(relay.valid(dict(op="guard", targets=[1]*201)))
+        self.assertFalse(relay.valid(dict(op="tribute", target=True, key="gold")))
+
+    def test_large_group_orders_fit_one_packet(self):
+        for op in ("guard", "follow"):
+            command = dict(op=op, ids=list(range(8000000, 8000200)),
+                           targets=list(range(7000000, 7000200)))
+            self.assertTrue(relay.valid(command))
+            request = relay.pack(dict(type="cmd", c=command))
+            self.assertLessEqual(len(request.encode("utf-8")), relay.MAX_MESSAGE_BYTES)
+            command["ids"].append(8000200)
+            self.assertFalse(relay.valid(command))
 
     def test_chat_and_alliances(self):
         offer = dict(op="alliance", target=1, key="offer")

@@ -12,7 +12,7 @@ const entry=process.env.RIVER_TEST_ENTRY||fileURLToPath(new URL('../mcp/server.m
 
 async function player(t){
   const client=new Client({name:'room-test',version:'1.0.0'})
-  const transport=new StdioClientTransport({command:process.execPath,args:[entry,'--legacy'],
+  const transport=new StdioClientTransport({command:process.execPath,args:[entry,'--no-update','--legacy'],
     cwd:fileURLToPath(new URL('../server/',import.meta.url)),env:{RIVER_LOCAL:'1',RIVER_TEST_PORT:port,PATH:process.env.PATH}})
   await client.connect(transport)
   t.after(()=>client.close())
@@ -66,7 +66,10 @@ test('MCP stdio players share the existing local relay and lockstep game',{timeo
   await assert.rejects(guest('set_map',{map:'grand'}),/房主/)
   await assert.rejects(guest('start_game'),/房主/)
   await assert.rejects(owner('start_game'),/准备/)
-  assert.equal(Object.keys((await owner('list_actions')).actions).length,32)
+  const listed=(await owner('list_actions')).actions
+  assert.equal(Object.keys(listed).length,41)
+  assert(listed.retreat)
+  assert(listed.scale_wall)
   await assert.rejects(guest('remove_player',{seat:1}),/位|房主/)
   await guest('send_chat',{text:'测试   房间'})
   assert.equal((await owner('read_chat')).messages[0].text,'测试 房间')
@@ -123,6 +126,9 @@ test('MCP stdio players share the existing local relay and lockstep game',{timeo
   assert(delta.events.some(e=>e.type==='stock'&&e.food===-40))
   assert.deepEqual((await owner('get_changes')).events,[])
   assert.deepEqual(await owner('get_changes',{after:0}),delta)
+  await guest('send_chat',{team:true,text:'private ping',x:5,z:-1})
+  assert(!(await owner('read_chat')).messages.some(m=>m.text==='private ping'))
+  assert.deepEqual((await guest('read_chat')).messages.at(-1).ping,{x:5,z:-1})
   const chatWait=owner('wait_for_events',{events:['chat'],timeoutSeconds:5})
   await guest('send_chat',{text:'战场上见'})
   const chatEvent=(await chatWait).events.at(-1)
@@ -136,7 +142,8 @@ test('MCP stdio players share the existing local relay and lockstep game',{timeo
   assert.equal((await invitation).events.at(-1).relation,'invited')
   assert.equal((await guest('set_alliance',{seat:1,action:'accept'})).relation,'ally')
   assert.equal((await owner('get_room')).seats[1].relation,'ally')
-  assert.equal((await owner('set_alliance',{seat:2,action:'break'})).relation,'enemy')
+  const splitPact=await owner('set_alliance',{seat:2,action:'break'})
+  assert.equal(splitPact.relation,'enemy')
   assert.equal(train.effect.building.queue,1)
   assert.equal(train.effect.stockDelta.food,-40)
   assert.equal((await owner('get_entities',{category:'units',kind:'worker'})).total,3)
@@ -158,7 +165,8 @@ test('MCP stdio players share the existing local relay and lockstep game',{timeo
   ]})
   assert.equal(result.results.length,5,JSON.stringify(result))
   assert.equal(result.results[1].effect.units[0].march,'patrol')
-  assert.equal(result.results[2].effect.building.project.kind,'loom1')
+  assert.deepEqual(result.results[2].effect.building.production.map(p=>p.kind),['worker','loom1'])
+  assert.equal(result.results[3].effect.stockDelta.gold,45)
   assert.equal(result.results[4].effect.building.rally.x,h.x+3)
   const candidates=await owner('find_build_sites',{kind:'house'})
   assert(candidates.sites.length>0)
@@ -179,6 +187,13 @@ test('MCP stdio players share the existing local relay and lockstep game',{timeo
   ]})
   assert.equal(partial.skipped,1)
   assert.match(partial.results[1].error,/己方/)
+  const split=await guest('issue_orders',{independent:true,orders:[
+    {action:'stop',unitIds:[before.units[0].id]},
+    {action:'stop',unitIds:[other.units[3].id]}
+  ]})
+  assert.equal(split.skipped,0)
+  assert.match(split.results[0].error,/己方/)
+  assert(split.results[1].receivedTurn>0)
   await guest('issue_order',{action:'gather',unitIds:[other.units[0].id],targetId:other.nearbyResources.find(s=>s.kind==='tree').id})
   const watch=await extra('watch_room',{invite:a.watchInvite})
   assert.equal(watch.watching,true)
@@ -190,8 +205,18 @@ test('MCP stdio players share the existing local relay and lockstep game',{timeo
   assert.equal((await owner('get_room')).watchers,1)
   for(let i=0;i<35&&(await extra('get_game_state',{mode:'full'})).buildings[0].queue!==1;i++)await delay(100)
   assert.equal((await extra('get_game_state',{mode:'full'})).buildings[0].queue,1)
-  assert.equal((await extra('get_scoreboard')).players.length,3)
-  assert((await extra('get_entities',{category:'enemies'})).items.some(t=>t.id===other.units[0].id))
+  // Spectators run behind live play. The earlier recruitment can be visible
+  // while seat 2 is still allied, so wait for the actual break turn.
+  let board=await extra('get_scoreboard')
+  for(let i=0;i<40&&board.seconds*10<splitPact.receivedTurn;i++){
+    await delay(100)
+    board=await extra('get_scoreboard')
+  }
+  assert(board.seconds*10>=splitPact.receivedTurn)
+  assert.equal(board.players.length,3)
+  // Visible wolves may fill the nearest page before the opposing town.
+  const seen=await extra('get_entities',{category:'enemies',ids:[other.units[0].id]})
+  assert.deepEqual(seen.items.map(t=>t.id),[other.units[0].id])
   assert.equal((await extra('watch_player',{seat:2})).watchedSeat,2)
   assert.equal((await extra('get_briefing')).state.capital.id,other.buildings[0].id)
   await extra('move_camera',{x:1,z:1})
@@ -212,6 +237,7 @@ test('MCP stdio players share the existing local relay and lockstep game',{timeo
   for(let i=0;i<40&&(await extra('get_scoreboard')).winningTeam!==1;i++)await delay(100)
   assert.equal((await extra('get_scoreboard')).winningTeam,1)
   assert((await extra('read_chat')).messages.some(m=>m.text==='战场上见'))
+  assert(!(await extra('read_chat')).messages.some(m=>m.text==='private ping'))
   for(let n=0;n<44&&(await owner('get_room')).phase!=='lobby';n++)await delay(180)
   const again=await owner('get_room')
   assert.equal(again.phase,'lobby')
@@ -262,7 +288,7 @@ async function checkCompact(t){
   async function connect(...flags){
     const c=new Client({name:'compact-test',version:'1.0.0'})
     clients.push(c)
-    await c.connect(new StdioClientTransport({command:process.execPath,args:[entry,...flags],
+    await c.connect(new StdioClientTransport({command:process.execPath,args:[entry,'--no-update',...flags],
       env:{RIVER_LOCAL:'1',RIVER_TEST_PORT:port,PATH:process.env.PATH}}))
     return c
   }
@@ -317,6 +343,7 @@ async function checkCompact(t){
     const snap=await host('get_tactical')
     assert(snap.units.length===4&&!snap.enemies.length&&snap.state.idleWorkers===3&&tokens(snap)<=900)
     assert.equal(snap.buildings[0].id,snap.state.capital.id)
+    assert.deepEqual(snap.battle,{kills:0,lost:0,razed:0,destroyed:0})
     const h=snap.state.capital.id
     const u=snap.units[0].id
     const compact=await host('get_entities',{category:'units',ids:[u]})
@@ -348,6 +375,19 @@ async function checkCompact(t){
     assert.equal(second.skipped,1)
     assert.equal(second.results[0].queue,2)
     assert(second.results[1].error.code)
+    const separate=await host('play_turn',{orders:[
+      {action:'recruit',targetId:h,kind:'trebuchet'},
+      {action:'stop',unitIds:[-1]},train,
+      {action:'stop',unitIds:[h]}
+    ],independent:true,timeoutSeconds:0,events:['killed','building_destroyed','siege_ready','resource_exhausted']})
+    assert.equal(separate.skipped,0)
+    assert.deepEqual(separate.results.map(r=>r.index),[0,1,2,3])
+    assert(separate.results[0].error.code)
+    assert.equal(separate.results[1].error.code,'BAD_INPUT')
+    assert.equal(separate.results[2].queue,3)
+    assert(separate.results[3].error.code)
+    assert(separate.tactical.battle&&separate.changes.events.length===0)
+    assert.deepEqual((await host('wait_for_events',{events:['killed'],timeoutSeconds:0})).events,[])
     const waiting=host('wait_for_events',{events:['stock'],cursor:(await host('get_tactical')).eventCursor,timeoutSeconds:4})
     await delay(130)
     await host('play_turn',{orders:[train],timeoutSeconds:0}).then(()=>assert.fail(),e=>assert.match(e.message,/已有事件等待/))

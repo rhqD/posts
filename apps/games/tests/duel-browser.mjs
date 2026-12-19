@@ -32,6 +32,12 @@ try{
  await wait(1500);await snap('warSkirmish');
  await click('#settings');await click('[data-level="0"]');await click('#continue');await wait(600);
  await page.keyboard.press('Home');await wait(1300);await snap('warLow');
+ // A wolf can trigger the first hostile health bar before the scout reaches
+ // the town. Wait for the 25-second training cycle using simulation time.
+ await page.waitForFunction(()=>{
+   const [min,sec]=document.querySelector('#clock').textContent.split(':').map(Number)
+   return min*60+sec>=31
+ },null,{timeout:30000})
  await click('#settings');await click('#save');
  const read=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('river-crown.duel.1')));
  const saved=await read();

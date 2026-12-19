@@ -17,6 +17,7 @@ export class TablePanel{
  private touch=new T.Vector3();
  private menu?:ReturnType<TableOrders['menu']>;
  private signature='';
+ private icons=new Map<string,HTMLImageElement>();
  private nextUpdate=0;
  private angle=45;
  constructor(private orders:TableOrders,readonly chart:TableChart){
@@ -46,10 +47,10 @@ export class TablePanel{
    return x>=0&&x<cols&&y>=0&&y<2?x+y*cols:-1
  }
  button(i:number){return this.menu?.choices[i]?.title||''}
- activate(i:number,title:string){
+ activate(i:number,title:string,batch=false){
    // Do not buy a different item if the queue changed the UI during a click.
    const choice=this.orders.menu().choices[i];
-   if(title&&choice?.title===title)choice.run();
+   if(title&&choice?.title===title)(batch&&choice.batch?choice.batch:choice.run)();
    this.nextUpdate=0
  }
  invalidate(){this.nextUpdate=0}
@@ -71,14 +72,25 @@ export class TablePanel{
    print(name,32,49,37,'#ffdf99',470);
    print(stock,530,48,31,'#e7d9bb',778);
    print(choices[hover]?.outcome||hint,32,86,30,'#aff0d1',1276);
-   choices.forEach(({title,info,outcome},i)=>{
+   choices.forEach(({title,info,outcome,image},i)=>{
      if(!title)return;
      const x=left+i%4*cell+4,y=top+Math.floor(i/4)*row+4,hot=hover===i;
      c.fillStyle=hot?'#ffda92':i===0?'#614324':'#173943';c.fillRect(x,y,cell-8,row-8);
      c.lineWidth=hot?5:2;c.strokeStyle=hot?'#ffeac0':i===0?'#d7ab61':'#4d7377';c.strokeRect(x,y,cell-8,row-8);
-     print(title,x+158,y+(outcome?31:info?43:64),outcome?30:38,hot?'#282018':'#fff2d3',292,true);
-     if(outcome)print(outcome,x+158,y+60,24,hot?'#153723':'#b7e7da',294,true);
-     if(info)print(info,x+158,y+(outcome?89:80),outcome?23:28,hot?'#483420':'#eaca89',289,true)
+     const inset=image?66:0,center=x+158+inset/2;
+     if(image){
+       let img=this.icons.get(image)
+       if(!img){
+         img=new Image()
+         img.onload=()=>{this.signature=''}
+         this.icons.set(image,img)
+         img.src=image
+       }
+       if(img.complete&&img.naturalWidth)c.drawImage(img,x+7,y+22,64,64)
+     }
+     print(title,center,y+(outcome?31:info?43:64),outcome?30:38,hot?'#282018':'#fff2d3',292-inset,true);
+     if(outcome)print(outcome,center,y+60,24,hot?'#153723':'#b7e7da',294-inset,true);
+     if(info)print(info,center,y+(outcome?89:80),outcome?23:28,hot?'#483420':'#eaca89',289-inset,true)
    });
    print(this.orders.spectator?'右扳机 查看　 A 定位　 长按 B 退出　 按右摇杆收起　 X 归位　 Y '+this.angle+'°':'右扳机 点选 / 框选　 左扳机 追加　 A 下令　 B 取消 / 长按退出　 按右摇杆收起　 X 归位　 Y '+this.angle+'°',670,367,31,'#f4d39c',1280,true);
    this.tex.needsUpdate=true

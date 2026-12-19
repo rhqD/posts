@@ -13,7 +13,25 @@ export function spectator(match:Match,view:View){
  bar.innerHTML='<div class="watchTitle"><b>观战 · 延迟约 2.5 秒</b><span>点选领主或按 1–8 定位主城</span></div><div class="watchSeats"></div>'
  const list=bar.lastElementChild as HTMLElement
  el('hud').append(bar)
- let selected=0
+ let selected=0,auto=false,nextFocus=0
+ const direct=document.createElement('button')
+ direct.id='watchAction';direct.textContent='跟随交战'
+ direct.setAttribute('aria-pressed','false')
+ direct.onclick=()=>{auto=!auto;direct.setAttribute('aria-pressed',String(auto));nextFocus=0}
+ bar.querySelector('.watchTitle')!.append(direct)
+ function action(){
+   if(!auto||match.frame<nextFocus)return
+   nextFocus=match.frame+30
+   const clusters=new Map<string,{x:number,z:number,count:number}>()
+   for(const s of match.players)for(const u of s.units){
+     if(u.shelter||s.time-(u.flash??-10)>2&&s.time-(u.strike??-10)>2)continue
+     const key=Math.floor(u.x/18)+'/'+Math.floor(u.z/18)
+     const at=clusters.get(key)??{x:0,z:0,count:0}
+     at.x+=u.x;at.z+=u.z;at.count++;clusters.set(key,at)
+   }
+   const top=[...clusters.values()].sort((a,b)=>b.count-a.count)[0]
+   if(top&&top.count>=2){view.center(top.x/top.count,top.z/top.count);nextFocus=match.frame+140}
+ }
  const buttons=match.seats.map((s,i)=>{
    const b=document.createElement('button')
    b.dataset.watchSeat=String(i+1)
@@ -27,6 +45,7 @@ export function spectator(match:Match,view:View){
  })
  const head=document.querySelector<HTMLElement>('.sub')!
  function refresh(){
+   action()
    const side=match.players[selected]
    const clock=Math.floor(match.frame/20)
    el('clock').textContent=String(Math.floor(clock/60)).padStart(2,'0')+':'+String(clock%60).padStart(2,'0')
@@ -39,13 +58,13 @@ export function spectator(match:Match,view:View){
    buttons.forEach((b,i)=>{
      const p=match.players[i]
      b.setAttribute('aria-pressed',String(i===selected))
-     b.lastElementChild!.textContent=match.lost.has(i)?'已出局':ages[p.age]+' · '+p.units.length+' 人'
+     b.lastElementChild!.textContent=match.lost.has(i)?'已出局':ages[p.age]+' · '+p.units.length+' 人'+' · ⚔ '+p.events.kills
    })
  }
  function focus(i=selected,center=true){
    if(!buttons[i])return
    selected=i
-   if(center)view.inspect(match.players[i].capital!)
+   if(center){auto=false;direct.setAttribute('aria-pressed','false');view.inspect(match.players[i].capital!)}
    refresh()
    buttons[i].scrollIntoView({block:'nearest',inline:'nearest'})
  }

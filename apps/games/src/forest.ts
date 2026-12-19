@@ -1,5 +1,5 @@
 import * as T from 'three';
-import {grand,huge,west,eastern,boundary,chunkSize} from './scale';
+import {grand,huge,west,eastern,boundary,chunkSize,visionWidth} from './scale';
 import {random,tau,trees,land,fields,bank,roadDist} from './map';
 import {Builder,batch,stamp,sway,color} from './mesh';
 const rng=random(1566289);
@@ -103,8 +103,23 @@ function crown(k:number,far:boolean){
  }
  return sheets.geometry()
 }
+// XR samples the linear fog texture at each instance root (table-frame.ts).
+// Include adjacent texels on both sides, even for roots near a cell edge.
+// Explored cells (1) must keep their trees just like visible cells (2).
+function rootCell(x:number){
+ return Math.max(1,Math.min(visionWidth-2,Math.floor(x+visionWidth/2)))
+}
+function hasKnownTree(cells:Uint32Array,sight:Uint8Array){
+ for(let i=0;i<cells.length;i++){
+   const p=cells[i],a=p-visionWidth,b=p+visionWidth;
+   if(sight[p]||sight[p-1]||sight[p+1]||
+      sight[a]||sight[a-1]||sight[a+1]||
+      sight[b]||sight[b-1]||sight[b+1])return true
+ }
+ return false
+}
 export function forest(scene:T.Scene, layout=trees, register?:(idx:number,mesh:T.InstancedMesh,stem:T.InstancedMesh,i:number)=>void){
- const groups:T.InstancedMesh[]=[];
+ const groups:{m:T.InstancedMesh,cells:Uint32Array}[]=[];
  const skyline=new T.Group();if(grand)scene.add(skyline);
  for(let k=0;k<5;k++){
    const normal=crown(k,false),low=crown(k,true),leaf=leaves(k);
@@ -145,9 +160,11 @@ export function forest(scene:T.Scene, layout=trees, register?:(idx:number,mesh:T
    }
    for(const group of bins.values()){
      const m=batch(scene,normal,group.length,leaf),stem=batch(scene,trunkGeo,group.length);
-     m.userData={low,normal,stem,compact,trunkGeo};groups.push(m);
+     const cells=new Uint32Array(group.length);
+     m.userData={low,normal,stem,compact,trunkGeo};groups.push({m,cells});
      group.forEach((idx,i)=>{
        const [x,z,s,,a]=layout[idx];
+       cells[i]=rootCell(x)+rootCell(z)*visionWidth;
        for(const obj of [m,stem])stamp(obj,i,x,land(x,z)-.22,z,a,s*.96,s*(k===0?.96:1.06),s*.96);
        m.setColorAt(i,color(0xffffff,.72+.56*rng()));
        register?.(idx,m,stem,i)
@@ -184,10 +201,10 @@ export function forest(scene:T.Scene, layout=trees, register?:(idx:number,mesh:T
      grass.setColorAt(i,color(0xffffff,tint))
    })
  }
- let lastLOD=-1;
+ let lastLOD=-1,lastRevision=-1,lastSight:Uint8Array|undefined;
  const gone=new Set<number>();
  const hidden=new T.Matrix4().makeScale(0,0,0);
- return (q:number,far:boolean,wide=false,cleared?:Set<number>,distantTable=false)=>{
+ return (q:number,far:boolean,wide=false,cleared?:Set<number>,distantTable=false,fog?:{sight:Uint8Array,revision:number})=>{
     if(grand&&cleared&&cleared.size!==gone.size){
       for(const index of cleared)if(!gone.has(index)){
         for(const group of skyline.children as T.InstancedMesh[]){
@@ -200,14 +217,18 @@ export function forest(scene:T.Scene, layout=trees, register?:(idx:number,mesh:T
     const compact=grand&&distantTable&&!wide;
     const lod=wide?2:compact?3:q===0||far?1:0;
     meadows.visible=q>0&&!far;
-    if(lod===lastLOD)return;
-    lastLOD=lod;
+    const sight=fog?.sight,revision=fog?.revision??-1;
+    if(lod===lastLOD&&sight===lastSight&&revision===lastRevision)return;
+    const swap=lod!==lastLOD;
+    lastLOD=lod;lastSight=sight;lastRevision=revision;
     skyline.visible=wide;
-    for(const m of groups){
+    for(const {m,cells} of groups){
       // Reuse the atlas crowns in the trunk batches. This preserves
       // per-tree harvesting and fog without a leaf pass in each eye.
       const stem=m.userData.stem;
-      m.visible=!wide&&!compact;stem.visible=!wide;
+      const show=!wide&&(!sight||hasKnownTree(cells,sight));
+      m.visible=show&&!compact;stem.visible=show;
+      if(!swap)continue;
       stem.geometry=compact?m.userData.compact:m.userData.trunkGeo;
       m.geometry=q===0||far?m.userData.low:m.userData.normal
     }

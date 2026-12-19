@@ -17,6 +17,7 @@ export class PlotGuide{
  private readonly ctx:CanvasRenderingContext2D;
  private readonly cells=new Uint8Array(count*count);
  private readonly previous=new Uint8Array(count*count);
+ private suggestion=''
  private x=NaN;
  private z=NaN;
  constructor(){
@@ -30,7 +31,7 @@ export class PlotGuide{
      polygonOffset:true,polygonOffsetFactor:-1}));
    this.mesh.frustumCulled=false;this.mesh.renderOrder=-1;this.mesh.visible=false
  }
- show(sim:Settlement,duel:Duel|undefined,center:Point,plots:Plot[],valid:boolean[]){
+ show(sim:Settlement,duel:Duel|undefined,center:Point,plots:Plot[],valid:boolean[],suggestion?:Plot){
    const x=tile(center.x),z=tile(center.z);
    if(!(Math.abs(world(x))<=buildEdge+6&&Math.abs(world(z))<=buildEdge+6)){
      this.mesh.visible=false;return
@@ -61,11 +62,13 @@ export class PlotGuide{
      mark(footprint(s),occupied)
    }
    for(let n=0;n<plots.length;n++)mark(plots[n],valid[n]?good:bad);
-   if(cells.every((c,i)=>c===this.previous[i]))return;
+   const key=suggestion?[suggestion.x-x,suggestion.z-z,suggestion.right-suggestion.left,suggestion.bottom-suggestion.top].join('/'):''
+   if(key===this.suggestion&&cells.every((c,i)=>c===this.previous[i]))return;
+   this.suggestion=key
    this.previous.set(cells);
-   this.draw()
+   this.draw(suggestion)
  }
- private draw(){
+ private draw(suggestion?:Plot){
    const c=this.ctx,cells=this.cells;
    c.clearRect(0,0,count*px,count*px);
    for(let j=0;j<count;j++)for(let i=0;i<count;i++){
@@ -80,6 +83,15 @@ export class PlotGuide{
      if(i<count-1&&cells[k+1]!==v)c.fillRect(x+px-w,y,w,px);
      if(j&&cells[k-count]!==v)c.fillRect(x,y,px,w);
      if(j<count-1&&cells[k+count]!==v)c.fillRect(x,y+px-w,px,w)
+   }
+   if(suggestion){
+     const q=suggestion,x=(q.x-this.x+radius+.5)*px,z=(q.z-this.z+radius+.5)*px
+     c.save()
+     c.globalAlpha=1
+     c.strokeStyle='#7dffde';c.lineWidth=4;c.setLineDash([9,5])
+     c.strokeRect((q.left-this.x+radius)*px,(q.top-this.z+radius)*px,(q.right-q.left+1)*px,(q.bottom-q.top+1)*px)
+     c.setLineDash([]);c.beginPath();c.arc(x,z,9,0,Math.PI*2);c.fillStyle='#124a3f';c.fill();c.stroke()
+     c.restore()
    }
    this.mesh.material.map!.needsUpdate=true
  }

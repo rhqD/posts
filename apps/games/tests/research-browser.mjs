@@ -32,11 +32,24 @@ try{
  assert.match(await page.innerText('#workStatus'),/5\/5/);
  for(let j=0;j<5;j++)await click('[data-cmd=undo]');
  await snap('hallStudies');
+ const worker='[data-cmd=train][data-kind=worker]'
+ await click(worker);await click('#orders [data-topic=loom1]');await click(worker)
+ const slots=page.locator('#orders [data-cmd=removeSlot]')
+ assert.deepEqual(await slots.evaluateAll(list=>list.map(b=>b.dataset.type)),['train','research','train'])
+ assert(await page.isVisible('#orders [data-topic=haul1]'))
+ await snap('hallQueue')
+ await slots.nth(1).click()
+ assert.deepEqual(await slots.evaluateAll(list=>list.map(b=>b.dataset.type)),['train','train'])
+ await click('[data-cmd=undo]');await click('[data-cmd=undo]')
  await key('y');
- assert.equal(await page.locator('.topic .outcome').count(),114);
+ assert.equal(await page.locator('.topic .outcome').count(),120);
+ assert.equal(await page.locator('.techCell button img').count(),123)
+ for(const [id,lab] of [['field2','mill'],['wall2','academy'],['gate2','academy'],['tower2','academy'],['house2','hall'],['monument4','castle']]){
+   assert.equal(await page.locator('.techCell [data-lesson='+id+']').getAttribute('data-faculty'),lab)
+ }
  await click('[data-school=academy]');
  await click('[data-branch=academy]');
- assert.equal(await page.locator('#orders .researchCard').count(),5);
+ assert.equal(await page.locator('#orders .researchCard').count(),9);
  const direct='#orders [data-topic=works1]';
  assert.match(await page.innerText(direct),/施工速度 \+25%/);
  await snap('directAcademy');
@@ -46,9 +59,10 @@ try{
  await click('#orders [data-cmd=refund]');
  assert(await page.isEnabled(direct));
  await key('y');
- await snap('newTree');assert.equal(await page.locator('.topic').count(),114);
+ await snap('newTree');assert.equal(await page.locator('.topic').count(),120);
+ assert(await page.evaluate(()=>Array.from(document.querySelectorAll('.techCell button img')).every(i=>i.complete&&i.naturalWidth)))
  await tab('academy');await snap('university');
- assert.equal(await page.locator('.lesson .outcome').count(),10);
+ assert.equal(await page.locator('.lesson .outcome').count(),22);
  await click('.lesson[data-lesson=works2]');assert.ok(await page.isDisabled('[data-investigate=works2]'));
  await click('.needs [data-lesson=works1]');await click('[data-investigate=works1]');
  await key('y');await tab('academy');await click('.lesson[data-lesson=aim1]');await click('[data-investigate=aim1]');

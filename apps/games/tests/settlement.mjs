@@ -21,6 +21,25 @@ function foundation(sim,kind,p={x:-22,z:33},rot=1){
  assert.fail('No site for '+kind);
 }
 
+// The AI can reject occupied sites early but must choose the same plots as
+// normal placement, except that it never displaces workers to build.
+{
+ const s=new Settlement();
+ s.stock.fill(1000);
+ let open=0,blocked=0;
+ for(const kind of ['house','field','palisade','dock','gate']){
+   for(let x=-31;x<=4;x+=2)for(let z=12;z<=37;z+=2){
+     const p=s.placement(kind,x+.23,z-.12,0);
+     const free=!p.reason&&!s.units.some(u=>!u.shelter&&covers(p.plot,tile(u.x),tile(u.z)));
+     assert.equal(s.vacant(kind,x+.23,z-.12),free,kind+' at '+x+','+z);
+     if(free)open++;else blocked++
+   }
+ }
+ assert(open&&blocked);
+ s.canSee=()=>false;
+ assert.equal(s.vacant('palisade',-23,34),false)
+}
+
 for(const [kind,source] of Object.entries(resources)){
  const sim=new Settlement(),team=farmers(sim);
  assert.equal(sim.capacity,8);
@@ -45,10 +64,15 @@ for(const [kind,source] of Object.entries(resources)){
  if(kind==='gold'||kind==='rock')assert.equal(source.stock,750);
  until(sim,()=>!s.amount,Math.max(250,source.stock));
  if(field){
-   assert.ok(s.ready>sim.time);
-   until(sim,()=>!s.ready);
-   assert.equal(s.amount,s.max);
-   if(field)until(sim,()=>sim.delivered[i]>source.stock);
+   const wood=sim.stock[1]
+   until(sim,()=>team.every(u=>u.job==='idle'))
+   for(let j=0;j<450;j++)sim.tick(.05)
+   assert.equal(s.amount,0);assert.equal(sim.stock[1],wood)
+   assert.equal(sim.orders(team,s,s),team.length)
+   assert.equal(sim.stock[1],wood-45)
+   until(sim,()=>s.progress===1)
+   assert.equal(s.amount,s.max)
+   until(sim,()=>sim.delivered[i]>source.stock);
  }else{
    assert.ok(s.removed&&s.fallen);
    assert.equal(sim.site(s.id),undefined);
@@ -395,7 +419,9 @@ console.log('Continuous walls, clipped costs, queued construction, old mineral d
  assert(!sim.build('gate',-23,35,0,[]));
  left.progress=0;assert(!sim.build('gate',-26,35,0,crew));
  left.progress=.7;assert(!sim.build('gate',-26,35,0,crew));left.progress=1;
- assert(sim.startUpgrade(left));assert(!sim.build('gate',-26,35,0,crew));sim.cancelUpgrade(left);
+ assert(!sim.startUpgrade(left)); // Walls are fortified at a university.
+ left.upgrade={cost:[0,0,0,0],elapsed:0,time:8}; // pre-migration save
+ assert(!sim.build('gate',-26,35,0,crew));sim.cancelUpgrade(left);
  assert.deepEqual(sim.stock,before);
  const base=sim.build('gate',-26,35,1,crew);assert(base&&base.id!==left.id);
  assert(left.removed&&base.kind==='gate'&&!base.upgrade&&base.gateBase.id===left.id);
@@ -766,7 +792,7 @@ for(const kind of ['berry','gold','rock','deer','sheep','tree']){
  until(t,()=>first.amount===0);
  until(t,()=>[u,v].every(w=>w.job==='collect'&&w.target===next.id));
  assert(t.delivered[0]>0);
- assert(first.ready>t.time)
+ assert.equal(first.amount,0);assert(!first.reseeding)
 }
 {
  // Saved before the optional construction marker was introduced.

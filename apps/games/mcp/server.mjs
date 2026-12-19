@@ -1,3 +1,6 @@
 import {serve} from './protocol.mjs'
 
-await serve(process.argv.slice(2))
+import {options} from './hot.mjs'
+
+const opts=options(process.argv.slice(2))
+await serve(opts.flags,opts)

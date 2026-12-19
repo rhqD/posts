@@ -55,13 +55,15 @@ export function intelligence(context,views){
     const members=side.active.filter(u=>ids.has(u.id))
     const total=members.length
     const sum=fn=>members.reduce((n,u)=>n+fn(u),0)
-    const info={group,total,roles:countBy(members,kind),jobs:countBy(members,u=>u.job),
+    const info={group,total,...(side.groupNames[group]?{name:side.groupNames[group]}:{}),stances:countBy(members.filter(r.military),r.stanceOf),
+      formations:countBy(members,u=>u.shape??side.formation),links:countBy(members.filter(u=>u.link),u=>u.link),
+      queued:sum(u=>u.orders?.length||0),roles:countBy(members,kind),jobs:countBy(members,u=>u.job),
       center:total?xy({x:sum(u=>u.x)/total,z:sum(u=>u.z)/total}):null,
       healthPercent:total?Math.round(100*sum(r.health)/sum(r.maximum)):null}
     if(tokens(info)>maxTokens)throw Error('编队摘要超出预算，请增大 maxTokens')
     if(!expand)return info
     return fitPage({total,items:members.slice(offset,offset+limit).map(u=>({
-      id:u.id,role:u.role,...xy(u),job:u.job,hp:r.health(u),maxHp:r.maximum(u)
+      ...views.task(u),role:u.role,...xy(u),hp:r.health(u),maxHp:r.maximum(u)
     }))},offset,maxTokens,info)
   }
 
@@ -72,11 +74,11 @@ export function intelligence(context,views){
     const grouped=[...groups].map(([n,ids])=>[n,active.filter(t=>ids.has(t.id))])
     const identity=context.watching?{me:null,watchedSeat:side.owner+1}:{me:side.owner+1}
     const core={seconds:match.frame/20,...identity,team:side.team,
-      phase:match.winner?'finished':'playing',winningTeam:match.winningTeam||null,eliminated:match.lost.has(side.owner),
+      phase:match.winner?'finished':'playing',winningTeam:match.winningTeam||null,...(match.winner==='draw'?{draw:true}:{}),eliminated:match.lost.has(side.owner),
       age:side.age,ageName:r.ages[side.age],boundary:r.boundary,capital:{id:home.id,...xy(home),hp:home.removed?0:r.health(home)},
       ...views.goods(side.stock),population:side.units.length,reserved:side.reserved,capacity:side.capacity,
       workers:side.units.filter(u=>u.role==='worker').length,idleWorkers:active.filter(u=>u.role==='worker'&&u.job==='idle').length,
-      army:active.filter(u=>!r.civilian(u.role)).length,formation:side.formation,
+      army:active.filter(u=>!r.civilian(u.role)).length,formation:side.formation,autoReseed:side.autoReseed,
       buildings:buildings.length,buildingSites:buildings.filter(b=>b.progress<1).length,learned:side.learned.size,
       visibleEnemies:enemies.length,nearestEnemy:nearest?{id:nearest.id,kind:kind(nearest),...xy(nearest)}:null,
       groups:Object.fromEntries(grouped.map(([n,list])=>[n,list.length]))}
@@ -123,7 +125,7 @@ export function intelligence(context,views){
   function viewport({offset=0,maxTokens=1500}={}){
     const box=frame(),inside=t=>views.inside(t,box)
     const layers={enemies:views.contacts(false),units:side.active,buildings:side.buildings,
-      resources:side.nearby(box,box.width/2).filter(t=>views.knownResource(t)&&visible(t)),allies:views.contacts(true)}
+      resources:side.nearby(box,box.width/2).map(views.knownResource).filter(Boolean),allies:views.contacts(true)}
     const counts={},types={}
     for(const [key,list] of Object.entries(layers)){
       const local=layers[key]=list.filter(inside).sort((a,b)=>distance(a,box)-distance(b,box)||a.id-b.id)
@@ -140,7 +142,7 @@ export function intelligence(context,views){
     }
     const details=items.slice(offset,offset+80).map(({category,t})=>({
       category,id:t.id,kind:kind(t),...xy(t),
-      ...(category==='resources'?{amount:t.amount}:{seat:t.owner+1,hp:r.health(t)}),
+      ...(category==='resources'?{amount:t.amount,visible:visible(t)}:{seat:t.role==='wolf'?null:t.owner+1,hp:r.health(t)}),
       ...(category==='units'?{job:t.job}:{})
     }))
     const header={seconds:match.frame/20,camera:box,counts,types,
@@ -160,6 +162,26 @@ export function intelligence(context,views){
       return report
     })
   }
+  // Opt-in fronts follow the player's own numbered groups. Count each
+  // enemy once per group, including a group spread across a long column.
+  function fronts(){
+    const alarms=side.events.recent(side.time).filter(a=>a.kind!=='ping'&&a.kind!=='incursion'&&a.kind!=='formation'&&a.kind!=='unreachable')
+    const hostile=views.contacts(false).filter(t=>t.role&&t.role!=='wolf'&&r.military(t))
+    const result=[]
+    for(const [group,ids] of groups){
+      const members=side.active.filter(u=>ids.has(u.id))
+      if(!members.length)continue
+      const near=t=>members.some(u=>distance(t,u)<=25)
+      const visibleEnemyArmy=hostile.filter(near).length
+      const underAttack=alarms.some(near)
+      const center=k=>Math.round(members.reduce((sum,t)=>sum+t[k],0)/members.length)
+      result.push({group,name:side.groupNames[group],x:center('x'),z:center('z'),
+        active:members.length,army:members.filter(r.military).length,visibleEnemyArmy,
+        status:underAttack?'under_attack':visibleEnemyArmy?'contact':members.some(u=>u.moving)?'moving':'stationary'})
+    }
+    return result.sort((a,b)=>Number(b.status==='under_attack')-Number(a.status==='under_attack')||
+      b.visibleEnemyArmy-a.visibleEnemyArmy||a.group-b.group)
+  }
   // Preserve global totals even for viewport-only lists. Filter visibility
   // before selecting rows, and split a single budget fairly across categories.
   function tactical({inViewport=false,limit=8,maxTokens=900,detail='compact',fields}={}){
@@ -174,28 +196,62 @@ export function intelligence(context,views){
       units:side.active.filter(inside).sort((a,b)=>Number(idle(b))-Number(idle(a))||near(a,b)),
       buildings:side.buildings.filter(inside).sort((a,b)=>Number(busy(b))-Number(busy(a))||near(a,b))
     }
+    if(fields?.includes('marches')){
+      const members=new Map()
+      for(const u of side.active)if(u.column){
+        if(!members.has(u.column))members.set(u.column,[])
+        members.get(u.column).push(u)
+      }
+      layers.marches=[]
+      for(const plan of side.marches.plans){
+        const group=members.get(plan.id)
+        if(!group?.some(inside))continue
+        const lagging=group.filter(u=>u.warned)
+        layers.marches.push({columnId:plan.id,phase:plan.phase,total:group.length,goal:plan.goal,
+          lagging:lagging.length,laggingIds:lagging.slice(0,12).map(u=>u.id)})
+      }
+    }
+    if(fields?.includes('intel'))layers.intel=feed.intel().filter(inside)
+    if(fields?.includes('fronts'))layers.fronts=fronts().filter(inside)
     const state=strategy()
     const header={state:detail==='full'?state:economy(state),eventCursor:feed.latest(),
       ...(box&&{camera:box}),totals:Object.fromEntries(Object.entries(layers).map(([k,list])=>[k,list.length]))}
+    const threats=side.events.threats(side.time)
+    if(threats.length||fields?.includes('threats'))header.threats=threats
+    const market=side.buildings.find(b=>b.kind==='market'&&b.progress===1)
+    if(market&&(fields?.includes('market')||detail==='full'))header.market=side.market.prices(market.level)
+    header.battle=side.events.battle(context.watching||!!match.winner)
     const rows=[]
     for(let i=0;i<limit;i++)for(const [key,list] of Object.entries(layers)){
       const t=list[i]
-      if(!t)continue
+      if(!t||fields&&!fields.includes(key))continue
+      if(key==='intel'||key==='fronts'||key==='marches'){
+        rows.push({key,row:key==='intel'?{...t,...xy(t)}:t})
+        continue
+      }
       const row={id:t.id,type:kind(t),...xy(t),hp:r.health(t)}
-      if(key==='enemies')row.seat=t.owner+1
-      if(key==='units')row.job=t.job
+      if(key==='enemies')row.seat=t.role==='wolf'?null:t.owner+1
+      if(key==='units'){row.job=t.job;if(detail==='full')Object.assign(row,views.task(t))}
       if(key==='buildings'){
         row.queue=t.queue||0
+        if(t.waiting?.length||detail==='full'&&side.workload(t))row.production=views.production(t)
+        if(t.kind==='mill')row.autoReseed=side.autoReseed
+        if(t.kind==='field'){
+          row.stock=t.amount
+          if(!t.amount&&t.progress===1)row.depleted=true
+          if(t.reseeding)row.reseeding=true
+        }
         if(t.progress<1)row.progress=+t.progress.toFixed(2)
         if(t.upgrade)row.project=t.upgrade.topic||t.upgrade.role||t.kind
       }
       rows.push({key,row})
     }
-    return pick(fitRows(rows,items=>{
-      const report={...header,units:[],enemies:[],buildings:[]}
+    return fitRows(rows,items=>{
+      const report={...header}
+      for(const key of Object.keys(layers))report[key]=[]
       for(const {key,row} of items)report[key].push(row)
-      return report
-    },maxTokens),fields)
+      return pick(report,fields)
+    },maxTokens)
   }
   function list(page,p,catalog=false){
     if(p.detail==='compact'||p.fields)page.items=page.items.map(row=>describeRow(row,p,catalog))
@@ -205,6 +261,7 @@ export function intelligence(context,views){
   }
   return {strategy,briefing,tactical,minimap,viewport,moveCamera,zoomCamera,follow,focus,groupInfo,
     sample(){if(camera.following!==null)frame();feed.sample()},
+    submitted:feed.submitted,trackEvents:feed.track,
     chat:(seat,messageId)=>feed.emit('chat',{seat,messageId}),
     changes:feed.changes,pending:feed.pending,eventPosition:feed.position,ackEvents:feed.ack,
     entities:p=>list(views.entities(p,p.inViewport?frame():undefined),p),

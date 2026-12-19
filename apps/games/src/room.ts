@@ -1,3 +1,6 @@
+import {offerCheckpoint,restoreCheckpoint} from './checkpoint'
+import {recordedMap,recording,Recording} from './replay'
+import {reportHtml,reportRows} from './battle-hud'
 import {RoomComms} from './comms'
 import {civilization,packs,textOf} from './civilizations'
 import {preferred,realmButton,remember} from './realm-picker'
@@ -36,17 +39,59 @@ export class RoomLink{
  private code=''
  private token=''
  private rows=new Map<number,Batch[1]>()
+ private history:Batch[]=[]
+ private missingPrefix=0
+ private beforeCP?:number
+ private restored?:Match
+ private request?:{at:number,round:number,upload:boolean}
+ private stored=false
+ private replay?:Recording
+ private speed=1
+ get replaying(){return !!this.replay}
+ private replayLink(){
+   const map=recordedMap(RULESET)
+   if(!map)return
+   const a=link('观看本机最近一局回放','./play.html?map='+map+'#online-replay')
+   a.target='_blank';a.rel='noopener';a.className='replayLink'
+   return a
+ }
+ private async playRecording(){
+   try{
+     const r=await recording()
+     if(!r||r.map!==battlefield||r.version!==RULESET)throw Error()
+     this.viewer=true;this.replay=r;this.rows=new Map(r.rows)
+     this.state={started:true,map:r.map,code:'',watching:true,watchers:0,seed:r.seed,
+       seats:r.seats.map(p=>({...p,online:true,ready:true,resigned:false}))}
+     this.match=new Match(r.seats,0,r.seed)
+     this.match.revealForSpectator()
+     this.mount()
+     const controls=document.createElement('div')
+     controls.id='replaySpeed'
+     const label=document.querySelector<HTMLElement>('.watchTitle b')!
+     label.textContent='本机回放'
+     for(const speed of [0,1,2,4,8]){
+       const b=button(speed?speed+'×':'暂停',()=>{this.speed=speed;update()})
+       function update(){for(const item of controls.children)item.setAttribute('aria-pressed',String(item===b))}
+       if(speed===1)b.setAttribute('aria-pressed','true')
+       controls.append(b)
+     }
+     label.after(controls)
+   }catch{this.fail('无法读取当前版本的回放')}
+ }
  private pending=0
  private through=0
+ private lastSync=0
+ private recovering=false
  private banner=document.createElement('div')
  private root=document.createElement('div')
  private room=document.createElement('div')
  private nickname=''
  private choice=preferred()
  private status=document.createElement('div')
- readonly comms=new RoomComms(text=>this.post({type:'say',text}),c=>this.command(c))
+ readonly comms=new RoomComms((text,team)=>this.post({type:'say',text,team}),c=>this.command(c))
  private command(c:Cmd){
-   if(this.viewer||!this.armed||this.offset>40||this.match!.lost.has(this.me))return false
+   if(this.viewer||this.match!.lost.has(this.me))return false
+   if(!this.armed||this.offset>40||this.socket?.readyState!==1){this.match!.blue.tell('同步中，指令未发送');return false}
    return this.post({type:'cmd',c})
  }
  private onStart:(session:RoomLink)=>void
@@ -87,6 +132,9 @@ export class RoomLink{
    document.body.append(this.root,this.banner)
    const name=elem<HTMLInputElement>('onlineName'),code=elem<HTMLInputElement>('inviteCode')
    elem('createRoom').before(realmButton(this.choice,p=>{this.choice=p;remember(p)}))
+   if(location.hash==='#online-replay'){this.playRecording();return}
+   const replay=this.replayLink()
+   if(replay)this.root.querySelector('.waiting')!.append(replay)
    const watch=location.hash.startsWith('#online-watch=')
    code.value=location.hash.match(/^#online(?:-watch)?=([a-z0-9]{8})$/i)?.[1].toUpperCase()||''
    try{name.value=localStorage.getItem('river-crown.nick')||''}catch{}
@@ -110,7 +158,8 @@ export class RoomLink{
    if(this.viewer&&msg.type!=='watch')return false
    if(this.ended||this.socket?.readyState!==1)return false
    const hello=msg.type==='join'||msg.type==='watch'
-   this.socket.send(JSON.stringify({...msg,round:this.state?.round,...(hello&&{series:true,chatAfter:this.chatId})}))
+   this.socket.send(JSON.stringify({...msg,round:this.state?.round,...(hello&&{series:true,chatAfter:this.chatId,cp:1,
+     beforeCP:this.beforeCP,archive:true,missingPrefix:this.missingPrefix,mounted:!!this.match})}))
    return true
  }
  private message(text:string){
@@ -127,9 +176,14 @@ export class RoomLink{
    if(this.ended||this.socket&&this.socket.readyState<2)return
    this.message(this.token?'正在重新连接…':'正在连接游戏服…')
    const ws=this.socket=new WebSocket(server)
-   let accepted=false
+   let accepted=false,discard=false
+   let prefix:Batch[]=[]
+   this.request=undefined
+   this.restored=undefined
+   if(!this.match){this.rows.clear();this.missingPrefix=0}
    ws.onopen=()=>this.post(this.viewer?{type:'watch',batch:true,code:this.code,version:RULESET,after:this.through}:{type:'join',name:this.nickname,civilization:this.choice.id,code:this.code,token:this.token,version:RULESET,after:this.through})
    ws.onclose=e=>{
+     discard=true
      if(this.ended||this.retired||ws!==this.socket)return
      this.armed=false
      if(e.code===4003||e.code===4008||e.code===4001){this.fail('已离开房间');return}
@@ -137,13 +191,21 @@ export class RoomLink{
      this.message(this.viewer?'连接中断，正在恢复观战…':'连接中断，正在重连 · 席位保留 '+(this.state.started?120:25)+' 秒')
      setTimeout(()=>this.connect(),this.delay);this.delay=Math.min(8000,this.delay*1.6)
    }
+   // Decode an optional snapshot before consuming any tail rows/live messages.
+   let pending=Promise.resolve()
    ws.onmessage=e=>{
-     if(this.ended||ws!==this.socket)return
+     pending=pending.then(()=>receive(e)).catch(()=>{
+       if(!discard&&ws===this.socket)this.fail('战场载入失败，请刷新页面')
+     })
+   }
+   const receive=async(e:MessageEvent)=>{
+     if(this.ended||discard||ws!==this.socket)return
      const m=JSON.parse(e.data)
      if(Array.isArray(m)){
        if(m[0]!==this.through+1||m.length<2||m.length>(this.viewer?6:2)||!m.slice(1).every(Array.isArray)){
          this.fail('指令序列中断，请刷新重连');return
        }
+       this.lastSync=performance.now()
        for(let i=1;i<m.length;i++){
          this.through++
          if(m[i].length)this.rows.set(this.through,m[i])
@@ -158,17 +220,45 @@ export class RoomLink{
      }
      if(m.type==='welcome'){
        if(!!m.state.watching!==this.viewer){this.fail('观战身份不符');return}
-       if(this.match&&this.state.round!==m.state.round){this.reenter();return}
+       if(this.match&&(this.state.round!==m.state.round||m.reloadCP)){this.reenter();return}
        this.state=m.state;this.me=m.you;this.code=m.state.code;this.token=m.token||''
        this.pending=m.through;this.delay=700;accepted=true
        if(!this.viewer)sessionStorage.setItem(slotKey(this.code),this.token)
        history.replaceState(null,'',(this.viewer?'#online-watch=':'#online=')+this.code)
+       if(m.checkpoint&&this.state.map===battlefield){
+         const cp=m.checkpoint
+         this.message('正在恢复检查点…')
+         try{
+           const game=new Match(this.state.seats,this.viewer?0:this.me,this.state.seed)
+           await restoreCheckpoint(game,this.state,RULESET,cp,this.pending)
+           if(ws!==this.socket||ws.readyState!==1)return
+           this.restored=game
+           this.rows.clear()
+           this.missingPrefix=cp.at
+         }catch{
+           if(discard||ws!==this.socket)return
+           // Try the other retained copy, then fall back to the full log.
+           this.beforeCP=Number.isSafeInteger(cp.at)&&(!this.beforeCP||cp.at<this.beforeCP)?cp.at:0
+           discard=true;ws.close();return
+         }
+       }
        this.message('');return
      }
      if(!accepted)return
+     if(m.type==='cpRequest'){
+       if(!this.viewer&&m.round===this.state.round)this.request=m
+       return
+     }
+     if(m.type==='history'){prefix.push(...m.rows);return}
+     if(m.type==='historyEnd'){
+       this.history=prefix.concat(this.history)
+       prefix=[];this.missingPrefix=0;this.keepReport();return
+     }
      if(m.type==='replay'){for(const [n,cmds] of m.rows)this.rows.set(n,cmds);return}
      if(m.type==='caught'){
-       this.through=this.pending;this.armed=true
+       this.beforeCP=undefined
+       this.through=this.pending;this.armed=true;this.lastSync=performance.now()
+       if(!this.viewer&&this.pending>0)this.recovering=true
        const resuming=!!this.match
        this.update()
        if(resuming&&!this.viewer)this.post({type:this.match!.winner?'ended':'loaded'})
@@ -181,13 +271,26 @@ export class RoomLink{
      if(m.type==='hint')this.message(m.text)
      if(m.type==='say'&&(!m.id||m.id>this.chatId)){
        this.chatId=m.id??this.chatId
-       this.comms.receive(m.who,m.name??this.state.seats[m.who]?.name??'',m.text)
+       this.comms.receive(m.who,m.name??this.state.seats[m.who]?.name??'',m.text,m.team)
+       if(m.team&&m.ping&&this.match)this.match.blue.events.ping(m.ping,this.match.blue.time)
      }
    }
+ }
+ private keepReport(){
+   if(!this.match?.winner||this.stored||this.replaying||this.missingPrefix)return
+   this.stored=true
+   const match=this.match
+   const seats=match.seats.map(({team,civilization,bot},i)=>({team,civilization,bot,name:'P'+(i+1)}))
+   recording({version:RULESET,seed:this.state.seed,map:this.state.map,seats,rows:this.history,
+     frames:match.frame,checksum:match.checksum()}).catch(()=>this.message('本机回放未能保存'))
+   try{sessionStorage.setItem('river.last.'+this.code,JSON.stringify({
+     round:this.state.round,rows:reportRows(this.match.players)
+   }))}catch{}
  }
  private reenter(){
    // Leave the old WebGL loop, input handlers, camera and simulation together.
    // The invitation hash and tab-local seat token survive a document reload.
+   if(this.match?.winner)this.keepReport()
    this.ended=true
    this.socket?.close()
    location.reload()
@@ -203,7 +306,9 @@ export class RoomLink{
  private advance(){
    const m=this.match!,n=Math.floor(m.frame/2)+1
    if(!(m.frame%2)){
-     for(const [id,c] of this.rows.get(n)||[])m.apply(id,c)
+     const batch=this.rows.get(n)
+     if(batch?.length&&!this.replaying)this.history.push([n,batch])
+     for(const [id,c] of batch||[])m.apply(id,c)
      this.rows.delete(n)
    }
    m.tick(.05)
@@ -226,6 +331,7 @@ export class RoomLink{
        }
        this.syncing=false
        this.mount()
+       if(this.match!.winner)this.keepReport()
        this.message('')
      }catch(e){console.error(e);this.fail('战场载入失败，请刷新页面')}
    }
@@ -241,7 +347,8 @@ export class RoomLink{
      }
      if(s.map!==battlefield){this.ended=true;location.replace(url(s.map,this.code,this.viewer));return}
      try{
-       this.match=new Match(s.seats,this.viewer?0:this.me,s.seed)
+       this.match=this.restored??new Match(s.seats,this.viewer?0:this.me,s.seed)
+       this.restored=undefined
        if(this.viewer)this.match.revealForSpectator()
        new RemoteOrders(this.match,c=>this.command(c))
        if(this.viewer&&this.offset>0)this.syncViewer()
@@ -257,6 +364,13 @@ export class RoomLink{
    this.room.innerHTML=`<div class="joinLine"><strong id="roomCode"></strong><button id="copyInvite">复制参战链接</button></div>
      <div class="joinLine"><select aria-label="地图" id="roomMap"></select><button id="addBot">添加电脑</button></div>
      <div id="roomSeats"></div><p>同队共享视野和城门，经济独立。不同队伍互为对手，摧毁各方初始主城获胜。开局后可在原标签页刷新重连。</p>`
+   try{
+     const last=JSON.parse(sessionStorage.getItem('river.last.'+this.code)||'null')
+     if(last?.round===s.round&&last?.rows)
+       this.room.insertAdjacentHTML('beforeend','<details><summary>上局战报</summary>'+reportHtml(last.rows)+'</details>')
+   }catch{}
+   const replay=this.replayLink()
+   if(replay)this.room.append(replay)
    elem('roomCode').textContent=this.viewer?'观战 · 等待开局':'房间 '+this.code+'　·　'+s.seats.length+' / 8'
    if(this.viewer){
      elem('copyInvite').hidden=true
@@ -327,6 +441,11 @@ export class RoomLink{
    if(!info)return
    this.comms.refresh()
    info.replaceChildren()
+   if(!this.viewer&&this.lastSync){
+     const sync=document.createElement('small')
+     sync.textContent='上次同步 '+Math.max(0,Math.round(performance.now()-this.lastSync))+' ms · 待处理 '+Math.max(0,this.offset)+' 帧'
+     info.append(sync)
+   }
    const count=document.getElementById('watchCount')
    if(count)count.textContent='观战 '+this.watchers+' / 8'
    for(const [i,p] of this.state.seats.entries()){
@@ -337,13 +456,34 @@ export class RoomLink{
      info.append(line)
    }
  }
+ ping(p:{x:number,z:number}){
+   if(this.viewer||!this.armed)return false
+   const x=Math.round(p.x),z=Math.round(p.z)
+   return this.post({type:'say',team:true,text:'⚑ '+x+', '+z,ping:{x,z}})
+ }
  resign(){this.post({type:'cmd',c:{op:'resign'}})}
  step(before:()=>void,elapsed:number,credit:number){
    const m=this.match!
    if(this.ended||m.winner||this.syncing)return 0
+   if(this.replay){
+     if(!this.speed)return credit
+     let time=credit+elapsed*this.speed
+     const start=performance.now()
+     // Resignation is applied before a tick. It can finish a match without
+     // incrementing frame, so allow that last command boundary to run.
+     while(time>=.05&&!m.winner&&m.frame<=this.replay.frames&&performance.now()-start<14){
+       before();this.advance();time-=.05
+     }
+     if(m.winner||m.frame>this.replay.frames){
+       if(!m.winner||m.frame!==this.replay.frames||m.checksum()!==this.replay.checksum)this.fail('回放校验失败')
+       else document.getElementById('replaySpeed')?.setAttribute('data-verified','true')
+     }
+     return Math.min(time,.2)
+   }
    if(this.viewer&&this.armed&&this.offset>16){this.syncViewer();return 0}
    if(this.through===0)return 0
-   if(this.armed&&this.banner.textContent){
+   if(this.armed&&performance.now()-this.lastSync>2800)this.message('等待同步 · '+Math.floor((performance.now()-this.lastSync)/1000)+' 秒')
+   else if(this.armed&&this.banner.textContent){
      if(this.offset<20)this.message('')
      else this.message('正在追赶对局进度…')
    }
@@ -355,10 +495,24 @@ export class RoomLink{
    while(this.offset>0&&(time>=.05||this.offset>catchUp)&&performance.now()-start<14&&!m.winner){
      before()
      this.advance()
+     if(m.winner)this.keepReport()
      if(!this.viewer&&m.winner)this.post({type:"ended"})
-     if(!this.viewer&&m.frame%100===0&&this.offset<30)this.post({type:'check',at:m.frame/2,hash:m.checksum()})
+     if(!this.viewer&&!m.winner&&m.frame%100===0&&this.offset<30){
+       const at=m.frame/2,hash=m.checksum()
+       this.post({type:'check',at,hash})
+       const req=this.request,ws=this.socket
+       if(req?.at===at){
+         this.request=undefined
+         void offerCheckpoint(m,this.state,RULESET,req,hash,msg=>
+           ws===this.socket&&this.armed&&this.state.round===req.round&&this.post(msg)).catch(()=>{})
+       }
+     }
      if(m.frame%20===0)this.teamList()
      time=Math.max(0,time-.05)
+   }
+   if(this.recovering&&this.offset<4&&!m.winner){
+     this.recovering=false
+     m.blue.tell('已同步 · 近期威胁 '+m.blue.events.threats(m.blue.time).length+' · 空闲村民 '+m.blue.active.filter(u=>u.role==='worker'&&u.job==='idle').length)
    }
    return Math.min(.05,time)
  }

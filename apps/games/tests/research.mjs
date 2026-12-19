@@ -7,7 +7,46 @@ const add=(s,k,x=-22,z=33)=>s.add(k,x,z,catalogue[k].w,catalogue[k].d,true);
 function world(age=4){
  const s=new Settlement();s.age=age;s.sites[0].level=age;s.stock=[8000,8000,8000,8000];return s
 }
-assert.equal(topics.length,48);
+{
+ const s=world(2),a=s.sites[0],b=add(s,'hall',-29,19)
+ assert.equal(s.productionSite('hall',b),b)
+ assert(s.recruit(a));run(s,2)
+ assert(s.startTopic(a,'loom1'));assert(s.recruit(a))
+ assert(s.startTopic(a,'haul1'));assert(s.recruit(a))
+ assert.equal(s.workload(a),5);assert.equal(s.reserved,3)
+ assert.equal(s.productionSite('hall',a),b)
+ assert.equal(s.labFor(byId.get('loom1'),b),a)
+ assert.equal(s.labFor(byId.get('sight1'),a),b)
+ const stock=s.stock.slice()
+ assert(!s.startTopic(a,'sight1'));assert(!s.startTopic(b,'haul1'));assert.deepEqual(s.stock,stock)
+ const saved=new Settlement(s.save()),hall=saved.sites[0]
+ const q=saved.production(hall)
+ assert.deepEqual(q.map(o=>o.project?.topic||o.role),['worker','loom1','worker','haul1','worker'])
+ assert.equal(hall.training,a.training)
+ assert(saved.undoTraining(hall,q[2].ticket))
+ assert(!saved.undoTraining(hall,q[2].ticket))
+ assert.equal(hall.training,a.training)
+ run(saved,23);assert.equal(hall.upgrade.topic,'loom1')
+ run(saved,4);assert(saved.learned.has('loom1'));assert.equal(hall.upgrade.topic,'haul1')
+ assert(!saved.cancelUpgrade(hall,q[1].ticket))
+ run(saved,8);assert.equal(saved.carry,14);assert.equal(hall.queue,1);assert(!hall.upgrade)
+ run(saved,25);assert.equal(saved.workload(hall),0)
+}
+{
+ const s=world(3),wall=add(s,'wall'),academy=add(s,'academy',-31,20)
+ assert(!s.startUpgrade(wall))
+ const old=JSON.parse(s.save())
+ old.research.house=2
+ old.sites.find(b=>b.id===wall.id).upgrade={cost:[0,25,5,0],time:8,elapsed:7}
+ const next=new Settlement(JSON.stringify(old)),lab=next.site(academy.id)
+ assert(next.learned.has('house2'));assert(!next.startTopic(lab,'wall2'))
+ const funds=next.stock.slice()
+ run(next,1)
+ assert.deepEqual(next.stock,funds);assert(next.learned.has('wall2'))
+ assert.equal(next.site(wall.id).level,2);assert.equal(add(next,'wall',-20,21).level,2)
+ assert(next.startTopic(lab,'wall3'))
+}
+assert.equal(topics.length,72);
 assert.equal(byId.size,topics.length);
 const count={};
 for(const t of topics){
@@ -49,14 +88,16 @@ console.log('Single charge, prerequisites, cancellation, persistence, rebuild an
  assert(!s.startUpgrade(other),'two universities count as one building type');
  add(s,'monastery',-28,11);
  assert(s.startUpgrade(other));assert.equal(s.advancing.id,other.id);
- assert(s.startTopic(p,'masonry1'));assert(!s.startTopic(p,'watch1'));assert(s.startTopic(q,'watch1'));
- run(s,7);assert.equal(h.training,started);run(s,5);
- assert.equal(s.carry,14);assert(h.training>started);assert(s.learned.has('watch1'));
+ assert(s.startTopic(p,'masonry1'));assert(s.startTopic(p,'watch1'));assert(!s.startTopic(q,'watch1'));
+ assert(s.cancelUpgrade(p,p.waiting[0].ticket));assert(s.startTopic(q,'watch1'));
+ run(s,7);assert(h.training>started);run(s,5);
+ assert.equal(s.carry,10);assert(s.learned.has('watch1'));
  assert.equal(maximum(h),1540);assert.equal(maximum(add(s,'house')),495);
  assert.equal(maximum(add(s,'gate')),610);
- run(s,178);assert.equal(s.age,4);
+ run(s,20);assert.equal(s.carry,14);assert.equal(h.queue,0);
+ run(s,158);assert.equal(s.age,4);
  assert(s.startTopic(p,'masonry2'));run(s,16);assert.equal(maximum(h),1750);
- console.log('Two universities, promotion at a second hall, suspended training and building durability OK')
+ console.log('Two universities, promotion at a second hall, ordered training and building durability OK')
 }
 {
  const s=world();add(s,'academy');add(s,'smith');const save=JSON.parse(s.save());
@@ -115,7 +156,7 @@ console.log('Single charge, prerequisites, cancellation, persistence, rebuild an
  assert.equal(reach(s,'knight'),roles.knight.reach);
  assert.equal(hitValue(s,u,e),before+3);e.moving=true;assert.equal(hitValue(s,u,e),before+5);
  assert.equal(hitValue(s,v,s.sites[0]),(roles.siege.power+2)*roles.siege.structure*1.2);
- assert.equal(s.fallow,12);
+ assert.equal(s.reseedSeconds,4);
  for(const k of ['gold','rock','tree'])assert.equal(gathering(s.learned,k),1.4);
  assert.equal(gathering(s.learned,'field'),1.2);assert.equal(gathering(s.learned,'berry'),1);
  console.log('Ranged defense, minimum damage, moving target, range, construction damage and gathering OK')

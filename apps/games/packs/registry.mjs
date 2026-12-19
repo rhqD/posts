@@ -8,8 +8,8 @@ const root=fileURLToPath(new URL('../',import.meta.url))
 const maxBytes=32*1024
 // Building, resource and unit keys share UI and network lookups.
 export const reserved=new Set((
- 'worker merchant fishing transport trader galley guard warden runner bulwark elite ranger skirm marksman longwatch '+
- 'scout courser knight outrider royal siege tower breaker colossus trebuchet healer cantor artisan porter '+
+ 'worker merchant fishing transport trader galley fireship demolition cannonship guard warden runner bulwark elite ranger skirm marksman longwatch '+
+ 'scout courser knight outrider royal siege tower breaker colossus trebuchet ballista siegetower petard healer cantor artisan porter '+
  'house lumber quarry mill field barracks hall market academy palisade watch range stable smith wall gate castle '+
  'monastery workshop dock monument tree berry sheep deer gold rock fish'
 ).split(' '))

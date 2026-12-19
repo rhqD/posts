@@ -288,7 +288,7 @@ function limbs(b:Tailor,r:Role,rank:number){
      b.box(0x703b2b,X,.762,.113,.169,.224,.062);
      b.box(brass,X,.762,.149,.061,.061,.012,0,0,.785)
    }
-   if(s===1&&!civil&&!monk&&!mounted(r)&&spec.family==='foot'&&r!=='runner'){
+   if(s===1&&!civil&&!monk&&!mounted(r)&&spec.family==='foot'&&r!=='runner'&&r!=='petard'){
      const tone=rank>=2?team:spec.color;
      b.cyl(bronze,.338,.924,.093,.262,.262,.048,b.mid?20:9,0,0,1.57);
      b.cyl(tone,.371,.924,.093,.237,.237,.027,b.mid?20:9,0,0,1.57);
@@ -395,7 +395,15 @@ export function figure(r:Role,rank:number,level:number,variant:number){
    if(mounted(r))horse(b,r,rank);
    dress(b,r,rank);limbs(b,r,rank);face(b,r,rank,variant);
    if(civilian(r))loads(b)
+   if(r==='petard'){
+     b.bone=Bone.Chest
+     b.cyl(0x973515,0,1.23,-.34,.211,.218,.61,10)
+     for(const y of [.967,1.22,1.48])b.cyl(y===1.22?brass:gunmetal,0,y,-.34,.226,.226,.054,10)
+     b.beam(linen,[0,1.52,-.34],[.094,1.72,-.42],.022)
+     b.oval(0xff9c31,.096,1.735,-.42,.046,.069,.046)
+     for(const s of [-1,1])b.beam(leather,[s*.14,1.46,-.29],[s*.14,1.25,.132],.028)
+   }
  }
- const geo=b.finish();geo.boundingSphere=new T.Sphere(new T.Vector3(0,1.27,0),2.7);
+ const geo=b.finish();geo.boundingSphere=new T.Sphere(new T.Vector3(0,1.27,0),r==='siegetower'?4.6:2.7);
  return geo
 }

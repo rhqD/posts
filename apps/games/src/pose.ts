@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {Bone as B,bones} from './figures';
 import {clamp,surface,tau} from './map';
-import {mounted,roles,Role,wheeled,civilian} from './roster';
+import {bridgeSeconds,trebuchetTicks,mounted,roles,Role,wheeled,civilian} from './roster';
 import type {Person,Site} from './settlement';
 
 // All pivots refer to the mesh's unposed coordinates. Each palette entry
@@ -43,13 +43,24 @@ export function pose(data:Float32Array,row:number,r:Role,id:number,t:number,stri
    pivot(B.Base,-1,0,.46*sy,0,.017*move*Math.sin(stride)+.054*action);
    for(let j=0;j<4;j++)pivot(B.Front+j,B.Base,(j<2?-.79:.79)*sx,.46*sy,(j%2?.81:-.81)*sz,stride/(.46*4.51*sy));
    if(r==='trebuchet'){
-     const raised=u?smooth((u.deployment||0)/60):1;
+     const raised=u?smooth((u.deployment||0)/trebuchetTicks):1;
      const frame=pivot(B.Chest,B.Base,0,1.52,0,0);
      const sy=.22+.78*raised;
      frame.multiply(fold.makeScale(1,sy,1).setPosition(0,1.52*(1-sy),0));
      pivot(B.Head,B.Base,0,3.32,0,-1.53+raised*(.95+action*1.27)).elements[13]-=1.8*(1-sy)
    }
-   pack(data,offset,0,r==='trebuchet'?3:1);pack(data,offset,B.Front,B.Front+4);return
+   pack(data,offset,0,r==='trebuchet'?3:1);
+   if(r==='ballista'||r==='siegetower'){
+     if(r==='ballista')palette[B.Head].multiplyMatrices(palette[B.Base],fold.makeTranslation(0,0,-action*.31))
+     else pivot(B.Head,B.Base,0,3.53,1.1,u?.bridgeAt===undefined?0:Math.PI*.5*smooth((t-u.bridgeAt)/(bridgeSeconds*.8)))
+     pack(data,offset,B.Head,B.Head+1)
+   }
+   if(r==='siege'||r==='breaker'){
+     if(r==='siege')palette[B.Head].multiplyMatrices(palette[B.Base],fold.makeTranslation(0,0,action*.54));
+     else pivot(B.Head,B.Base,0,1.68,.27,.26+action*1.31);
+     pack(data,offset,B.Head,B.Head+1)
+   }
+   pack(data,offset,B.Front,B.Front+4);return
  }
  const rider=mounted(r),civil=civilian(r),support=spec.family==='support';
  const working=!!u&&!u.moving&&(u.job==='collect'&&!job?.ready||u.job==='build'||u.job==='repair');

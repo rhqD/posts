@@ -4,7 +4,7 @@
 
 先在仓库根目录运行 `git status -sb` 和 `git worktree list`，核对当前分支与 `origin/main`。有其他任务的未提交改动时保留现场，在基于最新主线的干净工作树里继续。只改游戏时，使用本目录的 npm 锁文件。根目录的 pnpm、Next.js、ESLint 和 `make publish` 都不负责游戏。
 
-[玩家操作](玩法说明.md) · [Quest 3 手柄](Quest3使用说明.md) · [数值表](兵种与科技.md) · [发布、排障与回滚](OPERATIONS.md)
+[玩家操作](玩法说明.md) · [Quest 3 手柄](Quest3使用说明.md) · [数值表](兵种与科技.md) · [兵种核对](兵种核对.md) · [发布、排障与回滚](OPERATIONS.md)
 
 ## 从新检出到可试玩
 
@@ -20,6 +20,29 @@ npm run preview
 
 打开 [本地菜单](http://127.0.0.1:4173/)。用 `Ctrl+C` 停止预览，或另开终端继续。端口占用可用 `PORT=4174 npm run preview`。预览只提供构建好的文件。修改源码后重新构建并刷新，封面或 MCP 下载包文件名改变时还要重启预览。
 
+## 科技与生产
+
+- `src/progression.ts` 的 `researchHomes` 决定跨建筑研究地点。`src/technology.ts` 用原费用、用时和收益生成对应的科技，`tower` 为哨站等级，`watch` 为大学城防科技。不要混用。旧档等级在 `restoreResearch` 映射，已支付的旧项目可在原址完成。
+- `src/scholar.ts` 生成按建筑和时代排列的路线，`src/tech-art.ts` 提供共用图标。改动后用 `node reference.mjs` 更新数值表。建筑面板、科技树、VR 和 MCP 应共用模拟层的前置条件、花费与入队逻辑。
+- 每座建筑由 `production()` 按 ticket 合并训练、研究与时代晋级，`workload()` 返回总占位，`queue` 只计训练人口。取消指令要携带对应的 ticket，避免延迟回执撤销下一项。回归用 `node tests/research.mjs`、离线构建后的 `node tests/research-browser.mjs` 和 `npm run test:mcp`。
+
+## 视野与市场
+
+- XR 对战按树根采样迷雾。`forest.ts` 仅跳过整批树根及其邻格均未探索的批次，视野版本、视角或缩放档位变化时重算。桌面按像素采样，不能套用树根裁剪。人物与骑兵的半透明剪影复用原动作和实例数据，仅近中景使用单独的低细节几何体。`npm run test:quest` 覆盖雾边、砍树、缩放、剪影切换与释放。
+- `Duel.observed` 给画面和 MCP 提供资源快照。`Survey` 只在格子转暗时记下偏离原始存量的部分。地形遮罩、资源记忆按队伍共享。读取雾中资源请经过该投影，指令取目标用 `Settlement.orderTarget`，不要据实时 `removed` 推断是否还能采集。
+- `src/market.ts` 持有本局唯一一份全场行情。只有 `Settlement.trade` 成功结算才更新。改变经济或侦察规则时同步检查存档、检查点、校验和、两端报价与 `tests/mcp-intelligence.mjs`。运行 `node tests/fog-browser.mjs` 验证雾中石矿和伤兵撤退开关。
+- MCP 的最后敌情、指令结果与编队战线仅属于当前观察端。伤兵撤退是模拟指令，网页、VR、MCP 共用，联机服务必须认识 `retreat`。
+
+## 战术和复盘
+
+- `src/marches.ts` 仅追踪同次移动或攻击移动的部队，供脱节预警和 MCP 查询使用。`column` 与本地数字编队分开。报警不改变行军、选敌或指令队列。修改后用 `node tests/tactics.mjs` 验证跨席位一致性和旧档恢复，用 `node tests/fog-browser.mjs` 检查小地图下令。
+
+- 阵型落点、姿态、护卫状态见 `src/tactics.ts`、`settlement.ts` 和 `duel.ts`。警报与界面数据在 `battle-events.ts`、`battle-hud.ts`。联机回放由 `room.ts` 在全局结算后通过 `replay.ts` 写入浏览器。不要把含邀请凭证的整个房间状态写进回放。
+- 运行 `node tests/tactics.mjs`、`npm run test:mcp` 和 `npm run test:online`。后者覆盖跨语言下令、重连、原房间继续、脱机回放终局校验。投降可以在帧号不增长时结束模拟，回放需要包含这个指令边界。
+
+- 检查点的采集与恢复在 `src/checkpoint.ts`，网页后台压缩见 `checkpoint-worker.ts` 与 `checkpoint-codec.ts`。网页和 MCP 分别由 `src/room.ts`、`mcp/room.mjs` 接入 `server/relay.py`。新增模拟状态时同时检查保存、还原和后续 30 秒的校验值。不要把本机交互、私聊或凭证写入检查点。见[检查点恢复](联机运维.md#检查点恢复)。
+- 先 `npm run build`，再运行 `npm run test:checkpoints` 和 `npm run bench:checkpoints`。确保旧版指令补发、延迟观战和完整本机回放都能工作。不能用检查点代替历史指令。
+
 ## 按任务定位
 
 表中省略路径的源码位于 `src/`。`build.mjs` 用 esbuild 内联脚本、样式、地图预览和 Three.js 授权文字。编辑 `src/` 下的源文件，避免直接改产物。
@@ -28,6 +51,7 @@ npm run preview
 | --- | --- | --- |
 | 语言与分享 | `locale/compiler.mjs`、`locale/en.json`、`locale/page.mjs`、`locale/social.mjs` | 网站自动识别中英文，支持 `?lang=zh` 和 `?lang=en`。修改面向玩家的中文后同步词表。检查 `npm run test:web` 和 `npm run test:online`，保持跨语言校验值相同。分享图按运维指南单独导出。 |
 | 主菜单与跳转 | `src/lobby.html`、`lobby.css`、`valley.jpg` → `dist/index.html`。对局模板 `src/index.html` → `dist/play.html` | 桌面、窄屏、操作指南、返回菜单。`SITE_BUILD` 控制网站和离线路径 |
+| MCP 热更新 | `mcp/hot.mjs` 在无席位时切换 `runtime.mjs`，`runtime-store.mjs` 验签、缓存和自检。`mcp/release-public.pub` 为固定公钥，私钥必须留在仓库外。源码入口不热更 | `npm run test:mcp` 含临时密钥、跨版本联机、断线和再战。发布前按[签名流程](OPERATIONS.md#签署-mcp-运行时)准备清单，切勿只传 ZIP 或直接发布整个 dist |
 | 图标与 MCP 下载 | `icons.mjs` 从 `src/crest.svg` 和 `src/favicon.svg` 生成图标。安装页使用 `src/mcp.html` 和 `src/mcp.css`。`mcp/package.mjs` 打包启动脚本、编译后的规则、[玩家指南](mcp/INSTALL.md)和许可 | 修改工具、规则或说明后重建并执行 `npm run test:web`，检查独立压缩包、自检、配置和窄屏。预览和发布共用 `site-files.mjs`，新增文件名按[运维指南](OPERATIONS.md)逐项授权 |
 | 自由建设与人机对战 | `game.ts` → `colony.ts` 的 `frame`。每 0.05 秒推进一次 `Settlement.tick` 或 `Duel.tick`，对战由后者推进双方。`valley.ts` 的 `Valley.frame` 负责画面 | 网页和 VR 共用同一局。避免把模拟步长绑定到显示帧率，或让蓝方每步更新两次 |
 | 经济、建造、行军与战斗 | `settlement.ts` 管资源、工地、队列、`Paths` 与存档。`duel.ts` 管对手、视野与胜负。`water.ts` 管航道，`ferry.ts` 管船只表现 | 伐木场和采矿场完工后自动派工、资源耗尽、过桥、跨海与中途读档 |
@@ -39,6 +63,16 @@ npm run preview
 | 多人对战 | `game.ts` → `room.ts` → `match.ts`。桌面与 VR 经 `controls` 下令，`server/relay.py` 负责房间和指令排序。`server/pressure.py` 读取游戏进程和整机负载，容量调整请测试 `node tests/admission.mjs` 与 `node tests/capacity.mjs`。`spectator.ts` 显示观战数据，`table-orders.ts` 提供手柄观战菜单。观战链接独立，观众不参与同步投票，不能覆盖队伍迷雾。 | 保持所有玩家的固定步长与执行顺序一致。禁止按本地视角修改模拟状态。更新指令时检查服务端白名单和客户端归属判定。执行 `npm test`、服务测试和 `npm run test:online` |
 | 模型和终端玩家 | [接入说明](mcp/README.md)。`mcp/server.mjs` 与 `mcp/cli.mjs` 共用 `tools.mjs`、`room.mjs` 和 `simulation.mjs`。`mcp/orders.mjs` 调用网页端的 RemoteOrders，`mcp/observations.mjs` 负责过滤视野和整理数据。`mcp/intelligence.mjs` 管理视口和战报，`changes.mjs` 记录增量，`budget.mjs` 控制单份 JSON 的长度。浏览器和无渲染客户端共用 `ruleset.mjs` | 先按联机运维配置 Python 依赖，运行 `npm run test:mcp`。新增联机动作时同步核对 `tests/mcp-actions.mjs` 的覆盖范围与 `tests/mcp.mjs` 的多端验证。调整战报时用 `tests/mcp-intelligence.mjs` 检查 8 人满人口预算、视野和同步校验值。工具注册和返回模式在 `mcp/protocol.mjs`，快照与事件分别使用 `deltas.mjs` 和 `changes.mjs`，更新配套 `mcp/river-crown/SKILL.md`。执行 `npm run bench:mcp` 对比两个固定对局。测试服务另选端口用 `RIVER_TEST_PORT=8798 npm run test:mcp`。保持 stdout 只输出 MCP 消息，工具不能选择任意服务器或读出重连凭证。 |
 | 演武沙盘 | `/play.html#drill` 走 `game.ts` 的 `main`，由 `worker.ts` 和 `sim.ts` 独立模拟，统计在 `metrics.ts` | 这条路径的 Worker 和性能数字仅代表演武场景 |
+
+## 攻城器械
+
+- `src/siege.ts` 处理弩炮射线、下车与翻墙落点。沿用 `shelter` 存乘员，`bridgeAt` 是模拟时钟。MCP 的 `scale_wall` 通过已有 `attack` 发往所有席位。`board` 和 `unload` 共享水陆载具指令。改动后运行 `node tests/siege.mjs`、`npm run test:mcp` 和 `npm run test:checkpoints`。
+- 保留稳定编号。`siege` 为近战破阵车，`breaker` 为抛射的轻型投石车，`trebuchet` 为巨型投石机。调整攻城时同步检查 `ratings.ts` 的建筑伤害、`duel.ts` 的目标与距离、`settlement.ts` 的收放动作和旧档换算、`pose.ts`、`mcp/observations.mjs`。用 `node tests/realms.mjs` 验证拆堡基准，运行 `npm run reference` 更新数值说明。增减兵种时更新玩法说明中的单个势力累计数，`tests/land.mjs` 会按势力和时代检查。
+
+## 海战
+
+- `roster.ts` 的 `fleetLine` 将四类战船映射到船坞研究。`duel.ts` 按当前敌对关系结算范围伤害。炮弹记录保存发射方、落点、落地时间、半径和基础伤害，同时进入单机存档与联机校验。`flights.ts`、`sea-effects.ts`、`ferry.ts` 与 `valley.ts` 只管呈现。命中判定与视角无关。
+- `island-ai.ts` 管海军生产、克制与护航。更新后运行 `node tests/navy.mjs`、`npm run test:mcp`。离线构建后运行 `node tests/navy-browser.mjs`，检查 `.test/navy-*.png`。
 
 ## 联机聊天和外交
 
@@ -68,9 +102,13 @@ npm run preview
 - 每格边长为 0.5 个世界单位。树、金矿和石矿各占 5×5 格，浆果丛占 3×3 格。保留原始坐标和树木索引，`footprint` 将资源映射到最近的格心。模型在格内的偏移和缩放不改变占地。地块可部分重合，耗尽时需保留相邻资源仍占用的格子。
 - 新建筑与拖墙起止点吸附到格心。标准直墙和城门占 7×3 格，相邻段共享端柱。斜墙保留连续的朝向和段距，用 `covers` 计算占地。新建、读档和双方通行都使用同一套地块。农田、未动工的墙和友方开放的门预留建造位置，同时允许相应单位通行。
 - 海岛从两座主岛和三座中立岛分别标记陆地连通区域。`geography.ts` 的海滩坐标用于道路、资源留白与电脑集结，必须保留以兼容 `tide-isles-1` 存档。不要给陆地网格开水上通道。`island-ai.ts` 通过常规船坞、运输船和乘客指令跨海。旧档里的 `voyage` 仅用于把公共渡船乘客放回出发岸。修改后跑 `tests/maps.mjs`、`tests/harbor.mjs`、`tests/match.mjs` 和 `tests/maps-browser.mjs`。
+- 电脑选址走 `Settlement.vacant`，在检查视野后优先排除重叠地块，减少逐格地形采样。网页、VR 和 MCP 仍走 `placement`，保留原提示顺序。`tests/settlement.mjs` 比较两条路径，电脑额外要求没有单位占位。
+- `src/reachability.ts` 只缓存已经证明互不连通的区域，按通行网格和 `Paths.rev` 隔离。改造墙、门或资源时须同步刷新通行网格。单机电脑用 `command` 保留主城目标，`breach` 临时记录要攻破的墙段。海岛登陆和陆路进攻共用这条规则，联机电脑的侦察坐标不能转为隐藏建筑 ID。运行 `node tests/breach.mjs` 覆盖封城、友军城门、破墙和途中读档。
 - `Paths.reset` 计算不含建筑的自然通路，资源耗尽时从空出的地块向外扩展。`Paths.buildings` 在此基础上叠加双方城防。保留 `tests/settlement.mjs` 的默认地图绕林、林缘伐木与斜角测试，`tests/commands-browser.mjs` 会从小地图实际派一名村民绕过主城西侧树林。
 - 从树林拖到另一片树林时，`fitWoodlines` 沿拖动方向投影树格和已有己方墙段，合并相接的占地，只在空隙里生成新段。林缘墙段的 `span` 是沿墙方向的世界长度，`w` 和 `d` 为旋转后的包围尺寸。旧墙缺少 `span` 时按标准长度处理。预览、施工、模型、城门施工、通行和存档都要保留实际段长。单击放置仍用标准段。回归时从树内拖到树内，用双方寻路验证封闭，检查反向重拖、欠费、取消和砍树后开路。
 - 建筑和农田的预览只检查敌方占位。确认建造时，`Settlement.departures` 在写入建筑网格前规划让行，使用 `Match.friendly` 区分已生效的盟约和待确认的邀请。临时路线 `exitRoute` 先于原任务执行，保留在存档中。城墙和门沿用原有规则。
+- `Settlement.finishWork` 以村民为圆心，在 25 个世界单位内找建造或维修目标。普通采集接替以资源为圆心，半径 18。农田 `progress===1 && amount===0` 表示空田。`autoReseed` 是玩家偏好，`reseeding` 是已付费的单块补种工地。保留多人同时收尾、取消退款、收粮途中读档和旧档耗尽测试。
+- `wildlife.ts` 管理中立野狼，不占玩家席位，使用 9000000 起的独立 ID 和中立通行层。`Duel` 和 `Match` 按固定顺序处理追击、反击与伤害。`wolf-model.ts` 只做实例化渲染。回归运行 `node tests/fields-wolves.mjs`、构建离线版后执行 `node tests/fields-browser.mjs`，同时检查 MCP 视野和房间校验。
 - 训练卡与图鉴的 Shift 点击共用 `recruit`。联机用一条 `recruit` 指令的 `append` 标识批量，按执行时的空位、人口和库存逐个扣费。科技卡片效果来自 `technology.ts`、`progression.ts` 和 `roster.ts`。回归见 `tests/settlement.mjs`、`tests/match.mjs`、`tests/commands-browser.mjs`、`tests/research-browser.mjs`。
 - 木墙和石墙的 `progress === 0` 表示已扣费的规划，预留建筑位置，允许单位通过。第一步施工才更新寻路。
 - 城门是独立建筑。村民只能在己方已完工、未在研究的木墙或石墙上建门。预览和施工沿用墙段的中心、朝向和占地。到达工地的路线验证成功后，城门工地以新 ID 接替原墙。`gateBase` 保存原墙 ID、种类和耐久上限，原墙记录随存档保留。即使进度为零，工地也要挡路。撤销时恢复原墙、保留损伤并退回建门材料。完工后按比例结转损伤，清除 `gateBase` 并更新寻路。城门缺失 `locked` 时默认仅允许友方通过。
@@ -100,3 +138,9 @@ npm run test:quest
 | VR | `npm run test:quest` 用 IWER 模拟 Quest 3。`npm run quest` 会先构建离线页面，默认以局域网 HTTPS 8443 提供 `/` 练习和 `/play` 对局。测试脚本的 HTTPS 参数会查找本机测试证书，仅用于该局域网服务。实机检查舒适度、手柄和持续帧率 |
 
 交接时记录所测构建、地图、模式、设备和失败步骤。区分 Git 提交、OSS 发布和线上验证。只改文档无需发版。`.test/` 包含临时证书、截图和验证文件。该目录、`dist/` 与离线 HTML 都留在本地。
+
+### 人机公平性回归
+
+- 运行 `node tests/fairness.mjs`、`node tests/tactics.mjs` 和 `npm run test:mcp`。房间电脑用本队视野和 `scouted` 记忆。不要用观众的渲染遮罩驱动模拟。整块建造占地按半格占用与整数雾格检查，选址建议只读。
+- `Duel.beginCombat/resolveCombat` 在同一战斗步收集各方攻击再结算。先结算治疗，已触发的自爆记为己方损失，攻击仍生效。集火按最高单次有效伤害归属，等额按目标 ID 和战斗步轮换。确认战果与真实总数分开存档和传递检查点，旧存档缺失的确认数从零开始。参战端用 `events.battle()`，赛后用真实总数。
+- 桌面、XR 和 MCP 共用训练逻辑。`recruit` 的 `append:true` 保留原 Shift 五连训编码，`n` 表示额外数量。规则版本随模拟代码变化，发布时需同步更新网页、联机服务和签名 MCP 包。

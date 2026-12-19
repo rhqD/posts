@@ -11,6 +11,7 @@ for(const s of a.sites)if(!s.building&&s.x<-4&&s.x>-40&&s.z>8&&s.z<38&&s.kind!==
 add(a,'barracks',-37,37);add(a,'smith',-35,22);
 for(const [k,x,z] of [['castle',-12,16],['monastery',-29,21],['range',-28,35],['stable',-12,24],['workshop',-21,35],['wall',-15,34],['gate',-12,34],['wall',-9,34],['watch',-34,32],['monument',-22,13],['house',-36.5,28],['house',-31,15]]){
  const base=k==='gate'?add(a,'wall',x,z):undefined;
+ d.reveal(); // Refresh line of sight after placing the preceding buildings.
  assert.equal(a.placement(k,x,z,0).reason,'',k);
  if(base)base.removed=true;
  add(a,k,x,z);
@@ -43,8 +44,8 @@ try{
  const train=page.locator('[data-cmd=train]');
  assert.equal(await train.count(),1);assert.equal(await train.getAttribute('data-kind'),'worker');
  assert.match(await train.textContent(),/村民/);
- await key('g');assert.match(await txt('#portrait h3'),/21/);
- await key('u');assert.equal(await page.locator('.unitCell').count(),27);
+ await key('g');assert.match(await txt('#portrait h3'),/24/);
+ await key('u');assert.equal(await page.locator('.unitCell').count(),33);
  await click('[data-unit=knight]');await snap('landBook');
  await click('[data-book=train]');await wait(950);await snap('landStable');
  assert.equal(await page.locator('[data-cmd=train]').count(),4);
@@ -53,12 +54,12 @@ try{
  await click('[data-study=knight]');
  let save=await read();
  let lab=save.sites.find(s=>s.kind==='stable'&&!s.enemy);
- assert.equal(lab.upgrade.role,'knight');assert.deepEqual(lab.line,['knight','courser']);
+ assert.equal(lab.upgrade,undefined);assert.equal(lab.waiting[0].role,'knight');assert.deepEqual(lab.line,['knight','courser']);
  await key('u');await click('[data-unit=knight]');await click('[data-book=cancel]');await key('Escape');
- save=await read();assert.equal(save.sites.find(s=>s.id===lab.id).upgrade,undefined);
+ save=await read();assert.equal(save.sites.find(s=>s.id===lab.id).waiting,undefined);
  await key('u');await click('[data-unit=knight]');await click('[data-book=study]');await snap('landStudy');
  await read();await page.reload();await ready();await click('#speed');
- await page.waitForFunction(()=>document.querySelector('#clock').textContent>='00:18');
+ await page.waitForFunction(()=>document.querySelector('#clock').textContent>='01:18',null,{timeout:85000});
  save=await read();assert.equal(save.promotions.knight,1);
  assert.ok(save.units.some(u=>u.role==='knight'&&u.rank===1));assert.ok(save.units.some(u=>u.role==='courser'&&!u.rank));
  await key('g');await wait(850);await snap('landArmy');

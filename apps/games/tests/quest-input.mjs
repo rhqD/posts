@@ -149,9 +149,18 @@ export async function checkOrders(page,path,snap){
  await wait(220);await chart(-15.85,26.8);await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(950);
  center=[-15.85,26.8,36,-.38];
  await point(-15.85,26.8);await press();await check(/侦察骑兵/);
+ await panel(2);await check(/护卫.*跟随.*区域防守/)
+ await snap('order-tactics')
+ await panel(5);await check(/防御/)
+ await panel(2);await panel(7);await check(/护心阵/)
+ await panel(5);await check(/护心阵/)
+ await panel(2);await panel(1)
+ const hall=initial.sites.find(b=>b.kind==='hall')
+ await point(hall.x,hall.z);await press('right','a-button');await check(/已下令 · 护卫/)
  await chart(-19,14);await press('right','a-button');await check(/已下令 · 移动/);await snap('order-map');
  await end();
  const scout=(await save()).units[3];assert.equal(scout.job,'move');
+ assert.equal(scout.stance,'defensive');assert.equal(scout.shape,'box');assert(!scout.link);
  assert(Math.hypot(scout.destination.x+19,scout.destination.z-14)<.1);
  await page.goto(path,{timeout:20000});
  const onLeave=await save();
@@ -183,6 +192,8 @@ export async function checkOrders(page,path,snap){
  await check(/村民 .*进入帝国时代/);
  await panel(1);await check(/开始迈向帝国时代/);await snap('order-age');
  await point(-28,32);await press();await check(/磨坊/);
+ await panel(2);await check(/自动补种已开启/);
+ await panel(2);await check(/自动补种已关闭/);
  await panel(0);await check(/开始研究谷物烘干/);
  await press('right','b-button');
  await panel(1);await check(/已选/);

@@ -1,6 +1,6 @@
 import {accepts,canGather,isSource,slots} from './settlement';
 import type {Person,Settlement,Site,Source,Mode} from './settlement';
-import {builder,roles,roster,vessel,wheeled} from './roster';
+import {canRide,seatsIn,vehicle,builder,roles,roster,vessel,wheeled} from './roster';
 import type {Cursor} from './cursors';
 
 const harvest:Record<Source,Cursor>={
@@ -16,19 +16,20 @@ export function targetCursor(sim:Settlement,group:Person[],target?:Person|Site,a
    return 'kind' in target&&sim.owns(target)&&slots(target)>sim.garrison(target).length&&
      group.some(u=>!vessel(u.role)&&!wheeled(u.role))?'enter':'blocked'
  }
- if(aim)return aim;
+ if(aim)return aim==='defend'?'patrol':aim;
  if(focus?.progress===1&&roster(focus.kind))return 'rally';
  if(!target)return group.length?'move':'default';
  if(target.enemy)return !group.length?'inspect':attackBlocked?'blocked':'attack';
  if('role' in target){
-   if(target.role==='transport'&&group.some(u=>!vessel(u.role))){
-     return target.moving||sim.garrison(target).length>=10?'blocked':'board'
+   if(seatsIn(target.role)&&group.some(u=>canRide(u.role,target.role))){
+     return target.moving||sim.garrison(target).length+sim.units.filter(u=>u.boarding===target.id).length>=seatsIn(target.role)?'blocked':vehicle(target.role)?'enter':'board'
    }
    if(group.length&&roles[target.role].family!=='support'&&group.every(u=>roles[u.role].family==='support'))return 'follow';
    return 'select'
  }
  const s=target;
  if(s.building&&group.some(u=>builder(u.role))){
+   if(s.kind==='field'&&s.progress===1&&!s.amount)return 'farm'
    if(s.damage&&!sim.stock[1])return 'blocked';
    if(s.progress<1)return 'build';
    if(s.damage)return 'repair'

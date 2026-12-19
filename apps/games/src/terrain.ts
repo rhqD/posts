@@ -267,9 +267,9 @@ export function greenery(parent:T.Scene, layout=trees, register?: Parameters<typ
    }
  }
  fence.mesh(parent);
- return (q:number,far:boolean,wide=false,cleared?:Set<number>,distantTable=false)=>{
+ return (q:number,far:boolean,wide=false,cleared?:Set<number>,distantTable=false,fog?:Parameters<typeof plants>[5])=>{
    const low=q===0||far;
-   plants(q,far,wide,cleared,distantTable);grit.visible=!low;
+   plants(q,far,wide,cleared,distantTable,fog);grit.visible=!low;
    for(const crop of crops)crop.visible=!low;wind.value=q===0?0:q===1?.65:1;
  }
 }

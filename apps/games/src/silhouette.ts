@@ -21,8 +21,8 @@ export function silhouette(color:number,priority:Priority){
  }),priority)
 }
 
-// The overlay borrows all geometry, pose and per-instance data from its
-// parent. It never casts a second shadow or runs a second animation update.
+// Share transforms with the parent. People may substitute a simpler mesh
+// with the same pose. No second shadow or animation update is needed.
 export function overlay(source:T.InstancedMesh,paint:T.MeshBasicMaterial){
  const layer=new T.InstancedMesh(source.geometry,paint,0);
  layer.instanceMatrix=source.instanceMatrix;

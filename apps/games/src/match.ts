@@ -1,19 +1,20 @@
+import {populate,isWolf,wildlifeStep} from './wildlife'
+import {formations,stances,Stance,Link} from './tactics'
 import {savedPack} from './civilizations'
-import {Settlement,Site,Person,Point,Role,Mode,Kind,Formation,catalogue,roles,dist,isSource,roster} from './settlement'
-import {Duel,Target,cell,span} from './duel'
+import {Settlement,Site,Person,Point,Role,Mode,Kind,Formation,catalogue,products,names,roles,dist,isSource,roster} from './settlement'
+import {Duel,Survey,Target,cell,span,tooClose,canEngage} from './duel'
 import {byId} from './technology'
-import {civilian} from './roster'
+import {civilian,vessel} from './roster'
 import {huge,boundary,islands} from './scale'
 import {bank,random,setCamps} from './map'
-import {coast} from './geography'
 import {isWall} from './walls'
-import {buildPort,trainTransport,expedition} from './island-ai'
+import {buildPort,trainTransport,expedition,navy} from './island-ai'
 
 export type Seat={name:string,team:number,bot:boolean,civilization?:string}
 export type Relation='self'|'team'|'enemy'|'offered'|'invited'|'ally'
 export type AllianceAction='offer'|'accept'|'decline'|'cancel'|'break'
-export type Cmd={op:string,ids?:number[],target?:number,p?:Point,q?:Point,key?:string,n?:number,append?:boolean}
-type Fog={sides:Settlement[],map:Uint8Array<ArrayBuffer>,lit:number[]}
+export type Cmd={op:string,ids?:number[],targets?:number[],target?:number,p?:Point,q?:Point,key?:string,n?:number,append?:boolean}
+type Fog={survey:Survey,sides:Settlement[],map:Uint8Array<ArrayBuffer>,lit:number[]}
 export const colors=['#52afff','#fa6658','#60df97','#ffd35a','#b69bff','#ff9d52','#55e7ec','#f68fcf']
 const has=(t:object,k:string)=>Object.prototype.hasOwnProperty.call(t,k)
 const inside=(p?:Point):p is Point=>!!p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&Math.max(Math.abs(p.x),Math.abs(p.z))<=boundary
@@ -89,6 +90,8 @@ export class Match extends Duel{
  private relations:Relation[][]
  onAlliance?:(from:number,to:number,action:AllianceAction)=>void
  private fog=new Map<number,Fog>()
+ // Restore into a fresh match only, before binding UI, orders or observers.
+ checkpointState(){return {relations:this.relations,fog:this.fog}}
  frame=0
  winningTeam=0
  constructor(readonly seats:Seat[],readonly me:number,seed?:number){
@@ -108,12 +111,16 @@ export class Match extends Duel{
      spawnTown(p,points[i])
      if(!this.fog.has(p.team)){
        const map=new Uint8Array(span*span)
-       if(islands)for(let j=0;j<map.length;j++)if(coast(j%span-span/2+.5,Math.floor(j/span)-span/2+.5)<2.5)map[j]=1
-       this.fog.set(p.team,{map,lit:[],sides:[]})
+       this.fog.set(p.team,{map,lit:[],sides:[],survey:new Survey()})
      }
+     const f=this.fog.get(p.team)!
+     p.canSee=q=>this.sees(p,q)
+     p.observe=s=>this.observed(s,f.map,f.survey)
      this.fog.get(p.team)!.sides.push(p)
    }
    root.paths.reset(root.sites)
+   this.wolves=populate(root,points,seed)
+   this.survey=this.fog.get(this.blue.team!)!.survey
    this.sight=this.fog.get(this.blue.team!)!.map
    this.refreshSight()
  }
@@ -125,9 +132,35 @@ export class Match extends Duel{
    this.sight=new Uint8Array(this.sight.length).fill(2)
    this.revision++
  }
- get otherUnits(){return this.players.flatMap(p=>p===this.blue?[]:p.units)}
+ get otherUnits(){return [...this.players.flatMap(p=>p===this.blue?[]:p.units),...this.wildlife]}
  get otherBuildings(){return this.players.flatMap(p=>p===this.blue?[]:p.buildings)}
- private refreshSight(){for(const f of this.fog.values())this.reveal(f.sides,f.map,f.lit)}
+ private refreshSight(){
+   for(const f of this.fog.values()){
+     this.reveal(f.sides,f.map,f.lit,f.survey)
+     for(const s of f.sides)if(this.seats[s.owner!].bot){
+       for(const [seat,p] of this.players.entries()){
+         if(this.friendly(s.owner!,seat)||this.lost.has(seat)||s.scouted.some(t=>t.seat===seat))continue
+         const h=p.capital!
+         if(!h.removed&&this.sees(s,h))s.scouted.push({seat,x:h.x,z:h.z})
+       }
+     }
+   }
+ }
+ // Search public lanes, never the match's shuffled starts. Only change course
+ // once a lane has been explored, or after a long stall.
+ private explore(s:Settlement){
+   const h=s.capital!,step=huge?110:76,mask=this.fog.get(s.team!)!.map
+   const lanes=[0,-.5,.5,-1.5,1.5].map(n=>n*step).sort((a,b)=>Math.abs(a-h.z)-Math.abs(b-h.z))
+   const points=[-1,1].flatMap(k=>lanes.flatMap(z=>[0,-18,18].map(offset=>({
+     x:k*Math.sign(h.x)*(Math.abs(h.x)+offset),z
+   }))))
+   const start=Math.floor(s.time/150)%points.length
+   for(let i=0;i<points.length;i++){
+     const p=points[(start+i)%points.length]
+     if(inside(p)&&!mask[cell(p.x,p.z)]&&bank(p.x,p.z)>2)return p
+   }
+   return points[start]
+ }
  sees(side:Settlement,p:Point){return this.fog.get(side.team!)!.map[cell(p.x,p.z)]===2}
  relation(i:number,j:number){return this.relations[i][j]}
  friendly(i:number,j:number){
@@ -169,7 +202,7 @@ export class Match extends Duel{
  }
  private eliminate(){
    for(const [i,s] of this.players.entries())if(s.capital!.removed&&!this.lost.has(i)){
-     this.lost.add(i);s.units=[]
+     this.lost.add(i);s.units=[];this.shells=this.shells.filter(b=>b.owner!==i)
      for(let j=0;j<this.players.length;j++)if(this.seats[i].team!==this.seats[j].team)
        this.relations[i][j]=this.relations[j][i]='enemy'
      for(const b of s.buildings)b.removed=true
@@ -177,7 +210,8 @@ export class Match extends Duel{
      this.blue.tell(this.seats[i].name+' 已出局')
    }
    const left=this.players.filter(p=>!p.capital!.removed)
-   if(left.length&&left.every(p=>p.team===left[0].team)){
+   if(!left.length)this.winner='draw'
+   else if(left.every(p=>p.team===left[0].team)){
      this.winningTeam=left[0].team!
      this.winner=this.winningTeam===this.blue.team?'blue':'red'
    }
@@ -189,25 +223,36 @@ export class Match extends Duel{
      if(this.seats[s.owner!].bot&&this.frame%60===s.owner!*5)this.bot(s)
    }
    else s.time+=dt // Spectators keep the shared clock after losing their capital.
+   wildlifeStep(this.wolves,this.players,dt)
    if(++this.frame%5===0){
      this.refreshSight()
+     this.beginCombat()
      for(const s of this.players){
        if(s.capital!.removed)continue
        const foes=this.players.filter(f=>!this.friendly(s.owner!,f.owner!)&&!f.capital!.removed)
        if(foes.length)this.combat(s,foes[0],foes,t=>this.sees(s,t))
+       else if(this.shells.length)this.shells=this.shells.filter(b=>b.owner!==s.owner||b.land>s.time+1e-7)
      }
+     this.resolveCombat(this.players)
      this.eliminate()
    }
  }
  private bot(s:Settlement){
+   s.autoReseed=true
    const h=s.capital!,workers=s.active.filter(u=>u.role==='worker')
-   const idle=workers.filter(u=>u.job==='idle'),force=s.active.filter(u=>!civilian(u.role))
+   const idle=workers.filter(u=>u.job==='idle'),force=s.active.filter(u=>!civilian(u.role)&&!vessel(u.role))
    const camp=s.buildings.find(b=>b.kind==='barracks'),house=s.buildings.find(b=>b.kind==='house')
    const project=s.buildings.find(b=>b.progress<1)
-   const victim=islands||force.length>=4&&this.frame%600<60?
-     this.players.filter(f=>!this.friendly(s.owner!,f.owner!)&&!f.capital!.removed).sort((a,b)=>dist(a.capital!,h)-dist(b.capital!,h))[0]:undefined
-   const overseas=islands&&victim&&s.paths.across(h,victim.capital!)
-   const kind=!camp?'barracks':!house||s.units.length+2>=s.capacity&&s.capacity<100?'house':undefined
+   const known=s.scouted.filter(t=>!this.lost.has(t.seat)).sort((a,b)=>dist(a,h)-dist(b,h))[0]
+   const victim=known??this.explore(s)
+   const overseas=islands&&s.paths.across(h,victim)
+   // Build the two age prerequisites only after the first landing force
+   // has a transport. Allow the island bot to field more than a single tier.
+   const navyReady=overseas&&s.units.some(u=>u.role==='transport')&&workers.length>=7
+   const school=navyReady&&s.stock[1]>185?(
+     s.age===2?['range','smith'] as const:s.age===3?['academy','workshop'] as const:[]
+   ).find(k=>!s.buildings.some(b=>b.kind===k)):undefined
+   const kind=!camp?'barracks':!house||s.units.length+2>=s.capacity&&s.capacity<100?'house':school
    const builder=idle[0]||workers.find(u=>u.job!=='build')
    if(project&&idle.length&&!workers.some(u=>u.target===project.id))s.orders([idle.shift()!],project,project)
    if(!project&&kind&&builder&&!s.short(catalogue[kind].cost)){
@@ -217,35 +262,71 @@ export class Match extends Duel{
    if(overseas){
      const port=s.buildings.find(b=>b.kind==='dock')
      if(!port&&!project&&!kind&&builder)buildPort(s,h,builder)
-     if(port?.progress===1)trainTransport(s,port)
+     if(port?.progress===1){
+       trainTransport(s,port)
+       const contacts=this.players.filter(p=>!this.friendly(s.owner!,p.owner!))
+         .flatMap(p=>p.active.filter(u=>vessel(u.role)&&this.sees(s,u)))
+       navy(s,port,h,victim,contacts,s.age===4?6:s.age===3?5:3)
+     }
+     if(navyReady&&s.age<4&&!h.upgrade&&!h.queue)s.startUpgrade(h)
    }
    if(!h.queue&&workers.length<10)s.recruit(h,'worker')
-   if(camp?.progress===1&&!camp.queue&&force.length<30&&workers.length>=5)s.recruit(camp,'guard')
+   // Avoid spending the food for the next age on replacement landing parties.
+   const reserve=overseas&&navyReady&&s.age<4&&!h.upgrade&&s.time>315
+   if(camp?.progress===1&&!camp.queue&&force.length<(overseas?8:30)&&workers.length>=5&&
+      (!reserve||s.stock[0]>[0,260,420,660][s.age]))s.recruit(camp,'guard')
+   // Switch the stone miner after the imperial reserve is full. Never
+   // interrupt carrying, construction or an active delivery.
+   const miner=workers[5]
+   if(overseas&&miner&&miner.job==='collect'&&!miner.load&&s.stock[3]>=180&&s.site(miner.target)?.kind==='rock'){
+     s.stop(miner);idle.push(miner)
+   }
    for(const u of idle)if(u.job==='idle'){
-     const resource=s.nearby(u,48).filter(b=>isSource(b)&&!b.building&&b.kind!=='fish')
-     const preferred=workers.indexOf(u)%5
-     const want=(b:Site)=>preferred===0?'gold'===b.kind:preferred===1?'tree'===b.kind:['sheep','berry','deer'].includes(b.kind)
+     const resource=s.nearby(u,48).filter(b=>isSource(b)&&!b.building&&b.kind!=='fish'&&this.sees(s,b))
+     const index=workers.indexOf(u),preferred=index%5
+     const want=(b:Site)=>overseas&&index===5&&s.stock[3]<150?'rock'===b.kind:
+       preferred===0?'gold'===b.kind:preferred===1||overseas&&preferred===2?'tree'===b.kind:['sheep','berry','deer'].includes(b.kind)
      const targets=resource.filter(want).sort((a,b)=>dist(u,a)-dist(u,b))
      if(targets.length)s.collect(u,targets[0])
+     else if(overseas&&resource.length)s.collect(u,resource.sort((a,b)=>dist(u,a)-dist(u,b))[0])
    }
-   if(overseas)expedition(s,h,victim.capital!,force.length>=4?force.length:0)
-   else if(victim&&force.length>=4&&this.frame%600<60)s.orders(force,victim.capital!,undefined,'advance')
+   if(overseas)expedition(s,h,victim,force.length>=4?force.length:0)
+   else if(force.length>=4&&this.frame%600<60)s.orders(force,victim,undefined,'advance')
+   else if(!known&&!overseas){
+     const scout=force.find(u=>u.role==='scout'&&u.job==='idle'&&!u.command&&!u.chasing)
+     if(scout)s.orders([scout],victim,undefined,'move')
+   }
  }
  // Recheck every order in the sender's simulation context, never the viewer's.
  apply(i:number,c:Cmd){
    const s=this.players[i]
    if(!s||s.capital!.removed||this.winner||!c||typeof c.op!=='string')return
+   if(c.op==='tribute'){
+     const j=c.target!,to=this.players[j],k=products.indexOf(c.key??'')
+     if(!Number.isSafeInteger(j)||!to||to===s||to.capital!.removed||!this.friendly(i,j)||k<0||s.stock[k]<50){
+       s.tell('赠送失败，请检查盟约和库存');return
+     }
+     s.stock[k]-=50;to.stock[k]+=50
+     s.tell('已赠送 50 '+names[k]);to.tell('收到援助 50 '+names[k]);return
+   }
    if(c.op==='alliance'){
      if(c.target!==undefined)this.alliance(i,c.target,c.key||'')
      return
    }
    const picked=new Set(Array.isArray(c.ids)?c.ids.slice(0,200):[])
    const group=s.active.filter(u=>picked.has(u.id)),key=c.key||''
-   const target=Number.isSafeInteger(c.target)?c.target!:0,b=s.site(target)
+   const target=Number.isSafeInteger(c.target)?c.target!:0,b=c.op==='orders'?s.orderTarget(target):s.site(target)
    const visible=(p:Point)=>this.sees(s,p)
    const rot=c.n??0,append=c.append===true
    if(c.op==='resign'){s.capital!.removed=true;this.eliminate();return}
-   if(c.op==='formation'&&['square','line','column'].includes(key)){s.formation=key as Formation;return}
+   if(c.op==='formation'&&has(formations,key)){s.setFormation(key as Formation,group);return}
+   if(group.length&&c.op==='retreat'&&(key==='on'||key==='off')){s.setRetreat(group,key==='on');return}
+   if(group.length&&c.op==='stance'&&has(stances,key)){s.setStance(group,key as Stance);return}
+   if(group.length&&(c.op==='guard'||c.op==='follow')){
+     if(Array.isArray(c.targets)&&c.targets.length<=200&&c.targets.every(Number.isSafeInteger))s.link(group,c.op,c.targets)
+     return
+   }
+   if(c.op==='cancelNext'){s.cancelNext(group);return}
    // A targeted build reuses an existing camp. A stale target must never
    // fall back to buying a new structure at full cost.
    if(c.op==='build'&&target){
@@ -255,15 +336,21 @@ export class Match extends Duel{
    }
    if(group.length){
      if(c.op==='attack'){
-       const t=b||this.players.flatMap(p=>p.active).find(u=>u.id===target)
-       if(!t||t.owner===undefined||this.friendly(i,t.owner)||!visible(t)||('kind'in t&&!t.building))return
-       const force=group.filter(u=>roles[u.role].power>0)
+       const t=b||this.players.flatMap(p=>p.active).find(u=>u.id===target)||this.wildlife.find(w=>w.id===target)
+       if(!t||!isWolf(t)&&(t.owner===undefined||this.friendly(i,t.owner))||!visible(t)||('kind'in t&&!t.building)){s.orderFailed('目标不可攻击');return}
+       const force=group.filter(u=>!tooClose(u,t)&&canEngage(s,u,t))
+       if(!force.length){
+         const near=group.filter(u=>canEngage(s,u,t)&&tooClose(u,t))
+         for(const u of near)s.events.unreachable(u,s.time,'OUT_OF_RANGE',t.id)
+         s.orderFailed(near.length?'目标太近，请先后撤':'目标不可攻击')
+         return
+       }
        for(const u of force){s.resetOrders(u);u.command=t.id}
        if(force.length)s.escort(group,force[0])
        return
      }
-     if(c.op==='orders'&&inside(c.p)&&['move','advance','patrol','enter'].includes(key)){
-       if(target&&(!b||b.building&&!s.owns(b)||!this.fog.get(s.team!)!.map[cell(b.x,b.z)]))return
+     if(c.op==='orders'&&inside(c.p)&&['move','advance','patrol','enter','defend'].includes(key)){
+       if(target&&(!b||b.building&&!s.owns(b)||!this.fog.get(s.team!)!.map[cell(b.x,b.z)])){s.orderFailed('排队指令无法执行');return}
        s.orders(group,c.p,b,key as Mode,append);return
      }
      if(c.op==='build'&&inside(c.p)&&visible(c.p)&&has(catalogue,key)&&Number.isFinite(rot)&&Math.abs(rot)<=4){
@@ -278,21 +365,26 @@ export class Match extends Duel{
        return
      }
      const friend=s.active.find(u=>u.id===target)
-     if(friend&&c.op==='board'&&friend.role==='transport')s.board(group,friend)
+     if(friend&&c.op==='board')s.board(group,friend)
      if(friend&&c.op==='escort')s.escort(group,friend)
    }
    if(!b?.building||!s.owns(b))return
    switch(c.op){
-     case 'rally':if(inside(c.p)&&roster(b.kind)&&b.progress===1)b.rally=c.p;break
+     case 'rally':{
+       if(!inside(c.p)||!roster(b.kind)||b.progress!==1)break
+       const unit=group[0]
+       s.setRally(b,unit??c.p,unit);break
+     }
      case 'cancel':s.cancel(b);break
      case 'release':s.release(b);break
+     case 'setAutoReseed':if(key==='on'||key==='off')s.setAutoReseed(b,key==='on');break
      case 'toggleGate':s.toggleGate(b);break
      case 'startUpgrade':s.startUpgrade(b);break
-     case 'cancelUpgrade':s.cancelUpgrade(b);break
+     case 'cancelUpgrade':s.cancelUpgrade(b,key?Number(key):undefined);break
      case 'startTopic':if(byId.has(key))s.startTopic(b,key);break
      case 'study':if(has(roles,key))s.study(b,key as Role);break
-     case 'recruit':if(has(roles,key))s.recruit(b,key as Role,append);break
-     case 'undoTraining':s.undoTraining(b);break
+     case 'recruit':if(has(roles,key))s.recruit(b,key as Role,append?5:rot+1);break
+     case 'undoTraining':s.undoTraining(b,key?Number(key):undefined);break
      case 'trade':s.trade(b,rot,append);break
    }
  }
@@ -314,10 +406,13 @@ export class Match extends Duel{
      })
      for(let i=0;i<v.length;i++)mix(v.charCodeAt(i))
    }
-   add([this.frame,this.winningTeam,this.blue.sites.length,this.relations])
-   for(const s of this.players)add([s.civilization,s.age,s.stock,s.nextId,s.formation,s.research,s.promotions,[...s.learned],s.units])
+   add([this.frame,this.winningTeam,this.blue.sites.length,this.blue.market.base,this.relations,this.shells,this.wolves])
+   for(const s of this.players)add([s.scouted,s.civilization,s.age,s.stock,s.marches,s.nextId,s.autoReseed,s.formation,s.research,s.promotions,[...s.learned],s.units])
    for(const s of this.blue.sites)if(s.building||s.removed||s.amount!==s.max||s.struck)add(s)
-   for(const f of this.fog.values())for(const k of f.lit)mix(k)
+   for(const f of this.fog.values()){
+     for(const k of f.lit)mix(k)
+     for(const [id,amount] of f.survey.stock){mix(id);mix(amount)}
+   }
    return (h>>>0).toString(16)
  }
 }
@@ -348,15 +443,26 @@ export class RemoteOrders{
    return this.send({op:'wall',key,p:at(p),q:at(q),n,ids:ids(g),append})
  }
  groupAction(op:'stop'|'hold'|'deposit'|'unload',g:Person[]){this.send({op,ids:ids(g)})}
- setRally(b:Site,p:Point){this.send({op:'rally',target:b.id,p:at(p)})}
- setFormation(key:Formation){this.send({op:'formation',key})}
+ setRally(b:Site,p:Point,u?:Person){this.send({op:'rally',target:b.id,p:at(p),ids:u?[u.id]:undefined})}
+ setFormation(key:Formation,g:Person[]=[]){this.send({op:'formation',key,ids:ids(g)})}
+ tribute(target:number,key:string){return this.send({op:'tribute',target,key})}
+ setRetreat(g:Person[],on:boolean){this.send({op:'retreat',key:on?'on':'off',ids:ids(g)})}
+ setStance(g:Person[],key:Stance){this.send({op:'stance',key,ids:ids(g)})}
+ link(g:Person[],op:Link,targets:number[]){return this.send({op,targets,ids:ids(g)})}
+ cancelNext(g:Person[]){return this.send({op:'cancelNext',ids:ids(g)})}
+ setAutoReseed(b:Site,on:boolean){return this.send({op:'setAutoReseed',target:b.id,key:on?'on':'off'})}
  toggleGate(b:Site){return this.send({op:'toggleGate',target:b.id})}
  startUpgrade(b:Site){return this.send({op:'startUpgrade',target:b.id})}
- cancelUpgrade(b:Site){return this.send({op:'cancelUpgrade',target:b.id})}
+ cancelUpgrade(b:Site,ticket?:number){return this.send({op:'cancelUpgrade',target:b.id,...(ticket!==undefined&&{key:String(ticket)})})}
  cancel(b:Site){return this.send({op:'cancel',target:b.id})}
  release(b:Site){return this.send({op:'release',target:b.id})}
- undoTraining(b:Site){return this.send({op:'undoTraining',target:b.id})}
- recruit(b:Site,key:Role,batch=false){return this.send({op:'recruit',key,target:b.id,append:batch})}
+ undoTraining(b:Site,ticket?:number){return this.send({op:'undoTraining',target:b.id,...(ticket!==undefined&&{key:String(ticket)})})}
+ recruit(b:Site,key:Role,batch:boolean|number=false){
+   const count=typeof batch==='boolean'?(batch?5:1):batch
+   if(!Number.isInteger(count)||count<1||count>5)return false
+   // Keep Shift's existing encoding. n counts extra recruits within the wire limit.
+   return this.send({op:'recruit',key,target:b.id,append:count===5,...(count>1&&count<5?{n:count-1}:{})})
+ }
  study(b:Site,key:Role){return this.send({op:'study',key,target:b.id})}
  startTopic(b:Site,key:string){return this.send({op:'startTopic',key,target:b.id})}
  trade(b:Site,n:number,append:boolean){return this.send({op:'trade',target:b.id,n,append})}

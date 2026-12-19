@@ -1,3 +1,5 @@
+import {WolfModels} from './wolf-model'
+import {isWolf} from './wildlife'
 import {largeUnit,markUnit,silhouette,veilColors} from './silhouette';
 import {selectionRings} from './selection';
 import {Flights} from './flights';
@@ -11,7 +13,7 @@ import {land,surface,clamp,smooth} from './map';
 import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale,gap} from './settlement';
 import {vessel,mounted,wheeled,rankNames,Role,allRoles,belongs} from './roster';
 import {maxAge} from './progression';
-import {Duel,span} from './duel';
+import {Duel,health,maximum,span,buildingRange} from './duel';
 import {barrier,isWall,panelSize,planned} from './walls';
 import type {Panel} from './walls';
 import {PlotGuide} from './plot-guide';
@@ -27,7 +29,7 @@ import {lightPass} from './light';
 export type Entity=Site|Person;
 const tint={rock:new T.Color(0xa6a092),gold:new T.Color(0xecbb44),berry:new T.Color(0xa54929)};
 export const ground=(p:Point)=>Math.max(0,surface(p.x,p.z));
-const unitHeight=(role:Role)=>vessel(role)?role==='fishing'?2.45:5:mounted(role)?2.71:wheeled(role)?2.53:1.84;
+const unitHeight=(role:Role)=>role==='siegetower'?5.1:role==='wolf'?1.32:vessel(role)?role==='fishing'||role==='demolition'?2.45:5:mounted(role)?2.71:wheeled(role)?2.53:1.84;
 const sunOffset=new T.Vector3(-54,72,44);
 const shipModels=new Map<string,T.Group>();
 function vesselModel(role:Role,enemy=false,rank=0){
@@ -35,7 +37,7 @@ function vesselModel(role:Role,enemy=false,rank=0){
  if(!shipModels.has(key)){
    const group=new T.Group(),mesh=new T.Mesh(boat(enemy,role,rank),new T.MeshLambertMaterial({vertexColors:true}));
    mesh.castShadow=mesh.receiveShadow=true;
-   const scale=role==='fishing'?.68:role==='galley'?1+rank*.055:role==='trader'?.92:1;
+   const scale=role==='fishing'?.68:role==='demolition'?.72+rank*.045:role==='fireship'?.86+rank*.05:role==='cannonship'?1.08+rank*.05:role==='galley'?1+rank*.055:role==='trader'?.92:1;
    mesh.scale.set(scale,role==='fishing'?.48:scale,scale);group.add(mesh);
    shipModels.set(key,group)
  }
@@ -48,7 +50,7 @@ function vesselView(u:Person){
  markUnit(hull.material,largeUnit);
  hull.renderOrder=1;shade.renderOrder=4;
  hull.add(shade);
- return {ship,shade,rank:u.rank}
+ return {ship,shade,rank:u.rank,sunk:undefined as number|undefined}
 }
 const cache=new Map<string,T.Group>();
 export function model(k:string,v=0,pack?:Pack){
@@ -84,7 +86,7 @@ function portraits(renderer:T.WebGLRenderer,pack?:Pack,buildingsOnlyAt?:number){
    let scale=1,focus=new T.Vector3(),g:T.Group|undefined;
    if(unit){
      const r=k as Role;people.portrait(r,level-1);
-     if(wheeled(r)){scale=r==='trebuchet'?3.3:r==='merchant'?1.45:r==='tower'?2.51:2.18;focus.y=r==='trebuchet'?2.4:r==='tower'?2:1.29}
+     if(wheeled(r)){scale=r==='siegetower'?3.15:r==='trebuchet'?3.3:r==='merchant'?1.45:r==='tower'?2.51:2.18;focus.y=r==='siegetower'?2.65:r==='trebuchet'?2.4:r==='tower'?2:1.29}
      else if(mounted(r)){focus.y=1.92;scale=1.05}
      else{focus.y=1.576;scale=k==='worker'?.421:.524}
    }else{
@@ -126,13 +128,16 @@ export interface TableViewport {
  target:T.Vector3; distance:number; camera:T.OrthographicCamera;
  contains:(x:number,z:number)=>boolean;
 }
+import {Recon} from './recon'
 export class Valley{
+ readonly recon=new Recon()
  scene=new T.Scene();renderer=new T.WebGLRenderer({canvas:canvas('world'),alpha:true,antialias:true,stencil:true,powerPreference:'high-performance'});
  effects=new FieldEffects(this.scene);
  private flights?:Flights;
  crowd: Crowd;
  landscape:(distance:number)=>void;
  terrainRoots:T.Object3D[]=[];
+ private wolfModels?:WolfModels
  private ships=new Map<Person,ReturnType<typeof vesselView>>();
  private dots?:T.InstancedMesh;
  private dotsRevision=-1;
@@ -143,16 +148,68 @@ export class Valley{
  private selection:T.InstancedMesh;
  rings:T.InstancedMesh;shadow:T.InstancedMesh;projection=new T.Vector3();ghost=new T.Group();ghostKey='';
  private readonly flag=new T.Group();
+ private readonly reachLine=new T.LineLoop(new T.BufferGeometry(),new T.LineBasicMaterial({color:0xffdd83,depthTest:false,transparent:true,opacity:.82,depthWrite:false}))
+ private reachKey=''
+ private previewRange?:{x:number,z:number,w:number,d:number,r:number}
+ private drawRange(){
+   const s=this.focus
+   const p=this.ghost.visible?this.ghostKey==='stroke'?undefined:this.previewRange:
+     s?.building&&!s.enemy&&!s.removed&&buildingRange(s.kind,s.level)?{x:s.x,z:s.z,w:s.w,d:s.d,r:buildingRange(s.kind,s.level)}:undefined
+   this.reachLine.visible=!!p?.r
+   if(!p?.r)return
+   const {x,z,w,d,r}=p,key=[x,z,w,d,r].join('/')
+   if(this.reachKey===key)return
+   this.reachKey=key
+   // Gap to a rectangular footprint, matching the simulation's rounded corners.
+   const attr=this.reachLine.geometry.getAttribute('position')
+   for(let i=0;i<128;i++){
+     const a=(i+.5)*Math.PI/64,c=Math.cos(a),s=Math.sin(a)
+     const px=x+Math.sign(c)*w*.5+c*r,pz=z+Math.sign(s)*d*.5+s*r
+     attr.setXYZ(i,px,Math.max(0,surface(px,pz))+.12,pz)
+   }
+   attr.needsUpdate=true
+ }
  get rally(){const s=this.focus;return s?.building&&!s.removed&&!s.enemy&&s.progress===1?s.rally:undefined}
  private readonly plans=new WallMarks();
  private readonly guide=new PlotGuide();
+ private checkHint=0
+ private hint?:Point
+ private nearbyPlot(k:Kind,p:ReturnType<Settlement['placement']>,from?:Site){
+   const sim=this.sim
+   if(!p.reason||barrier(k)||sim.canSee&&!sim.canSee(p)||
+       (from?sim.campBlocker(from):sim.buildingBlocker(k)||sim.short(catalogue[k].cost))){
+     this.hint=undefined
+     return
+   }
+   // Limit the search cost while the mouse or controller sweeps the map.
+   // Always revalidate the cached result, even while the camera is still.
+   const now=performance.now()
+   if(now>=this.checkHint){
+     this.checkHint=now+150
+     this.hint=sim.suggestions(k,p,p.rotation,from,5,1)[0]
+   }
+   const q=this.hint
+   if(!q||Math.hypot(q.x-p.x,q.z-p.z)>5)return
+   const trial=sim.placement(k,q.x,q.z,p.rotation,from)
+   if(!trial.reason)return trial.plot
+ }
  private readonly stroke=new WallMarks(this.plans.mesh.material);
  ghostColor=new T.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false});
- tempM=new T.Matrix4();selected=new Set<number>();boxPreview?:Set<number>;focus?:Site;hover?:Entity;
+ tempM=new T.Matrix4();selected=new Set<number>();boxPreview?:Set<number>;private focused?:Site;hover?:Entity;
+ set focus(s:Site|undefined){this.focused=s}
+ get focus(){
+   const s=this.focused
+   return s&&this.duel&&!s.building?this.sim.orderTarget(s.id):s
+ }
  mist?:T.CanvasTexture;fogRevision=-1;
  constructor(sim:Settlement,public duel?:Duel,classic=true,tableOnly=false){
   this.sim=sim;if(tableOnly)this.quality=0;
-  if(duel)this.flights=new Flights(this.scene,duel);
+  if(duel){
+    this.flights=new Flights(this.scene,duel)
+    duel.onSight=()=>this.recon.sample(duel)
+    duel.onSight()
+    sim.events.onDefeat=t=>this.recon.forget(t.id)
+  }
   this.art=portraits(this.renderer,sim.pack,tableOnly?sim.age:undefined);this.crowd=new Crowd(this.scene);const {scene,sun,renderer}=this;
   renderer.shadowMap.type=T.PCFShadowMap;scene.background=new T.Color(0xc5d2d9);scene.fog=new T.Fog(0xbfcace,44,124);
   scene.add(new T.HemisphereLight(0xc8deff,0xa48a73,1.53),sun,sun.target);
@@ -179,7 +236,9 @@ export class Valley{
   ctx.fillStyle=gradient;ctx.fillRect(0,0,64,64);
   this.shadow=batch(scene,new T.CircleGeometry(.67,15).rotateX(-Math.PI*.5),huge||sim.players?4100:670,new T.MeshBasicMaterial({map:new T.CanvasTexture(shade),transparent:true,color:0x100d06,opacity:.52,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2}),false);
   this.shadow.frustumCulled=false;
-  scene.add(this.ghost,this.flag,this.plans.mesh,this.guide.mesh);this.ghost.visible=this.flag.visible=false;
+  this.reachLine.geometry.setAttribute('position',new T.BufferAttribute(new Float32Array(128*3),3))
+  this.reachLine.visible=false;this.reachLine.frustumCulled=false;this.reachLine.renderOrder=6
+  scene.add(this.reachLine,this.ghost,this.flag,this.plans.mesh,this.guide.mesh);this.ghost.visible=this.flag.visible=false;
   streamers(this.flag,0,0,0);
   this.flag.name='rally';this.flag.traverse(o=>{o.castShadow=false});
   this.resize();
@@ -261,8 +320,9 @@ export class Valley{
      const cost=Math.hypot(x-b.x-(a.x-b.x)*t,z-b.z-(a.z-b.z)*t)/Math.max(9,r*b.pixels)+handicap;
      if(cost<best){best=cost;hit=p}
    };
-   for(const s of v.pitch>.5?this.sim.nearby(g,25):this.sim.sites){
-     if(s.removed||this.duel&&!this.duel.known(s)||s.enemy&&!this.duel?.visible(s))continue;
+   for(const raw of v.pitch>.5?this.sim.nearby(g,25):this.sim.sites){
+     const s=this.duel?this.duel.observed(raw):raw
+     if(!s||s.removed||s.enemy&&!this.duel?.visible(s))continue;
      if(Math.abs(g.x-s.x)>(s.building?24:15)&&v.pitch>.5)continue;
      if(planned(s)){
        if(!s.enemy&&best>.75&&gap(g,s)<.08){hit=s;best=.75}
@@ -326,10 +386,12 @@ export class Valley{
    if(this.duel&&!this.duel.visible(plan))plan.reason='需在己方视野内建造';
    return plan
  }
- preview(k:Kind,p:ReturnType<Settlement['placement']>){
+ preview(k:Kind,p:ReturnType<Settlement['placement']>,from?:Site){
    this.ghost.visible=true;
    const {rotation:rot,plot}=p,valid=!p.reason;
-   this.guide.show(this.sim,this.duel,p,[plot],[valid]);
+   this.previewRange={x:p.x,z:p.z,w:p.w,d:p.d,r:buildingRange(k,this.sim.level(k))}
+   const suggestion=this.nearbyPlot(k,p,from)
+   this.guide.show(this.sim,this.duel,p,[plot],[valid],suggestion);
    if(isWall(k))return this.previewPanels([p],rot,[valid]);
    const level=this.sim.age;
    if(this.ghostKey!==k+level){
@@ -340,6 +402,7 @@ export class Valley{
    this.ghost.scale.x=(p.span??panelSize.w)/panelSize.w;
    this.ghostColor.color.set(valid?0x7ae8a0:0xfa5447);
    this.ghost.position.set(p.x,ground(p)+.14,p.z);this.ghost.rotation.y=rot*Math.PI*.5;
+   return !!suggestion
  }
  ring({x,z}:Point,r:number,color:number|'selected',d=r,afloat=false){
    const mesh=color==='selected'?this.selection:this.rings;
@@ -363,6 +426,25 @@ export class Valley{
    for(const obj of [stem.m,stem.trunk]){obj.setMatrixAt(stem.i,this.tempM);obj.instanceMatrix.needsUpdate=true}
    if(t>=1){stem.done=true;this.cleared.add(s.treeIndex)}
  }
+ private dimmed=new WeakMap<T.Material,T.Material>()
+ private originals=new WeakMap<T.Material,T.Material>()
+ // XR renders directly to the headset, bypassing the desktop fog pass.
+ // Share a shaded material per original and only swap on visibility edges.
+ private shadeResource(g:T.Group,dim:boolean){
+   if(!!g.userData.dusk===dim)return
+   g.userData.dusk=dim
+   const shade=(m:T.Material)=>{
+     if(!dim)return this.originals.get(m)??m
+     let dark=this.dimmed.get(m)
+     if(!dark){
+       dark=m.clone()
+       if('color'in dark&&dark.color instanceof T.Color)dark.color.multiplyScalar(.43)
+       this.dimmed.set(m,dark);this.originals.set(dark,m)
+     }
+     return dark
+   }
+   g.traverse(o=>{if(o instanceof T.Mesh)o.material=Array.isArray(o.material)?o.material.map(shade):shade(o.material)})
+ }
  private history=new WeakMap<Person,{x:number;z:number;yaw:number;stride:number;weight:number;drawn:Point}>();
  private lastTime=0;
  private saveMotion(u:Person){
@@ -379,10 +461,12 @@ export class Valley{
    if(!this.ghost.visible)this.guide.mesh.visible=false;
    const viewport=table||v;
    if(huge&&!table)this.pace(dt);
-   if(this.duel&&this.mist&&this.fogRevision!==this.duel.revision){
+   const changedFog=this.duel&&this.fogRevision!==this.duel.revision
+   if(this.duel&&this.mist&&changedFog){
+     this.dotsRevision=-1
      const ctx=this.mist.image.getContext('2d')!,im=this.fogPixels??=ctx.createImageData(span,span);
      const mask=this.duel.sight;
-     for(let i=0;i<mask.length;i++)im.data[4*i+3]=mask[i]===2?0:mask[i]===1?168:255;
+     for(let i=0;i<mask.length;i++)im.data[4*i+3]=mask[i]===2?0:mask[i]===1?145:255;
      ctx.putImageData(im,0,0);this.mist.needsUpdate=true;this.fogRevision=this.duel.revision;
      const live=new Set([...sim.units,...this.duel.otherUnits].map(u=>u.id));
      for(const id of this.selected)if(!live.has(id))this.selected.delete(id);
@@ -397,15 +481,19 @@ export class Valley{
    if(!table)v.tick(dt,follow&&mounted(follow.role)?.46:0);
    const {distance,target,camera}=viewport;
    this.landscape(distance);
-   this.trees(table?0:this.quality,distance>84,grand&&distance>=185,this.cleared,!!table&&distance>60);
+   // Desktop fog samples individual fragments, so root-based culling is XR-only.
+   this.trees(table?0:this.quality,distance>84,grand&&distance>=185,this.cleared,
+     !!table&&distance>60,table&&this.mist?this.duel:undefined);
    const dots=this.dots,far=grand&&distance>=135;
    const refreshDots=far&&this.dotsRevision!==sim.paths.rev;
    if(dots){dots.visible=far;if(refreshDots)dots.count=0}
    if(sim.index)for(const s of sim.index.falling){
+     if(this.duel&&(!this.duel.known(s)||!this.duel.visible(s)&&this.duel.observed(s)))continue
      this.fall(s);
      if(this.cleared.has(s.treeIndex))sim.index.falling.delete(s)
    }
    this.shadow.count=this.rings.count=this.selection.count=0;
+   this.drawRange()
    const rally=this.rally;
    this.flag.visible=!!rally&&(!table||table.contains(rally.x,rally.z));
    if(rally&&this.flag.visible){
@@ -416,9 +504,17 @@ export class Valley{
      this.ring(rally,.58*scale,0xffd55e)
    }
    this.plans.begin();
-   for(const s of sim.objects){
-     if(s.kind==='tree'){if(s.removed)this.fall(s);continue}
-     let g=this.objects.get(s.id);
+   for(const raw of sim.objects){
+     const s=this.duel?this.duel.observed(raw):raw
+     if(raw.kind==='tree'){
+       if(raw.removed&&(!this.duel||this.duel.known(raw)&&!s?.amount))this.fall(raw)
+       continue
+     }
+     let g=this.objects.get(raw.id);
+     if(!s){
+       if(g){scene.remove(g);this.objects.delete(raw.id)}
+       continue
+     }
      if(s.removed&&g&&s.fallen&&sim.time-s.fallen<1.65&&['sheep','deer','berry'].includes(s.kind)){
        const t=smooth(0,1.65,sim.time-s.fallen);
        if(s.kind==='berry'){
@@ -426,7 +522,7 @@ export class Valley{
        }else{g.scale.setScalar(1-t);g.position.y=ground(s)+(.29-(s.kind==='sheep'?.578:.897)*Math.cos(1.47))*(1-t)}
        continue
      }
-     if(s.removed||s.enemy&&!this.duel?.visible(s)||table&&this.duel&&!this.duel.known(s)){
+     if(s.removed||s.enemy&&!this.duel?.visible(s)){
        if(g){this.scene.remove(g);this.objects.delete(s.id)}
        continue
      }
@@ -463,6 +559,7 @@ export class Valley{
        }
        scene.add(g);this.objects.set(s.id,g);
      }
+     if(!s.building)this.shadeResource(g,!!table&&s!==raw)
      const works=g.getObjectByName('works');
      if(works){
        works.visible=s.progress<1;
@@ -475,10 +572,15 @@ export class Valley{
      }
      if(s.kind==='gate')g.getObjectByName('gateDoor')!.visible=!!s.locked&&s.progress===1;
      if(s.kind==='mill')g.getObjectByName('rotor')!.rotation.z=-sim.time*.56+.6;
-     if(s.kind==='field'&&s.progress===1)g.getObjectByName('crop')!.scale.y=s.ready?clamp(1-(s.ready-sim.time)/(s.enemy&&this.duel?this.duel.sideFor(s):sim).fallow,.036,1):.61+.39*s.amount/s.max;
+     if(s.kind==='field'&&s.progress===1){
+       const crop=g.getObjectByName('crop')!
+       crop.visible=s.amount>0
+       if(crop.visible)crop.scale.y=.61+.39*s.amount/s.max
+     }
+     const anim=s===raw?sim.time:0
      if(s.kind==='fish'){
-       g.position.y=.05+.055*Math.sin(sim.time*3.5+s.id);
-       g.rotation.y=s.id+sim.time*.34;
+       g.position.y=.05+.055*Math.sin(anim*3.5+s.id);
+       g.rotation.y=s.id+anim*.34;
      }else if(s.kind==='deer'||s.kind==='sheep'){
        const head=g.getObjectByName('head')!;
        if(s.struck){
@@ -489,8 +591,8 @@ export class Valley{
          head.rotation.x=.3+.82*drop;head.rotation.y=.35*roll;
          for(const a of [-1,1])for(const b of [-1,1])g.getObjectByName('hoof'+a+b)!.rotation.x=b*drop*1.16;
          g.position.y=ground(s)+h*(1-Math.cos(g.rotation.z))-(h-.29)*drop
-       }else head.rotation.x=(s.kind==='sheep'?.48:.23)*(1+Math.cos(sim.time*1.17+s.id*46));
-       g.rotation.y=s.id*4.32+.23*Math.sin((s.struck||sim.time)*.618+s.id)
+       }else head.rotation.x=(s.kind==='sheep'?.48:.23)*(1+Math.cos(anim*1.17+s.id*46));
+       g.rotation.y=s.id*4.32+.23*Math.sin((s.struck||anim)*.618+s.id)
      }else if(!s.building)g.scale.setScalar(.51+.49*s.amount/s.max);
      if(s===this.focus||s===this.hover||table&&s.enemy)this.ring(s,Math.max(.89,s.w*.66),s.enemy?(this.duel?.ally(s)?0x65d99e:0xff5247):s===this.focus?0xffde8b:0xecf8e0,Math.max(.84,s.d*.68));
      stamp(this.shadow,this.shadow.count++,s.x,ground(s)+.055,s.z,0,s.w*1.04,1,s.d);
@@ -503,13 +605,33 @@ export class Valley{
    }
    for(const s of [this.focus,this.hover])if(s&&'kind'in s&&s.kind==='tree'&&!s.removed)this.ring(s,.88,0xffe092);
    const units=this.duel?[...sim.units,...this.duel.otherUnits]:sim.units;
+   if(this.duel?.wolves.length){
+     this.wolfModels??=new WolfModels(scene,this.duel.wolves.length)
+     this.wolfModels.begin()
+     for(const w of this.duel.wolves)if(w.fallenAt!==undefined&&sim.time-w.fallenAt<2.25)units.push(w)
+   }
    const uniformDistance=table?distance*.57:v.fixed?v.distance:0;
    const show=v.silhouettes&&(table?distance<=325:!v.wide);
    this.crowd.begin(units.length,camera,table?2:this.quality,uniformDistance,show);
    const clock=Math.max(0,sim.time-(1-alpha)*.05),delta=Math.max(0,clock-this.lastTime);this.lastTime=clock;
-   for(const [u,{ship,rank}] of this.ships){
-     if(!units.includes(u)||rank!==u.rank){scene.remove(ship);this.ships.delete(u)}
-     else ship.visible=false
+   this.flights?.sea.begin();
+   const liveShips=this.ships.size>8?new Set(units):undefined;
+   for(const [u,model] of this.ships){
+     const {ship,rank,shade}=model;
+     if((liveShips?liveShips.has(u):units.includes(u))&&rank===u.rank){ship.visible=false;continue}
+     // Retain the visible hull only, with no picking, selection or simulation.
+     if(health(u)<=0&&this.duel?.visible(u)&&(model.sunk!==undefined||ship.visible)){
+       model.sunk??=clock;
+       const t=(clock-model.sunk)/2.15;
+       if(t<1){
+         shade.visible=false;ship.visible=!table||table.contains(u.x,u.z);
+         ship.position.y=.04-6.2*t*t;
+         ship.rotation.set(.45*t,u.angle,1.32*t,'YXZ');
+         if(ship.visible&&t<.48)this.flights?.sea.burn(u.x,u.z,clock,u.id)
+         continue
+       }
+     }
+     scene.remove(ship);this.ships.delete(u)
    }
    this.effects.begin(clock,camera,table?0:this.quality,this.renderer.domElement.height,uniformDistance);
    for(const u of units){
@@ -522,6 +644,14 @@ export class Valley{
      const x=u.x+(h?h.x-u.x:0)*f,z=u.z+(h?h.z-u.z:0)*f,y=surface(x,z);
      if(h){h.drawn.x=x;h.drawn.z=z}
      const yaw=u.angle+(h?Math.atan2(Math.sin(h.yaw-u.angle),Math.cos(h.yaw-u.angle)):0)*f;
+     if(isWolf(u)){
+       this.wolfModels!.draw(u,x,y,z,yaw,u.stride+(h?h.stride-u.stride:0)*f,clock)
+       if(u.fallenAt===undefined){
+         stamp(this.shadow,this.shadow.count++,x,y+.047,z,yaw,.72,1,1.48)
+         this.ring({x,z},.74,u===this.hover?0xffc988:0xe37231)
+       }
+       continue
+     }
      const selected=!u.enemy&&(this.boxPreview??this.selected).has(u.id);
      const side=!u.enemy?0:this.duel?.ally(u)?1:2;
      if(vessel(u.role)){
@@ -532,7 +662,8 @@ export class Valley{
        shade.visible=show;
        ship.visible=true;ship.position.set(x,.04+.045*Math.sin(clock*2.65+u.id),z);
        ship.rotation.set(.022*Math.cos(clock*3),yaw,.04*Math.sin(clock*2.4+u.id),'YXZ');
-       const radius=u.role==='fishing'?1.8:2.75;
+       if(u.damage&&u.damage>=maximum(u)*.58)this.flights?.sea.burn(x,z,clock,u.id)
+       const radius=u.role==='fishing'||u.role==='demolition'?1.8:2.75;
        if(selected||this.hover===u||u.enemy){
          const color=selected?'selected':u.enemy?(side===1?0x65d99e:0xfb5b43):0xe9f6f9;
          this.ring({x,z},radius,color,radius,true)
@@ -551,7 +682,7 @@ export class Valley{
      else if(u.enemy)this.ring({x,z},radius,u.owner!==undefined?Number(colors[u.owner].replace('#','0x')):0xfa5340)
      else if(this.hover===u)this.ring({x,z},radius,0xe9f6f9)
    }
-   this.crowd.end();this.effects.end();this.flights?.draw(clock,table);
+   this.wolfModels?.end();this.crowd.end();this.effects.end();this.flights?.draw(clock,table);
    this.selection.visible=this.selection.count>0;
    if(this.selection.visible)this.selection.instanceMatrix.needsUpdate=true;
    for(const m of [this.rings,this.shadow]){m.instanceMatrix.needsUpdate=true;if(m.instanceColor)m.instanceColor.needsUpdate=true}
@@ -576,8 +707,10 @@ export class Valley{
    c.clearRect(0,0,M,M);c.save();
    if(v.fixed)c.setTransform(.5,.5,-.5,.5,M/2,0);
    c.drawImage(v.base,0,0);
-   for(const s of this.sim.objects){
-     if(s.removed||s.kind==='tree'||s.enemy&&(planned(s)||!this.duel?.visible(s)))continue;
+   for(const raw of this.sim.objects){
+     if(raw.kind==='tree')continue
+     const s=this.duel?this.duel.observed(raw):raw
+     if(!s||s.removed||s.enemy&&(planned(s)||!this.duel?.visible(s)))continue;
      const r=s.building?s.w*(huge?.55:grand?.85:1.8):huge?1:grand?1.55:4;
      c.fillStyle=s.owner!==undefined?colors[s.owner]:s.enemy?'#ff5345':s.building?(s.progress<1?'#f5bd75':'#4aabff'):s.kind==='fish'?'#a4ffff':s.kind==='gold'?'#ffe639':s.kind==='rock'?'#ece4cf':'#e38154';
      c.fillRect(px(s.x)-r,px(s.z)-r,2*r,2*r);
@@ -585,8 +718,9 @@ export class Valley{
    }
    if(this.duel&&this.mist){
      c.drawImage(this.mist.image,1,1,mapWidth,mapWidth,0,0,M,M);
+     this.recon.draw(c,px,colors)
      c.fillStyle='#ff6554';
-     for(const u of this.duel.otherUnits.filter(u=>!u.shelter))if(this.duel.visible(u)){c.fillStyle=u.owner===undefined?"#ff5345":colors[u.owner];c.beginPath();c.arc(px(u.x),px(u.z),4,0,6.29);c.fill()}
+     for(const u of this.duel.otherUnits.filter(u=>!u.shelter))if(this.duel.visible(u)){c.fillStyle=isWolf(u)?'#ff9e42':u.owner===undefined?"#ff5345":colors[u.owner];c.beginPath();c.arc(px(u.x),px(u.z),4,0,6.29);c.fill()}
    }
    for(const u of this.sim.active){
      c.fillStyle=this.selected.has(u.id)?'#fff5c1':u.owner!==undefined?colors[u.owner]:'#86d0ff';c.beginPath();c.arc(px(u.x),px(u.z),4,0,6.29);c.fill()
@@ -597,6 +731,12 @@ export class Valley{
    c.closePath();
    c.fillStyle='#fff1b31c';c.fill();c.strokeStyle='#19241cba';c.lineWidth=v.fixed?7:5;c.stroke();
    c.strokeStyle='#fff7da';c.lineWidth=v.fixed?4:2.6;c.stroke();
+   for(const a of this.sim.events.recent(this.sim.time).slice(0,6)){
+     const pulse=(t%1250)/1250
+     c.beginPath();c.arc(px(a.x),px(a.z),(10+16*pulse)*(v.fixed?1.35:1),0,Math.PI*2)
+     c.strokeStyle='#29130b';c.lineWidth=8;c.stroke()
+     c.strokeStyle=a.kind==='ping'?'#70eefa':a.level>=4?'#ff5942':'#ffbb51';c.lineWidth=5;c.stroke()
+   }
    if(this.rally)drawRally(c,px(this.rally.x),px(this.rally.z),v.fixed);
    if(v.fixed){c.strokeStyle='#dabb78';c.lineWidth=4;c.strokeRect(0,0,M,M)}
    c.restore();

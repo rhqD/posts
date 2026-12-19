@@ -1,3 +1,4 @@
+import {products,names} from './settlement'
 import {colors,Match,AllianceAction,Cmd,Relation} from './match'
 
 const el=<K extends keyof HTMLElementTagNameMap>(kind:K,text='')=>{
@@ -26,18 +27,27 @@ export class RoomComms{
  private unread=0
  private match?:Match
  private signature=''
- constructor(private send:(text:string)=>boolean,private order:(c:Cmd)=>boolean){
+ constructor(private send:(text:string,team?:boolean)=>boolean,private order:(c:Cmd)=>boolean){
    this.log.className='roomLog'
    this.log.setAttribute('role','log')
    this.input.maxLength=100
    this.input.placeholder='房间消息'
    this.input.setAttribute('aria-label','房间消息')
    this.input.autocomplete='off'
-   this.form.append(this.input,el('button','发送'))
+   const channel=el('select')
+   channel.setAttribute('aria-label','聊天频道')
+   channel.append(new Option('全体','all'),new Option('同队','team'))
+   channel.onchange=()=>{
+     this.input.placeholder=channel.value==='team'?'仅同队可见':'发送给玩家和观众'
+     if(this.match)this.panel.querySelector('strong')!.textContent=this.input.placeholder
+     this.input.focus()
+   }
+   channel.onkeydown=e=>e.stopPropagation()
+   this.form.append(channel,this.input,el('button','发送'))
    this.form.onsubmit=e=>{
      e.preventDefault()
      const value=this.input.value.trim()
-     if(value&&!this.send(value)){this.flash('消息未发送，请等待重连');return}
+     if(value&&!this.send(value,channel.value==='team')){this.flash('消息未发送，请等待重连');return}
      this.input.value=''
      this.close()
    }
@@ -47,7 +57,8 @@ export class RoomComms{
      if(e.key==='Escape'){e.preventDefault();this.close()}
    }
  }
- receive(i:number,name:string,text:string){
+ receive(i:number,name:string,text:string,team=false){
+   if(team)name='[同队] '+name
    const row=el('div'),sender=el('b',name)
    sender.style.color=colors[i]
    row.append(sender,document.createTextNode('　'+text))
@@ -122,7 +133,7 @@ export class RoomComms{
    this.alert.hidden=true
    this.chat.setAttribute('aria-expanded',String(talk))
    this.allies.setAttribute('aria-expanded',String(!talk))
-   this.panel.querySelector('strong')!.textContent=this.match?.spectating?'房间聊天 · 仅可查看':talk?'房间聊天 · 玩家和观众可见':'盟友 · 双方同意后停战'
+   this.panel.querySelector('strong')!.textContent=this.match?.spectating?'房间聊天 · 仅可查看':talk?this.form.querySelector('select')?.value==='team'?'仅同队可见':'房间聊天 · 玩家和观众可见':'盟友 · 双方同意后停战'
    this.log.hidden=this.form.hidden=!talk
    this.list.hidden=talk
    if(talk){
@@ -131,18 +142,25 @@ export class RoomComms{
      this.log.scrollTop=this.log.scrollHeight
    }else this.refresh()
  }
- quickChat(text:string){
-   this.flash(this.send(text)?'已发送 · '+text:'消息未发送，请等待重连')
+ quickChat(text:string,team=false){
+   this.flash(this.send(text,team)?(team?'[同队] ':'已发送 · ')+text:'消息未发送，请等待重连')
  }
  private request(j:number,action:AllianceAction){
    if(!this.order({op:'alliance',target:j,key:action}))this.flash('尚未同步，请稍后再试')
  }
- pactChoices(){
+ get hasTeammate(){
+   const m=this.match
+   return !!m&&m.seats.some((_,i)=>m.relation(m.me,i)==='team'&&!m.lost.has(i))
+ }
+ pactChoices(give?:(seat:number)=>void){
    const m=this.match!
    const choices=[]
    for(const [j,p] of m.seats.entries()){
      if(j===m.me||m.lost.has(j))continue
      const info=(j+1)+' '+p.name
+     if(give&&!m.lost.has(m.me)&&m.friendly(m.me,j))choices.push({
+       title:'援助 '+(j+1),info,run:()=>give(j)
+     })
      const options=this.options(m,j)
      if(!options.length)choices.push({title:captions[m.relation(m.me,j)],info,run:()=>this.flash(info)})
      for(const action of options){
@@ -157,6 +175,14 @@ export class RoomComms{
      }
    }
    return choices
+ }
+ aidChoices(j:number){
+   const m=this.match!
+   if(m.lost.has(j)||m.lost.has(m.me)||!m.friendly(m.me,j))return []
+   return names.map((name,k)=>({
+     title:'赠送 50 '+name,info:(j+1)+' '+m.seats[j].name,
+     run:()=>{if(!this.order({op:'tribute',target:j,key:products[k]}))this.flash('尚未同步，请稍后再试')}
+   }))
  }
  private options(m:Match,j:number){
    return (Object.keys(labels) as AllianceAction[]).filter(action=>m.canAlly(m.me,j,action))
@@ -180,6 +206,14 @@ export class RoomComms{
      row.dataset.player=String(j+1)
      const details=el('div')
      details.append(name,sub);row.append(details)
+     if((rel==='team'||rel==='ally')&&!m.lost.has(m.me)){
+       const goods=el('select')
+       goods.setAttribute('aria-label','援助物资')
+       names.forEach((name,k)=>goods.add(new Option(name,products[k])))
+       const give=el('button','赠送 50')
+       give.onclick=()=>{if(!this.order({op:'tribute',target:j,key:goods.value}))this.flash('尚未同步，请稍后再试')}
+       row.append(goods,give)
+     }
      for(const action of this.options(m,j)){
        const button=el('button',labels[action])
        button.dataset.alliance=action

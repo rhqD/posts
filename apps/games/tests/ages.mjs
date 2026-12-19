@@ -40,7 +40,12 @@ const before=[...sim.stock],trained=hall().training;
 assert.ok(sim.startUpgrade(hall()));
 assert.ok(!sim.startUpgrade(hall()));
 assert.ok(!sim.startUpgrade(other()));
-run(sim,10);assert.equal(hall().training,trained);
+run(sim,10);assert(hall().training>trained);
+assert(!hall().upgrade);assert.equal(hall().waiting.length,1);
+sim=new Settlement(sim.save());
+assert.equal(sim.advancing.id,hall().id);
+run(sim,13);assert.equal(hall().queue,0);
+run(sim,10);
 sim=new Settlement(sim.save());
 assert.equal(hall().upgrade.elapsed.toFixed(1),'10.0');
 assert.ok(sim.cancelUpgrade(hall()));
@@ -55,10 +60,12 @@ assert.ok(!sim.startUpgrade(hall()));
 for(const [i,k] of ['field','mill','barracks'].entries())create(k,-38+i*7,-30);
 sim.paths.reset(sim.sites);
 assert.ok(!sim.startUpgrade(hall()));
-for(const kind of new Set(sim.buildings.map(b=>b.kind)))if(kind!=='hall')assert.ok(sim.startUpgrade(find(kind)));
-run(sim,4);sim=new Settlement(sim.save());run(sim,4);
+for(const kind of new Set(sim.buildings.map(b=>b.kind)))if(!['hall','house','field'].includes(kind))assert.ok(sim.startUpgrade(find(kind)));
+assert.ok(sim.startTopic(hall(),'house2'));
+assert.ok(sim.startTopic(find('mill'),'field2'));
+run(sim,4);sim=new Settlement(sim.save());run(sim,12);
 assert.ok(sim.buildings.every(s=>s.level===2));
-assert.equal(sim.units.length,4);run(sim,15);
+assert.equal(sim.units.length,5);run(sim,15);
 assert.equal(sim.units.length,5);
 assert.equal(sim.capacity,27);
 assert.equal(find('field').max,200);
@@ -77,9 +84,9 @@ run(sim,13);sim=new Settlement(sim.save());run(sim,146.95);
 assert.equal(sim.age,2);run(sim,.05);
 assert.equal(sim.age,3);assert.equal(hall().level,3);
 assert.ok(!sim.startUpgrade(hall()));
-assert.ok(sim.startUpgrade(find('house')));run(sim,12);
+assert.ok(sim.startTopic(hall(),'house3'));run(sim,12);
 assert.ok(!sim.startUpgrade(hall()));
-assert.ok(sim.startUpgrade(find('field')));run(sim,12);
+assert.ok(sim.startTopic(find('mill'),'field3'));run(sim,12);
 assert.ok(!sim.startUpgrade(hall()));
 const school=create('academy',-15,-37);
 assert.ok(!sim.startUpgrade(hall()));create('monastery',-26,-37);
@@ -91,7 +98,7 @@ run(sim,189.95);assert.equal(sim.age,3);run(sim,.05);
 assert.equal(sim.age,4);
 assert.equal(sim.capacity,37);
 assert.ok(!sim.startUpgrade(hall()));
-assert.ok(sim.startUpgrade(find('house')));run(sim,16);
+assert.ok(sim.startTopic(hall(),'house4'));run(sim,16);
 assert.ok(!sim.startUpgrade(find('house')));
 assert.equal(sim.capacity,39);
 assert.equal(create('hall',32,38).level,4);
@@ -113,15 +120,15 @@ console.log('Four ages, technology, cancellation, deposit bonuses, training, leg
  assert.equal(first.max,250);
  second.amount=73;
  const bill=[...sim.stock];
- assert.ok(sim.startUpgrade(first));
+ assert(!sim.startUpgrade(first));assert.ok(sim.startTopic(find('mill'),'field4'));
  const paid=[...sim.stock];
  assert.ok(!sim.startUpgrade(second));
  assert.deepEqual(sim.stock,paid);
  const third=create('field',-14,34);
  run(sim,4);sim=new Settlement(sim.save());
  assert.ok(!sim.startUpgrade(sim.site(second.id)));
- assert.ok(sim.cancelUpgrade(sim.site(first.id)));assert.deepEqual(sim.stock,bill);
- assert.ok(sim.startUpgrade(sim.site(second.id)));
+ assert.ok(sim.cancelUpgrade(find('mill')));assert.deepEqual(sim.stock,bill);
+ assert.ok(sim.startTopic(find('mill'),'field4'));
  run(sim,16);
  assert.deepEqual(sim.stock,paid);
  for(const s of [first,second,third])assert.equal(sim.site(s.id).max,300);
@@ -129,7 +136,7 @@ console.log('Four ages, technology, cancellation, deposit bonuses, training, leg
  for(const s of sim.buildings.filter(s=>s.kind==='field'))s.removed=true;
  sim=new Settlement(sim.save());
  assert.equal(create('field',-30,4).amount,300);
- const prior=JSON.parse(sim.save());delete prior.research;
+ const prior=JSON.parse(sim.save());delete prior.research;delete prior.learned;
  const houses=prior.sites.filter(s=>s.kind==='house');
  houses[0].level=1;houses[1].level=3;
  sim=new Settlement(JSON.stringify(prior));
@@ -152,7 +159,7 @@ console.log('Four ages, technology, cancellation, deposit bonuses, training, leg
      if(!first(kind))world.add(kind,20,-25,w,d,true);
      const second=world.add(kind,20,-18,w,d,true);
      const lab=first(kind);
-     if(age===1||kind==='academy'||kind==='smith'||kind==='dock'){assert.ok(!world.startUpgrade(lab));continue}
+     if(age===1||['academy','smith','dock','house','field','wall','palisade','watch','gate','monument'].includes(kind)){assert.ok(!world.startUpgrade(lab));continue}
      assert.ok(world.startUpgrade(lab));
      const after=[...world.stock];
      assert.ok(!world.startUpgrade(second));assert.deepEqual(world.stock,after);
@@ -167,6 +174,6 @@ console.log('Four ages, technology, cancellation, deposit bonuses, training, leg
      assert.equal(world.age,age+1)
    }
  }
- assert.equal(count,46);assert.equal(world.carry,10);
- console.log('All 46 shared building ranks completed once across the four ages');
+ assert.equal(count,27);assert.equal(world.carry,10);
+ console.log('All 27 local research levels completed once across the four ages');
 }

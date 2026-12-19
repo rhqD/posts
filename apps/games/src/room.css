@@ -106,3 +106,12 @@ body:has(#online) #hud{display:none}
  #hud>#battleTalk{top:58px;max-height:calc(100dvh - 68px)}
  #battleTalk input{font-size:16px}
 }
+
+#replaySpeed{display:flex;gap:3px}
+#watchAction,#replaySpeed button{cursor:pointer;color:#f2d8a1;border:1px solid #b5a27066;border-radius:3px;background:#1d302e;padding:4px 7px;font-size:12px}
+#watchAction[aria-pressed=true],#replaySpeed button[aria-pressed=true]{background:#76542a;border-color:#edc17a}
+@media(max-width:660px){.watchTitle:has(#replaySpeed){flex-wrap:wrap;gap:4px}#replaySpeed button{padding:3px 5px}}
+
+#battleTalk select{background:#132930;border:1px solid #a28256;color:#f4dca3;border-radius:3px;font:12px system-ui;padding:4px;max-width:80px}
+#battleTalk form input{min-width:0}
+#pactList>div{flex-wrap:wrap}

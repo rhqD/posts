@@ -1,11 +1,12 @@
+import {baseline,benefit,discovery,requiredAge,researchCost,researchHomes,maxAge} from './progression';
+export {specialized} from './progression';
 import type {Goods,Kind} from './settlement';
 import type {Family} from './roster';
 
-export const schools=['academy','smith','hall','mill','lumber','quarry','dock'] as const;
+export const schools=['academy','smith','hall','mill','lumber','quarry','dock','castle'] as const;
 export type School=typeof schools[number];
 export function isSchool(k:string):k is School{return schools.some(id=>id===k)}
-export const specialized=(k:string)=>k==='academy'||k==='smith'||k==='dock';
-export type Topic={id:string;kind:School;line:string;age:number;title:string;effect:string;cost:Goods;time:number;requires?:string};
+export type Topic={id:string;kind:School;line:string;age:number;title:string;effect:string;cost:Goods;time:number;requires?:string;subject?:Kind;level?:number};
 type Entry=[title:string,effect:string,cost:Goods];
 export const topics:Topic[]=[];
 export const branches=new Map<School,Topic[][]>();
@@ -55,7 +56,7 @@ chain('hall','haul','运输',2,
  ['车马运输','村民负重提高到 18',[120,95,40,0]]);
 chain('mill','crop','农耕',2,
  ['畜力耕种','农田采集速度 +20%',[65,55,0,0]],
- ['分区轮耕','农田休耕时间由 20 秒缩短至 12 秒',[100,95,0,0]]);
+ ['分区轮耕','单人补种耗时从 7 秒缩短至 4 秒',[100,95,0,0]]);
 chain('lumber','logging','林业',2,
  ['林地整备','伐木速度 +20%',[60,35,0,0]],
  ['林道运输','伐木速度加成提高到 40%',[95,65,35,0]]);
@@ -69,8 +70,26 @@ chain('hall','loom','防护',1,['织布','村民生命 +15，近防 +1，远防 
 chain('hall','sight','瞭望',2,['城镇瞭望','建筑视野 +3',[65,0,25,0]],['城镇巡逻','建筑视野加成提高到 +6',[100,0,55,0]]);
 chain('dock','fish','捕捞',1,['钓线','捕鱼速度 +10%，载鱼量 +5',[40,45,0,0]],['刺网','捕鱼速度累计 +20%，载鱼量累计 +10',[70,70,0,0]]);
 chain('dock','fleet','战船',3,['中型战船','箭船攻击 +2、射程 +1、生命 +12',[0,110,60,0]],['重型战船','箭船累计攻击 +4、射程 +2、生命 +24',[0,160,105,0]]);
+chain('dock','flame','喷火',3,['喷火船','喷火筏攻击 +2、生命 +12、基础建造 34 秒',[0,98,75,0]],['重型喷火船','喷火筏累计攻击 +4、生命 +24、基础建造 32 秒',[0,150,115,0]]);
+chain('dock','blast','爆破',3,['爆破船','爆破筏攻击 +2、生命 +12、爆炸半径 +0.5、基础建造 29 秒',[0,85,60,0]],['重型爆破船','爆破筏累计攻击 +4、生命 +24、爆炸半径 +1、基础建造 27 秒',[0,130,90,0]]);
+chain('dock','ordnance','舰炮',4,['重型炮船','炮船攻击 +2、生命 +12、射程 +1、爆炸半径 +0.5、基础建造 48 秒',[0,195,145,0]]);
 chain('dock','hull','船体',3,['修船厂','所有船只远防 +1',[70,80,0,0]],['干船坞','船只远防加成提高到 +2',[110,95,55,0]]);
 chain('dock','shipwright','造船',4,['造船匠','造船速度 +50%，新订单木材费用降低 20%',[120,0,90,0]]);
+// Keep the original subject levels, costs and effects for existing towns.
+// watch1/2 already identify garrison and vision studies.
+export const subjectId=(subject:Kind,level:number)=>(subject==='watch'?'tower':subject)+level;
+const subjects={field:'农田',house:'住宅',watch:'哨塔',wall:'石墙',gate:'城门',palisade:'木墙',monument:'纪念堂'};
+for(const subject of Object.keys(researchHomes) as (keyof typeof researchHomes)[]){
+ const kind=researchHomes[subject],row:Topic[]=[];
+ for(let level=baseline(subject)+1;level<=maxAge;level++){
+   const t:Topic={id:subjectId(subject,level),kind,subject,level,line:subjects[subject],
+     age:Math.max(level,requiredAge(kind)),title:discovery(subject,level),
+     effect:benefit(subject,level),requires:row.at(-1)?.id,...researchCost(subject,level-1)};
+   topics.push(t);row.push(t)
+ }
+ if(!branches.has(kind))branches.set(kind,[]);
+ branches.get(kind)!.push(row)
+}
 export const byId=new Map(topics.map(t=>[t.id,t]));
 export const grade=(known:Set<string>,line:string)=>known.has(line+'3')?3:known.has(line+'2')?2:known.has(line+'1')?1:0;
 export const forgeGrade=(known:Set<string>,family:Family,defense=false)=>grade(known,family+(defense?'Armor':'Attack'));

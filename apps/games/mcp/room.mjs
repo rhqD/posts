@@ -2,7 +2,7 @@ import {EventEmitter} from 'node:events'
 import {isDeepStrictEqual} from 'node:util'
 import WebSocket from 'ws'
 import {ruleset} from '../ruleset.mjs'
-import {createGame} from './simulation.mjs'
+import {createGame,resumeGame} from './simulation.mjs'
 
 // The tool caller can supply a code or an invitation, never a relay endpoint.
 const local=process.env.RIVER_LOCAL==='1'
@@ -47,12 +47,16 @@ export class Room{
   #chat=[]
   #messageId=0
   #lastResult
+  #beforeCP
+  #checkpointRequest
   constructor(onReset=()=>{}){this.onReset=onReset}
   #adopt(state,me){
     if(this.#game&&(!state.started||state.round!==this.#state.round)){
       const m=this.#game.match
-      this.#lastResult=m.winner?{round:this.#state.round,winningTeam:m.winningTeam,seconds:m.frame/20}:undefined
+      this.#lastResult=m.winner?{round:this.#state.round,winningTeam:m.winningTeam||null,...(m.winner==='draw'?{draw:true}:{}),seconds:m.frame/20,
+        players:m.players.map((p,i)=>({seat:i+1,age:p.age,kills:p.events.kills,lost:p.events.lost,razed:p.events.razed,delivered:p.delivered.reduce((a,b)=>a+b,0)}))}:undefined
       this.#game=undefined
+      this.#beforeCP=this.#checkpointRequest=undefined
       this.#echo=this.#effect=undefined
       this.#turn=this.#head=this.#echoTurn=0
       this.#log=[]
@@ -76,10 +80,28 @@ export class Room{
     ws.on('open',()=>this.#send(this.watching?
       {type:'watch',batch:true,version:ruleset,code:this.code,after:this.#turn}:
       {type:'join',version:ruleset,name:this.name,civilization:this.civilization,code:this.code,token:this.#token,after:this.#turn}))
+    this.#checkpointRequest=undefined
+    let pending=Promise.resolve(),discard=false
     ws.on('message',data=>{
-      if(this.#socket!==ws)return
-      try{this.#receive(JSON.parse(data.toString()))}
-      catch{this.close('对局数据无法同步，请重新建房')}
+      pending=pending.then(async()=>{
+        if(this.#socket!==ws||discard)return
+        const msg=JSON.parse(data.toString())
+        this.#receive(msg)
+        if(msg.type==='welcome'&&msg.checkpoint){
+          const cp=msg.checkpoint
+          try{
+            const game=await resumeGame(this.#state,this.#me,this.watching,ruleset,cp,this.#head)
+            if(this.#socket!==ws||ws.readyState!==WebSocket.OPEN)return
+            if(this.#game)this.onReset()
+            this.#game=game
+            this.#turn=cp.at
+          }catch{
+            if(discard||this.#socket!==ws)return
+            this.#beforeCP=Number.isSafeInteger(cp.at)&&(!this.#beforeCP||cp.at<this.#beforeCP)?cp.at:0
+            discard=true;ws.close()
+          }
+        }
+      }).catch(()=>{if(this.#socket===ws)this.close('对局数据无法同步，请重新建房')})
     })
     // A failed handshake or a broken TCP connection also emits close.
     ws.on('error',err=>{
@@ -87,6 +109,7 @@ export class Room{
         this.close(rejection('联机服务器繁忙，请 30 秒后重试。你仍然可以体验单机模式。',30))
     })
     ws.on('close',status=>{
+      discard=true
       if(this.#socket!==ws)return
       this.#online=false
       if(this.#game?.match.winner&&this.#state.round===undefined){this.#online=true;return}
@@ -114,7 +137,7 @@ export class Room{
     if(this.watching&&msg.type!=='watch')throw Error('观战模式只读')
     if(this.#socket?.readyState!==WebSocket.OPEN)throw Error('游戏服未连接')
     const hello=msg.type==='watch'||msg.type==='join'
-    this.#socket.send(JSON.stringify({...msg,round:this.#state?.round,...(hello&&{series:true,chatAfter:this.#messageId})}))
+    this.#socket.send(JSON.stringify({...msg,round:this.#state?.round,...(hello&&{series:true,chatAfter:this.#messageId,cp:1,beforeCP:this.#beforeCP})}))
   }
   #receive(m){
     if(globalThis.__rcEnglish&&m.text&&['hint','error','retired'].includes(m.type))
@@ -129,6 +152,12 @@ export class Room{
       return
     }
     if(m.type==='error'||m.type==='hint'){
+      // Only an explicit pre-admission rejection can trigger a retry.
+      if(m.type==='error'&&!this.#state&&!this.#token&&this.code&&m.code==='RULESET_MISMATCH'&&
+         typeof m.requiredVersion==='string'&&/^[a-f0-9]{16}$/.test(m.requiredVersion)){
+        this.close(Object.assign(Error(m.text),{code:m.code,requiredVersion:m.requiredVersion}))
+        return
+      }
       const reason=m.code==='SERVER_BUSY'?rejection(m.text,m.retryAfterSeconds):m.text
       if(m.type==='error')this.close(reason)
       else this.#events.emit('update',reason)
@@ -137,7 +166,7 @@ export class Room{
     if(m.type==='say'){
       if(m.id&&m.id<=this.#messageId)return
       this.#messageId=m.id??this.#messageId+1
-      this.#chat.push({id:this.#messageId,seat:m.who+1,name:m.name??this.#state.seats[m.who]?.name,text:m.text})
+      this.#chat.push({id:this.#messageId,seat:m.who+1,...(m.team?{team:true,ping:m.ping}:{}),name:m.name??this.#state.seats[m.who]?.name,text:m.text})
       if(this.#chat.length>25)this.#chat.shift()
       if(m.who!==this.#me)this.#game?.chat(m.who+1,this.#messageId)
       this.#events.emit('update')
@@ -152,16 +181,25 @@ export class Room{
       this.#log=[]
       return
     }
+    if(m.type==='cpRequest'){
+      if(!this.watching&&m.round===this.#state.round)this.#checkpointRequest=m
+      return
+    }
     if(m.type==='replay'){this.#log.push(...m.rows);return}
     if(m.type==='room')this.#adopt(m,m.you)
     else if(m.type!=='caught')return
     const loading=this.#state.started&&!this.#game
     if(loading)this.#game=createGame(this.#state,this.#me,{watching:this.watching})
     if(m.type==='caught'){
+      this.#beforeCP=undefined
       // Only non-empty turns are recorded. Preserve all intervening ticks.
       const log=new Map(this.#log)
       this.#log=[]
-      while(this.#turn<this.#head)this.#advance(this.#turn+1,log.get(this.#turn+1)??[],true)
+      // Historical spectator catch-up must not flood the live event feed.
+      if(this.watching)this.#game?.trackEvents(false)
+      try{
+        while(this.#turn<this.#head)this.#advance(this.#turn+1,log.get(this.#turn+1)??[],true)
+      }finally{if(this.watching)this.#game?.trackEvents(true)}
       this.#online=true
       this.#retryUntil=0
     }
@@ -188,7 +226,18 @@ export class Room{
     }
     if(this.watching)return
     if(match.winner)this.#send({type:'ended'})
-    else if(!replay&&turn%50===0)this.#send({type:'check',at:turn,hash:match.checksum()})
+    else if(!replay&&turn%50===0){
+      const hash=match.checksum()
+      this.#send({type:'check',at:turn,hash})
+      const req=this.#checkpointRequest,ws=this.#socket
+      if(req?.at===turn){
+        this.#checkpointRequest=undefined
+        void this.#game.offerCheckpoint(match,this.#state,ruleset,req,hash,msg=>{
+          if(this.#socket!==ws||!this.#online||this.#state.round!==req.round)return false
+          this.#send(msg);return true
+        }).catch(()=>{})
+      }
+    }
     if(!replay&&(this.#echoTurn===turn||match.winner||actions.some(([,c])=>c.op==='alliance')))this.#events.emit('update')
   }
   #until(test,ms,signal,samples=false){
@@ -240,9 +289,9 @@ export class Room{
       watching:this.watching,watchers:s.watchers??0,round:s.round,
       ...(!s.started&&this.#lastResult?{lastResult:this.#lastResult}:{}),
       ...(this.watching?{watchedSeat:this.#game?.watchedSeat}:s.watchCode?{watchCode:s.watchCode,watchInvite:watchLink(s.watchCode)}:{}),
-      phase:this.closed?'disconnected':!this.#online?'reconnecting':winner?'finished':s.started?'playing':'lobby',
+      phase:this.closed?'disconnected':!this.#online?'reconnecting':this.#game?.match.winner?'finished':s.started?'playing':'lobby',
       ...(this.closed?{error:this.#error}:{}),
-      ...(s.started?{seconds:this.#game?.match.frame/20,winningTeam:winner||null}:
+      ...(s.started?{seconds:this.#game?.match.frame/20,winningTeam:winner||null,...(this.#game?.match.winner==='draw'?{draw:true}:{})}:
         this.watching?{}:{invite:origin+'/play.html?map='+s.map+'#online='+this.code,canStart:this.#online&&this.#me===0&&this.#ready(1)}),
       seats:s.seats.map(({name,team,civilization,bot,ready,online,resigned},i)=>({
         seat:i+1,name,team,civilization,bot,ready,online,resigned,
@@ -274,7 +323,7 @@ export class Room{
       const timedOut=!game.pending(pinned)
       const result=game.changes(pinned)
       if(options.after===undefined&&options.cursor===undefined)game.ackEvents(result.next)
-      return {...result,timedOut,...(game.match.winner?{winningTeam:game.match.winningTeam}:{})}
+      return {...result,timedOut,...(game.match.winner?{winningTeam:game.match.winningTeam||null,...(game.match.winner==='draw'?{draw:true}:{})}:{})}
     }finally{this.waiting=false}
   }
   async map(map){
@@ -312,13 +361,19 @@ export class Room{
   readChat(after){
     return {messages:this.#chat.filter(m=>m.id>after),latest:this.#messageId}
   }
-  async say(text){
+  async say(text,team=false,x,z){
     this.#check()
     if(this.#game?.match.winner)throw Error('对局已结束')
     const previous=this.#messageId
     const value=text.trim().replace(/\s+/g,' ')
     const mine=()=>this.#chat.find(m=>m.id>previous&&m.seat===this.#me+1&&m.text===value)
-    await this.#request({type:'say',text:value},mine)
+    let ping
+    if(x!==undefined||z!==undefined){
+      const max=this.#state.map==='grand'?184:368
+      if(!this.#game||!team||![x,z].every(n=>Number.isFinite(n)&&Math.abs(n)<=max))throw Error('标记需在对局中选择同队频道和地图内坐标')
+      ping={x:Math.round(x),z:Math.round(z)}
+    }
+    await this.#request({type:'say',text:value,team,ping},mine)
     return {sent:mine().id}
   }
   async ready(ready){
@@ -357,7 +412,18 @@ export class Room{
     const {receivedTurn}=await this.#submit({op:'alliance',key:action,target:seat-1})
     return {receivedTurn,seat,relation:match.relation(this.#me,seat-1)}
   }
-  async order(params){return this.#submit(this.game.order(params))}
+  async order(params){
+    const game=this.game
+    let cmd
+    try{cmd=game.order(params)}
+    catch(e){
+      // Only a local, pre-send rejection can safely be skipped. Never
+      // continue after uncertain delivery, disconnection or game over.
+      if(!game.match.winner&&!game.match.lost.has(this.#me))e.orderRejected=true
+      throw e
+    }
+    return this.#submit(cmd)
+  }
   async #submit(cmd){
     this.#echo=cmd
     this.#echoTurn=0

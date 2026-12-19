@@ -1,4 +1,5 @@
 import {buildSync} from 'esbuild';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 const file=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel';export * from './src/roster';export * from './src/civilizations'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
 const {packs,civilization,Settlement,Duel,health,impact,roles,allRoles,trainer,catalogue,available,tierNames,nextTier,roleTitle,groups}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
@@ -8,18 +9,25 @@ const world=(age=4)=>{
  const a=new Settlement();a.age=age;a.sites[0].level=age;a.stock=[4000,4000,4000,4000];return a
 };
 const timings={
- worker:25,merchant:51,fishing:40,transport:46,trader:36,galley:[45,27,27],
+ worker:25,merchant:51,fishing:40,transport:46,trader:36,galley:[45,27,27],fireship:[38,34,32],demolition:[31,29,27],cannonship:[54,48],
  guard:21,warden:22,runner:[46,35,20],bulwark:13,elite:12,
  ranger:[35,35,27,27],skirm:[26,22,22],marksman:14,longwatch:18,
  scout:30,courser:30,knight:30,outrider:[37,30],royal:22,
- trebuchet:50,oathguard:22,windrider:26,miststalker:27,tidecart:37,siege:36,tower:36,breaker:46,colossus:50,healer:51,cantor:51
+ ballista:32,siegetower:38,petard:24,trebuchet:50,oathguard:22,windrider:26,miststalker:27,tidecart:37,siege:36,tower:36,breaker:46,colossus:50,healer:51,cantor:51
 };
 for(const {unique} of packs)timings[unique.id]??=unique.time;
 assert.deepEqual([...allRoles].sort(),Object.keys(timings).sort());
 const seconds=(r,n=0)=>Array.isArray(timings[r])?timings[r][n]:timings[r];
 for(const r of allRoles)assert.equal(roles[r].time,seconds(r),r);
-assert.deepEqual(Object.keys(groups).map(f=>allRoles.filter(r=>!roles[r].civilization&&roles[r].family===f).length),[2,5,4,5,5,2,4]);
+assert.deepEqual(Object.keys(groups).map(f=>allRoles.filter(r=>!roles[r].civilization&&roles[r].family===f).length),[2,6,4,5,7,2,7]);
+const guide=readFileSync(new URL('../玩法说明.md',import.meta.url),'utf8');
+const totals=guide.match(/\| 单个势力累计可训练 .+/)[0].match(/\d+/g).map(Number);
 for(const age of [1,2,3,4]){
+ for(const pack of packs){
+   const units=Object.keys(catalogue).flatMap(k=>available(k,age,pack.id));
+   assert.equal(units.length,totals[age-1],pack.id+' age '+age);
+   assert.equal(new Set(units).size,units.length)
+ }
  assert.deepEqual(available('hall',age),['worker']);
  const pool=Object.keys(catalogue).flatMap(k=>available(k,age));
  assert.equal(pool.length,allRoles.filter(r=>!roles[r].civilization&&roles[r].age<=age).length);
@@ -40,7 +48,7 @@ for(const r of allRoles.filter(r=>roles[r].family!=='navy')){
  run(a,.05);assert.equal(first.queue,0,r);
  const u=a.units.at(-1);assert.equal(u.role,r);assert.equal(u.rank,0);
  a.resetOrders(u);const base=health(u);
- if(r==='worker'||r==='trebuchet'||spec.civilization){assert.ok(!a.study(first,r));continue}
+ if(r==='worker'||r==='trebuchet'||r==='petard'||r==='siegetower'||spec.civilization){assert.ok(!a.study(first,r));continue}
  const tiers=tierNames(r);assert.ok(tiers.length);
  for(let i=0;i<tiers.length;i++){
    const plan=nextTier(r,i);assert.equal(plan.title,tiers[i]);

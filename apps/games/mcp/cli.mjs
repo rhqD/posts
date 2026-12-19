@@ -1,8 +1,9 @@
 import {createInterface} from 'node:readline'
 import {failure} from './compact.mjs'
-import {session} from './tools.mjs'
+import {createPlayer,options} from './hot.mjs'
 
-const player=session()
+const player=createPlayer(options(process.argv.slice(2)))
+player.start()
 const cli=createInterface({input:process.stdin,output:process.stdout,prompt:'群雄之地 > '})
 const prompt=()=>{if(process.stdin.isTTY)cli.prompt()}
 function help(){
@@ -20,7 +21,7 @@ try{
       if(!key||key==='help'||!Object.hasOwn(player.tools,key))help()
       else{
         const args=(key==='join_room'||key==='watch_room')&&raw&&!raw.startsWith('{')?{invite:raw}:raw?JSON.parse(raw):{}
-        console.log(JSON.stringify(await player.tools[key].call(args),null,2))
+        console.log(JSON.stringify(await player.call(key,args),null,2))
       }
     }catch(e){console.error(e.code==='SERVER_BUSY'?JSON.stringify(failure(e)):e.message)}
     prompt()

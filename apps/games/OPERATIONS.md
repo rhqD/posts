@@ -18,7 +18,7 @@
 | CDN | `games.renhanquan.com`，中国内地加速，HTTP 301 转 HTTPS，已启用 HTTP/2 |
 | TLS | 绑定阿里云证书库中覆盖 `*.renhanquan.com` 的证书。首发证书于 **2027-02-10 20:47（北京时间）** 到期。游戏域名尚未接入主站的自动换证流程 |
 | 源站 | 杭州 `oss://renhanquan-games/`，回源地址 `renhanquan-games.oss-cn-hangzhou.aliyuncs.com`，`private_oss_auth=off` |
-| 访问范围 | 游戏桶 ACL 为 `private`，此桶的「阻止公共访问」已关闭。Bucket Policy 仅允许匿名 `oss:GetObject` 读取逐项列出的四个 HTML、图标、站点清单、带哈希的封面、分享图和 MCP 下载包。未授予匿名列举或写入。已发布文件也能通过 OSS 地址直接读取 |
+| 访问范围 | 游戏桶 ACL 为 `private`，此桶的「阻止公共访问」已关闭。Bucket Policy 仅允许匿名 `oss:GetObject` 读取逐项列出的四个 HTML、图标、站点清单、带哈希的封面、分享图、MCP 下载包、按摘要命名的运行时和签名更新清单。未授予匿名列举或写入。已发布文件也能通过 OSS 地址直接读取 |
 | 首页 | CDN 的 `back_to_origin_url_rewrite` 将 `^/$` 内部改写为 `/index.html`，`flag=break`。浏览器仍显示 `/` |
 | 缓存 | `/` 兜底 TTL 0、权重 10。HTML 为 `no-cache, max-age=0, must-revalidate`。`jpg` TTL 31536000 秒、权重 80，带哈希的封面、分享图和 ZIP 在源站设置 `immutable`，其余对象使用 `no-cache` |
 
@@ -30,14 +30,25 @@
 2. 用 `node site-files.mjs` 列出当次构建使用的文件。封面与 MCP 包名包含 SHA-256 前 12 位。构建目录可能保留旧文件。只发布清单中的文件。
 3. 检查 `mcp.html` 的版本与 `node --input-type=module -e 'import {ruleset} from "./ruleset.mjs";console.log(ruleset)'` 一致。下载包只含 `river-crown.mjs`、玩家指南、`river-crown/SKILL.md` 和第三方许可。源码、云凭据和本地配置均不得加入下载包。
 
+## 签署 MCP 运行时
+
+`npm run build` 生成独立启动器 ZIP、`river-crown-runtime.<64 位 SHA-256>.bin` 和本地构建记录 `dist/mcp-current.json`。构建和测试不需要私钥。启动器内置相同的压缩代码和 `mcp/release-public.pub` 公钥。运行时以玩家本机权限执行，只签署已审查、已测试的代码。
+
+1. 发布机从 `~/.config/river-crown/release/ed25519.pem` 读取私钥，也可通过 `RIVER_SIGNING_KEY` 指定仓库外的文件。权限设为 0600，单独加密备份。切勿将私钥放入 Git、dist、云桶、运行时或测试包。现有公钥已固定，勿重新初始化。换钥或启动器接口不兼容需要用户手动更换 ZIP。
+2. 确认 `dist/river-crown-updates.json` 是上次正式清单。新工作树先从线上或发布留档取得上一份清单，保留在 `.test/previous.json`。仅在全站首次签名且没有任何历史时使用 `npm run mcp:sign -- --first`，不得用它绕过取回历史失败。
+3. 在同一次构建上运行 `npm run mcp:sign`，使用独立的上一份清单时运行 `npm run mcp:sign -- .test/previous.json`。脚本比对源码重建的运行时、页面摘要和包体，验证历史及密钥，然后生成含递增序号和最近 8 份运行时的 Ed25519 签名清单。不要把未发布过的试验包列入历史。重复发布已签署的相同构建时可直接复用该清单。
+4. 执行 `node tests/distribution.mjs` 与 `node site-files.mjs`，确认清单与当前二进制都在允许列表里。上传脚本拒绝缺签或版本不一致的发布。本地预览允许无签名构建，自动隐藏不匹配的清单。
+
+回滚时使用保留的正确代码和运行时，基于最新正式历史签出更大的序号，重新发布，不能仅恢复旧清单。已接受较新序号的机器会拒绝倒退。同一规则编号的工具更新仍然使用新的完整摘要。更新清单和运行时均由静态站提供，中继只负责在入房前返回所需规则编号。
+
 ## 执行发布
 
 使用本机配置的 ossutil v2。先上传静态资源，给新的公开对象授权并验证，最后发布页面。每次使用同一份构建产物。
 
-1. 运行 `node deploy.mjs --assets`，上传封面、ZIP、图标和清单文件。
-2. 对照游戏桶现有策略，仅为缺少权限的清单文件名追加精确的匿名 `oss:GetObject` 路径。保留已有授权。不要开放目录、通配符或整个桶。特别留意版本更新后的 ZIP 和封面。发布脚本不会修改权限。
-3. 从正式域名匿名下载所有资源并比对内容，确认无 403 后运行 `node deploy.mjs --pages`。按 `mcp.html`、`play.html`、`quest.html`、`index.html` 的顺序发布。所有文件名已有权限时也可以用 `npm run deploy` 一次性构建和发布。
-4. 每个文件均使用发布凭据回读至 `.test/verified/`，核对 SHA-256。分次上传无法保证原子性，中断时先核对已上线的内容再决定重试或回滚。旧版封面和下载包保留。
+1. 运行 `node deploy.mjs --assets`，上传封面、ZIP、不可变运行时、图标及站点清单。
+2. 对照游戏桶现有策略，仅为缺少权限的清单文件名追加精确的匿名 `oss:GetObject` 路径。保留已有授权。不要开放目录、通配符或整个桶。特别留意新版 ZIP、封面、运行时和固定名称 `river-crown-updates.json`。不要开放 `mcp-current.json`。发布脚本不会修改权限。
+3. 从正式域名匿名下载所有资源并比对内容，确认无 403 后运行 `node deploy.mjs --pages`。按 `mcp.html`、`play.html`、`quest.html`、`index.html` 的顺序发布，最后切换 `river-crown-updates.json`。保持清单每次重新验证，CDN 刷新时包含该路径。所有文件名已有权限且构建与签名一致时也可以用 `npm run deploy`。
+4. 每个文件均使用发布凭据回读至 `.test/verified/`，核对 SHA-256。分次上传无法保证原子性，中断时先核对已上线的内容再决定重试或回滚。保留旧版封面、下载包和历史清单引用的运行时。
 
 ## 只读验收
 
@@ -70,7 +81,7 @@ openssl s_client -connect games.renhanquan.com:443 -servername games.renhanquan.
 )
 ```
 
-用干净的浏览器配置打开菜单，检查标签页图标。点击「MCP 安装」，下载并解压，在解压目录运行 `node river-crown.mjs --check`。对照安装页的规则版本。回到菜单，进入自由建设、返回、进入人机对战、按 N 切换黑森林并刷新。确认两种进度互不覆盖。Quest Browser 分别进入练习场和正式对局，观察双眼画面，测试右扳机选择、A 下令、小地图定位、退出与继续。首发已验证公网 Chrome 和模拟 WebXR，仍需在正式域名上用头显验证实际帧率与手感。
+用干净的浏览器配置打开菜单，检查标签页图标。点击「MCP 安装」，下载并解压，在解压目录运行 `node river-crown.mjs --check`。对照安装页的规则版本。运行 `node river-crown.mjs --update`，确认 ok 为 true 且 sha256 与本次运行时完整摘要一致。回到菜单，进入自由建设、返回、进入人机对战、按 N 切换黑森林并刷新。确认两种进度互不覆盖。Quest Browser 分别进入练习场和正式对局，观察双眼画面，测试右扳机选择、A 下令、小地图定位、退出与继续。首发已验证公网 Chrome 和模拟 WebXR，仍需在正式域名上用头显验证实际帧率与手感。
 
 ## 故障定位和回滚
 

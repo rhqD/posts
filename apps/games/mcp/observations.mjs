@@ -12,38 +12,57 @@ export function observations({rules:r,match,side,point,visible,owned,groups,grou
     meleeArmor:r.armor(s,u.role,false),rangedArmor:r.armor(s,u.role,true)+(s===side&&u.id?r.shieldLine(side,u):0),
     ...(u.id&&side.traits.highGround?{height:r.altitude(u)/100}:{})})
   function task(u){
-    return {id:u.id,job:u.job,deployment:u.deployment===undefined?undefined:round(u.deployment/60),hold:u.hold,targetId:u.command||u.boarding||u.escort||u.target||undefined,
+    return {id:u.id,job:u.job,columnId:u.column,lagging:u.warned,retreat:u.retreat,scouting:u.scouting,
+      ...(u.load&&u.job==='store'?{carrying:r.products[u.good],load:u.load,dropoffId:u.target,resumeTargetId:u.resume||undefined}:{}),
+      stance:r.military(u)?r.stanceOf(u):undefined,formation:u.shape??side.formation,
+      link:u.link,post:xy(u.post),pace:u.pace,waypoints:u.patrol?.length,deployment:u.deployment===undefined?undefined:round(u.deployment/r.trebuchetTicks),hold:u.hold,targetId:u.command||u.leader||u.boarding||u.escort||u.target||undefined,
+      ...(u.role==='trebuchet'&&u.deployment?{packing:r.packing(u),
+        setupRemaining:round((r.packing(u)?u.deployment:r.trebuchetTicks-u.deployment)/20)}:{}),
       destination:xy(u.destination),march:u.march?.mode,queued:u.orders?.length||0,shelter:u.shelter}
   }
   function unit(u){
     return {...pos(u),...hp(u),...task(u),shieldLine:r.shieldLine(side,u)||undefined,role:u.role,rank:u.rank??0,
       load:u.load||0,carrying:u.load?r.products[u.good]:undefined,
       tradeFrom:u.originMarket,tradeTo:u.tradeHub,boarding:u.boarding,
-      passengers:u.role==='transport'?occupants(u):undefined}
+      ...(r.seatsIn(u.role)?{passengers:occupants(u),capacity:r.seatsIn(u.role),boardingCount:side.units.filter(t=>t.boarding===u.id).length}:{}),
+      ...(u.role==='siege'?{speed:round(side.speedOf(u.role,u)),buildingDamage:Math.round(r.buildingDamage(side,u.role,u.rank,occupants(u).length))}:{}),
+      ...(u.bridgeAt!==undefined?{bridgeRemaining:round(Math.max(0,r.bridgeSeconds+u.bridgeAt-side.time))}:{})}
+  }
+  function production(b){
+    return side.production(b).map(({ticket,role,project:p})=>({ticket,kind:role||p.topic||p.role||b.kind,
+      type:role?'train':p.topic?'research':p.role?'study':b.kind==='hall'?'advance_age':'upgrade'}))
   }
   function building(b){
     const project=b.upgrade
     return {...pos(b),...hp(b),kind:b.kind,level:b.level,progress:round(b.progress),rotation:b.rotation,
       planned:r.planned(b)||undefined,locked:b.kind==='gate'?!!b.locked:undefined,
       relocating:b.migrated,relocation:side.camp(b)?{wood:side.campCost[1],blocker:side.campBlocker(b)||null}:undefined,
-      serial:b.serial,seconds:b.queue?side.duration(b):undefined,rally:xy(b.rally),queue:b.queue,training:b.queue?round(b.training):undefined,line:b.line?.slice(),
+      serial:b.serial,seconds:b.queue?side.duration(b):undefined,rally:xy(b.rally),rallyUnit:b.rallyUnit,queue:b.queue,training:b.queue?round(b.training):undefined,line:b.line?.slice(),
+      production:side.workload(b)?production(b):undefined,
       slots:r.slots(b)||undefined,garrison:r.slots(b)?occupants(b):undefined,
-      stock:b.kind==='field'?b.amount:undefined,readyAt:b.ready||undefined,
-      marketYield:b.kind==='market'?r.exchangeRate(b.level):undefined,
+      stock:b.kind==='field'?b.amount:undefined,depleted:b.kind==='field'&&b.progress===1&&!b.amount||undefined,
+      reseeding:b.reseeding,autoReseed:b.kind==='mill'?side.autoReseed:undefined,
+      market:b.kind==='market'&&b.progress===1?side.market.prices(b.level):undefined,
       project:project?{kind:project.topic||project.role||b.kind,elapsed:round(project.elapsed),time:project.time}:undefined}
   }
   const resource=t=>({...pos(t),kind:t.kind,amount:t.amount,visible:visible(t)})
   // Never return raw game objects. Other seats expose only public battlefield data.
   function contacts(allied){
-    return match.players.filter(s=>s!==side&&match.friendly(side.owner,s.owner)===allied)
+    const players=match.players.filter(s=>s!==side&&match.friendly(side.owner,s.owner)===allied)
       .flatMap(s=>[...s.active,...s.buildings.filter(b=>!r.planned(b))].filter(visible))
+    return allied?players:[...players,...match.wildlife.filter(visible)]
   }
   function other(t){
+    if(t.role==='wolf')return {...pos(t),...hp(t),type:'wolf',seat:null,wild:true,attack:r.roles.wolf.power,range:r.roles.wolf.reach}
     const s=match.players[t.owner]
     return {...pos(t),...hp(t),seat:s.owner+1,type:t.role??t.kind,
       ...(t.role?stats(s,t):{progress:round(t.progress)})}
   }
-  const knownResource=t=>!t.building&&r.isSource(t)&&match.known(t)
+  function knownResource(t){
+    if(t.building)return
+    const seen=match.observed(t)
+    if(seen&&r.isSource(seen))return seen
+  }
   const inside=(t,box)=>Math.max(Math.abs(t.x-box.x),Math.abs(t.z-box.z))<=box.width/2
   function entities({category,kind,ids,job,centerX,centerZ,radius,offset=0,limit=40},box){
     const center=centerX===undefined&&centerZ===undefined?box??side.capital:point(centerX,centerZ)
@@ -55,12 +74,14 @@ export function observations({rules:r,match,side,point,visible,owned,groups,grou
       describe=other
     }else if(category==='units'){
       list=job?side.active.filter(u=>u.job===job):side.units
-      describe=u=>({...unit(u),...stats(side,u),orders:u.orders?.map(o=>({...o}))})
+      describe=u=>({...unit(u),...stats(side,u),patrol:u.patrol?.map(xy),guardIds:u.protect?.slice(),orders:u.orders?.map(o=>({...o}))})
     }else if(category==='buildings'){
       list=side.buildings
       describe=building
     }else{
-      list=(box?side.nearby(box,box.width/2):side.sites).filter(knownResource)
+      const candidates=ids&&side.index?[...new Set(ids)].map(id=>side.index.byId.get(id)).filter(Boolean):
+        box?side.nearby(box,box.width/2):side.sites
+      list=candidates.map(knownResource).filter(Boolean)
       describe=resource
     }
     list=list.filter(t=>(!ids||ids.includes(t.id))&&(!box||inside(t,box))&&(!kind||kind===(t.role??t.kind))&&(radius===undefined||distance(t)<=radius))
@@ -75,7 +96,7 @@ export function observations({rules:r,match,side,point,visible,owned,groups,grou
     const data={seconds:match.frame/20,boundary:r.boundary,civilization:side.civilization,age:side.age,ageName:r.ages[side.age],
       capital:pos(side.capital),...goods(side.stock),delivered:goods(side.delivered),
       population:side.units.length,reserved:side.reserved,capacity:side.capacity,
-      formation:side.formation,groups:Object.fromEntries([...groups.keys()].map(g=>[g,groupIds(g)])),
+      formation:side.formation,autoReseed:side.autoReseed,groups:Object.fromEntries([...groups.keys()].map(g=>[g,groupIds(g)])),
       idleWorkers:active.filter(u=>u.role==='worker'&&u.job==='idle').map(u=>u.id),
       army:active.filter(u=>!r.civilian(u.role)).map(u=>u.id),
       learned:[...side.learned],upgrades:{...side.research},promotions:{...side.promotions},
@@ -83,10 +104,10 @@ export function observations({rules:r,match,side,point,visible,owned,groups,grou
     if(summary)return data
     const enemies=contacts(false)
     const distance=t=>Math.hypot(t.x-side.capital.x,t.z-side.capital.z)
-    const resources=side.sites.filter(t=>!t.building&&r.isSource(t)&&visible(t)).sort((a,b)=>distance(a)-distance(b))
+    const resources=side.sites.map(knownResource).filter(Boolean).sort((a,b)=>distance(a)-distance(b))
     return {...data,units:active.map(unit),buildings:side.buildings.map(building),
       nearbyResources:resources.slice(0,48).map(resource),visibleEnemies:enemies.slice(0,60).map(other),visibleAllies:contacts(true).slice(0,60).map(other),
-      visibleEnemyCount:enemies.length,visibleResourceCount:resources.length}
+      visibleEnemyCount:enemies.length,visibleResourceCount:resources.filter(visible).length}
   }
 
   // Sample static terrain in explored fog, never transient obstacles or units there.
@@ -124,13 +145,24 @@ export function observations({rules:r,match,side,point,visible,owned,groups,grou
     }else if(category==='units'){
       for(const [key,t] of Object.entries(r.roles)){
         if(!at(t.kind)||!side.permits(key))continue
-        const trainer=b??side.buildings.find(s=>s.kind===t.kind&&s.progress===1&&s.queue<5)
+        const trainer=b??side.productionSite(t.kind)
         const rank=side.rank(key),next=r.nextTier(key,rank)
         const blocker=side.age<t.age?'需进入'+r.ages[t.age]:!trainer||trainer.progress<1?'需要对应的空闲生产建筑':
-          trainer.queue>=5?'队列已满':side.units.length+side.reserved>=side.capacity?'人口已满':side.short(side.fee(key))
+          side.workload(trainer)>=r.productionLimit?'队列已满':side.units.length+side.reserved>=side.capacity?'人口已满':side.short(side.fee(key))
         rows.push({kind:key,title:r.roleTitle(key,rank),rank,age:t.age,building:t.kind,targetId:trainer?.id,
           description:t.description,civilization:t.civilization,speed:side.speedOf(key),cost:goods(side.fee(key)),time:side.nextDuration(trainer,key),
           ...stats(side,{role:key,rank}),blocker:blocker||null,
+          ...(r.seatsIn(key)?{capacity:r.seatsIn(key),passengerFamilies:key==='siege'?['foot']:key==='siegetower'?['foot','ranged']:['land']}:{}),
+          ...(key==='siege'?{speedPerPassenger:r.ramSpeed,buildingBonusPerPassenger:r.ramDamage}:{}),
+          ...(key==='siegetower'?{bridgeSeconds:r.bridgeSeconds,targets:['palisade','wall']}:{}),
+          ...(key==='ballista'?{minRange:r.boltMinRange,pierceLimit:r.boltLimit,halfWidth:r.boltWidth,secondaryMultiplier:r.boltSecondary}:{}),
+          ...(key==='petard'?{consumable:true,blastRadius:r.petardRadius,wallMultiplier:2,buildingDamage:Math.round(r.buildingDamage(side,key,rank))}:{}),
+          ...(t.family==='engine'?{structureMultiplier:t.structure,buildingDamage:Math.round(r.buildingDamage(side,key,rank)),interval:t.interval,
+            ...(key==='trebuchet'?{minRange:r.trebuchetMinRange,deploySeconds:r.trebuchetSeconds,packSeconds:r.trebuchetSeconds}:{})}:{}),
+          ...(r.warship(key)?{counter:r.navalCounter(key),blastRadius:r.blastRadius(key,rank)||undefined,
+            consumable:key==='demolition'||undefined,projectile:key==='cannonship'?'fixed-point':undefined,
+            structureMultiplier:t.structure,interval:t.interval,
+            nextResearch:r.byId.get(r.fleetLine(key)+(rank+1))?.id}:{}),
           study:next?{...next,cost:goods(next.cost),blocker:trainer?side.studyBlocker(trainer,key)||null:'需要对应建筑'}:undefined})
       }
     }else if(category==='technology'){
@@ -146,13 +178,13 @@ export function observations({rules:r,match,side,point,visible,owned,groups,grou
         const key=site.kind,plan=r.upgradePlan(site)
         if(!plan||seen.has(key))continue
         seen.add(key)
-        const lab=b??side.researchAt(key)??side.buildings.find(s=>s.kind===key&&s.progress===1&&!s.upgrade)??site
-        rows.push({kind:key,title:r.discovery(key,site.level+1),targetId:lab.id,time:plan.time,cost:goods(plan.cost),
+        const lab=b??side.researchAt(key)??side.productionSite(key)??site
+        rows.push({kind:key,title:r.discovery(key,site.level+1),building:key,targetId:lab.id,time:plan.time,cost:goods(plan.cost),
           requires:key==='hall'?r.ageNeeds[side.age]:undefined,blocker:side.upgradeBlocker(lab)||null})
       }
     }
     return page(rows.filter(t=>(!kind||t.kind===kind)&&(!kinds||kinds.includes(t.kind))&&
       (!ids||ids.includes(t.kind))),offset,limit)
   }
-  return {view,entities,map,catalog,goods,task,building,contacts,inside,knownResource}
+  return {view,entities,map,catalog,goods,task,building,production,contacts,inside,knownResource}
 }

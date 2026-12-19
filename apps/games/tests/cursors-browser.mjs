@@ -14,8 +14,14 @@ for(const [kind,icon] of Object.entries({tree:'wood',rock:'mine',gold:'mine',fie
  const site=town.add(kind,0,0,1,1,kind==='field'),group=kind==='fish'?[boat]:[worker,scout];
  check(icon,group,site);
  assert.notEqual(targetCursor(town,[scout],site),icon);
- site.amount=0;assert.notEqual(targetCursor(town,group,site),icon)
+ site.amount=0
+ if(kind==='field')check('farm',group,site) // Right-click an exhausted plot to replant.
+ else assert.notEqual(targetCursor(town,group,site),icon)
 }
+const ram=town.spawn('siege',1,1),tower=town.spawn('siegetower',4,1)
+const foot=town.spawn('guard',1,2),archer=town.spawn('ranger',1,3)
+check('enter',[foot],ram);check('enter',[archer],tower);check('select',[archer],ram)
+tower.moving=true;check('blocked',[foot],tower)
 check('board',[worker],ship);
 ship.moving=true;check('blocked',[worker],ship);
 check('follow',[healer],worker);
@@ -74,7 +80,15 @@ try{
  assert.equal(state.sites.find(s=>s.id===first.target).kind,'gold');
  await expect('select',731,301);await mouse.click(731,301);await expect('rally',540,465);
  await keyboard.press('v');await page.click('[data-kind=house]');
- await expect('blocked',720,300);await expect('build',540,465);await keyboard.press('Escape');
+ await expect('blocked',720,300)
+ // Approach a known empty plot from the town centre.
+ for(let i=1;i<10;i++){
+   await mouse.move(720-i*18,300+i*16.5);await page.waitForTimeout(310)
+   if((await page.innerText('#cursorInfo')).includes('青色虚线'))break
+ }
+ assert.match(await page.innerText('#cursorInfo'),/青色虚线/)
+ await page.screenshot({path:'.test/nearby-plot.png'})
+ await expect('build',540,465);await keyboard.press('Escape');
  await expect('move');await keyboard.press('Escape');await expect('default');
  await expect('select',785,485);await mouse.move(1390,43);await expect('default');
  // First-age farming is available before any mill is placed.
@@ -90,6 +104,10 @@ try{
  await load('#duel');await keyboard.press('g');
  const enemy=await page.locator('.healthBar.hostile:not(.site)').first().boundingBox();
  await expect('attack',enemy.x+enemy.width/2,enemy.y+32);
+ assert.match(await page.innerText('#cursorInfo'),/攻 .*射程 .*近防 .*远防/)
+ await keyboard.press('Control+1')
+ await page.waitForFunction(()=>document.getElementById('groupList').textContent.includes('敌 1'),null,{timeout:3000})
+ await page.screenshot({path:'.test/visible-front.png'})
  await keyboard.press('v');await expect('blocked');
  await keyboard.press('g');await keyboard.press('f');await expect('advance',540,465);
  await keyboard.press('p');await expect('patrol');

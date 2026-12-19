@@ -57,16 +57,19 @@ try{
    await snap('placement-failed');throw Error('No free space for '+name)
  };
  await key('y');await snap('technology');await key('Escape');
- await open('house');await snap('ageHouse');
- assert.match(await page.textContent('[data-cmd=upgrade]'),/木构加层/);
- await cmd('upgrade');await finish();
+ await open('hall');await snap('ageHouse');
+ assert.match(await page.textContent('[data-topic=house2]'),/木构加层/);
+ await page.click('[data-topic=house2]');await finish();
  assert.equal(await page.textContent('#r4'),'4 / 24');
  await key('v');assert.ok(await page.isVisible('[data-kind=market]'));
  assert.equal(await page.locator('[data-kind=academy]').count(),0);
  await place('market','集市');
  await open('market');await snap('trading');
  await page.locator('[data-cmd=sell]').first().click();await wait(300);
- assert.equal(await page.textContent('#r2'),'525');
+ assert.equal(await page.textContent('#r2'),'581');
+ assert.equal(await page.textContent('[data-cmd=sell][data-i="0"]'),'卖 +79');
+ assert.equal(await page.textContent('[data-cmd=buy][data-i="0"]'),'买 −147');
+ assert.equal(await page.textContent('[data-cmd=buy][data-i="1"]'),'买 −130');
  await key('b');await cmd('upgrade');await finish();
  assert.equal(await page.textContent('#ageName'),'城堡时代');await snap('age3');
  await open('barracks');await snap('troopCards');

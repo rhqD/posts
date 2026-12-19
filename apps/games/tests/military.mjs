@@ -15,6 +15,9 @@ for(const [role,kind] of Object.entries(trainer)){
  assert.ok(a.recruit(one,role));assert.ok(a.recruit(two));
  assert.ok(a.startUpgrade(one));assert.ok(!a.startUpgrade(two));
  assert.equal(a.recruit(one,'worker'),false);
+ assert(!one.upgrade);assert.equal(one.waiting.length,1);
+ run(a,a.duration(one,role));
+ assert.equal(unit.rank,0);assert.equal(one.upgrade.elapsed,0);
  run(a,one.upgrade.time);
  assert.equal(unit.rank,1);assert.equal(health(unit),hp+12);
  assert.ok(two.training>0||!two.queue);assert.equal(one.training,0);

@@ -31,15 +31,16 @@ try{
  }
  await shot('works');assert(placed);await page.waitForSelector('.buildProgress',{state:'detached',timeout:18000});
  await key('y');await click('[data-branch=dock]');await wait(750);await shot('dock');
- assert.equal(await page.locator('[data-cmd=train]').count(),4);
+ assert.equal(await page.locator('[data-cmd=train]').count(),7);
+ for(const k of ['fireship','demolition','cannonship'])assert(await page.isVisible('[data-cmd=train][data-kind='+k+']'));
+ await click('[data-cmd=topics]');await click('.lesson[data-lesson=fish1]');await shot('tech');await click('[data-investigate=fish1]');
  await click('[data-kind=fishing]');await click('[data-kind=transport]');await click('[data-kind=galley]');
- await click('[data-cmd=topics]');await click('[data-lesson=fish1]');await shot('tech');await click('[data-investigate=fish1]');
  await wait(3000);let d=await save();assert(d.learned.includes('fish1'));
  await page.reload();await ready();await click('#speed');await key('y');await click('[data-branch=dock]');await wait(900);
  await page.waitForFunction(()=>document.querySelector('#r4').textContent.startsWith('7 /'),null,{timeout:100000});
  await wait(1200);await shot('fleet');d=await save();
  assert(d.delivered[0]>0);assert(d.units.find(u=>u.role==='galley'));
- await key('y');assert.equal(await page.locator('.topic').count(),114);
+ await key('y');assert.equal(await page.locator('.topic').count(),120);
  await click('[data-school=dock]');await page.setViewportSize({width:390,height:844});await wait(400);await shot('mobile');
  await key('Escape');await page.setViewportSize({width:1440,height:900});await key('u');await click('[data-unit=galley]');await shot('book');
  assert.deepEqual(errors,[]);console.log('Harbor UI, ship queue, shared technology, fish delivery and reload passed')

@@ -42,6 +42,22 @@ try{
  await ready();await clean();await shot('quest')
  await p.goto(base+'/play.html?map=grand#duel')
  await ready();await shot('duel');await clean()
+ await p.keyboard.press('g')
+ await p.keyboard.press('Control+1')
+ await p.click('[data-stance=defensive]')
+ await p.click('[data-shape=box]')
+ assert.equal(new Set(await p.locator('[data-shape]').allTextContents()).size,6)
+ for(const [width,height] of [[1280,800],[844,390],[390,844]]){
+   await p.setViewportSize({width,height});await p.waitForTimeout(300)
+   await shot('formations-'+width);await clean()
+   assert(await p.evaluate(()=>{
+     const rect=s=>document.querySelector(s).getBoundingClientRect()
+     const fits=s=>rect(s).left>=0&&rect(s).right<=innerWidth+1&&rect(s).bottom<=innerHeight+1
+     return fits('#orders')&&fits('#groupList')&&rect('#groupList').bottom<=rect('#orders').top
+       && Array.from(document.querySelectorAll('#orders button')).every(b=>b.scrollWidth<=b.clientWidth+2)
+   }),String(width))
+ }
+ await p.setViewportSize({width:1280,height:800})
  for(const key of ['y','u','n']){
    await p.keyboard.press(key);await p.waitForTimeout(180)
    await shot(key);await clean();await p.keyboard.press('Escape')

@@ -103,7 +103,7 @@ for(const id of ['forest','islands']){
  assert.equal(march.units.filter(u=>u.role==='guard'&&!u.voyage&&!u.moving&&distance(u,target)<18).length,192);
  const blue=new Settlement(),battle=new Duel(blue);
  assert(!battle.visible(eastern)&&!battle.known(eastern));
- if(id==='islands')assert(beaches.every(f=>battle.known({x:f.left,z:f.z})&&battle.known({x:f.right,z:f.z})));
+ if(id==='islands')assert(beaches.some(f=>!battle.known({x:f.left,z:f.z})&&!battle.known({x:f.right,z:f.z})));
  run(battle,450);
  if(id==='islands'){
    assert(battle.red.buildings.some(s=>s.kind==='dock'&&s.progress===1));

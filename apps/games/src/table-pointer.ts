@@ -13,8 +13,8 @@ import {BuildPalette,type BuildButton} from './table-build';
 import type {Valley,Entity} from './valley';
 
 type Hit=Target & {flat:T.Vector3};
-type Gesture={start:T.Vector3,point:Point,append:boolean,entity?:Entity,drag:boolean,origin:T.Vector3}|{button:number,title:string}|{chart:true}|{build:BuildButton};
-const chest=(u:Person)=>vessel(u.role)?1.1:mounted(u.role)||wheeled(u.role)?1.55:.94;
+type Gesture={start:T.Vector3,point:Point,append:boolean,entity?:Entity,drag:boolean,origin:T.Vector3}|{button:number,title:string,pressed:number}|{chart:true}|{build:BuildButton};
+const chest=(u:Person)=>u.role==='siegetower'?3.1:u.role==='wolf'?.63:vessel(u.role)?1.1:mounted(u.role)||wheeled(u.role)?1.55:.94;
 const floor=(x:number,z:number)=>Math.max(0,surface(x,z));
 const roofs:Record<string,number>={hall:8.1,castle:8.6,watch:6.3,mill:6,field:.24,dock:2.7,wall:2,palisade:2,gate:3};
 const gold=0xffd479,aqua=0x6fe9ea;
@@ -145,9 +145,9 @@ export class TablePointer{
    };
    units(sim.units);if(duel)units(duel.otherUnits);
    const reach=Math.min(55,14/Math.max(.25,-r.direction.y));
-   for(const s of sim.nearby(v,reach)){
-     if(s.removed||Math.abs(s.x-v.x)>reach||Math.abs(s.z-v.z)>reach)continue;
-     if(duel&&(!duel.known(s)||s.enemy&&!duel.visible(s)))continue;
+   for(const raw of sim.nearby(v,reach)){
+     const s=duel?duel.observed(raw):raw
+     if(!s||s.removed||Math.abs(s.x-v.x)>reach||Math.abs(s.z-v.z)>reach)continue;
      if(!this.contains(s.x,s.z))continue;
      const y=floor(s.x,s.z);
      if(s.kind==='tree'){
@@ -221,7 +221,7 @@ export class TablePointer{
        this.orders.select(this.lastLeft,true);this.panel.invalidate()
      }
    }else this.lastLeft=undefined;
-   if(l&&r)this.leftHeld=true;
+   if(l&&(r||command))this.leftHeld=true;
    this.leftDown=l;
    this.palette.track(this.panel.root.visible&&right?this.left.controller.grip:undefined,head,this.frameInverse,t);
    if(!this.palette.mesh.visible&&this.gesture&&'build'in this.gesture)this.gesture=undefined;
@@ -239,7 +239,7 @@ export class TablePointer{
      if(r&&!this.rightDown&&!this.cancelUntilRelease){
        if(build)this.gesture={build};
        else if(chartPoint)this.gesture={chart:true};
-       else if(hover>=0)this.gesture={button:hover,title:this.panel.button(hover)};
+       else if(hover>=0)this.gesture={button:hover,title:this.panel.button(hover),pressed:t};
        else if(hit)this.gesture={start:hit.flat.clone(),point:hit.point,origin:this.ray.origin.clone(),entity:hit.entity,append:l,drag:false}
      }
      const g=this.gesture;
@@ -253,17 +253,17 @@ export class TablePointer{
        if('build'in g){
          if(build===g.build)this.palette.activate(build)
        }else if('button'in g){
-         if(hover===g.button)this.panel.activate(hover,g.title)
+         if(hover===g.button)this.panel.activate(hover,g.title,t-g.pressed>=600)
        }else if('start'in g&&!g.drag&&hit){
-         if(this.orders.aiming)this.orders.direct(hit,g.point);
+         if(this.orders.aiming)this.orders.direct(hit,g.point,g.append);
          else this.orders.select(g.entity,g.append)
        }
        this.panel.invalidate()
      }
      if(command&&!r){
        if(build!==undefined){if(build)this.palette.activate(build)}
-       else if(chartPoint)this.orders.mapOrder(chartPoint);
-       else if(hit)this.orders.direct(hit);
+       else if(chartPoint)this.orders.mapOrder(chartPoint,l);
+       else if(hit)this.orders.direct(hit,undefined,l);
        else if(hover>=0)this.panel.activate(hover,this.panel.button(hover));
        else this.orders.note('请用右手指向战场上的目标');
        this.panel.invalidate()
@@ -275,7 +275,7 @@ export class TablePointer{
    this.orders.hover(hit,this.gesture&&'start'in this.gesture?this.gesture.point:undefined);
    this.cursor.show(hit&&!this.rect.visible?this.orders.cursor(hit):'',this.right.dot.position);
    this.palette.draw(build);
-   if(this.panel.root.visible)this.panel.draw(t,hover,this.rect.visible?'松开右扳机完成框选':chartPoint&&!command?this.orders.mapHint:
+   if(this.panel.root.visible)this.panel.draw(t,hover,this.rect.visible?'松开右扳机完成框选':chartPoint&&!command?this.panel.chart.hint(chartPoint)||this.orders.mapHint:
      build&&this.palette.mesh.visible?'左手建造 · 右扳机选建筑':this.orders.hint(hit))
  }
 }
