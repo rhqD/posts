@@ -33,6 +33,8 @@ town.stock[1]=0;check('blocked',[worker],market);
 check('enter',[scout],hall,'enter');
 check('blocked',[scout],market,'enter');
 const side=new Settlement(),duel=new Duel(side),guard=duel.red.spawn('guard',-13,29);
+guard.damage=1;
+duel.red.add('house',-10,28,4,3,true);
 duel.ally=()=>true;
 assert.equal(targetCursor(side,[side.units[3]],guard,undefined,undefined,!!duel.attackBlocker([side.units[3]],guard)),'blocked');
 console.log('Harvest, mixed parties, depleted nodes, boarding, repair, cargo, trade, garrison and allies OK');
@@ -102,6 +104,8 @@ try{
  assert(townSave.sites.some(s=>s.kind==='field'&&s.progress===0));
  assert.equal(townSave.stock[1],state.stock[1]-45);
  await load('#duel');await keyboard.press('g');
+ assert.equal(await page.locator('.healthBar.hostile.site').count(),0)
+ assert.equal(await page.locator('.healthBar.hostile:not(.site)').count(),1)
  const enemy=await page.locator('.healthBar.hostile:not(.site)').first().boundingBox();
  await expect('attack',enemy.x+enemy.width/2,enemy.y+32);
  assert.match(await page.innerText('#cursorInfo'),/攻 .*射程 .*近防 .*远防/)

@@ -35,7 +35,7 @@ export function observations({rules:r,match,side,point,visible,owned,groups,grou
   function building(b){
     const project=b.upgrade
     return {...pos(b),...hp(b),kind:b.kind,level:b.level,progress:round(b.progress),rotation:b.rotation,
-      planned:r.planned(b)||undefined,locked:b.kind==='gate'?!!b.locked:undefined,
+      span:b.span,wallMask:b.wallMask,planned:r.planned(b)||undefined,deferred:b.deferred||undefined,locked:b.kind==='gate'?!!b.locked:undefined,
       relocating:b.migrated,relocation:side.camp(b)?{wood:side.campCost[1],blocker:side.campBlocker(b)||null}:undefined,
       serial:b.serial,seconds:b.queue?side.duration(b):undefined,rally:xy(b.rally),rallyUnit:b.rallyUnit,queue:b.queue,training:b.queue?round(b.training):undefined,line:b.line?.slice(),
       production:side.workload(b)?production(b):undefined,

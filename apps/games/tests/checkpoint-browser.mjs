@@ -28,8 +28,8 @@ try{
  await host.open('Host')
  const {code,watchCode}=host.status()
  browser=await chromium.launch({channel:'chrome',args:['--enable-gpu','--no-proxy-server','--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows']})
- async function page(locale,corrupt=0){
-   const context=await browser.newContext({locale,viewport:{width:1180,height:780}})
+ async function page(locale,corrupt=0,existing){
+   const context=existing??await browser.newContext({locale,viewport:{width:1180,height:780}})
    const p=await context.newPage()
    p.setDefaultTimeout(18000)
    const log={heads:[],parts:0,checks:[],proofs:[],prefix:[],tail:[]}
@@ -37,6 +37,15 @@ try{
    await p.addInitScript(({port,corrupt})=>{
      window.WebSocket=class extends WebSocket{
        constructor(url){super(url.replace(':8791/',':'+port+'/'))}
+       send(data){
+         const m=JSON.parse(data)
+         if(window.failNextCheck&&m.type==='check'){
+           window.failNextCheck=false
+           m.hash=m.hash==='1'?'2':'1'
+           return super.send(JSON.stringify(m))
+         }
+         super.send(data)
+       }
        set onmessage(fn){
          super.onmessage=e=>{
            const m=JSON.parse(e.data)
@@ -70,6 +79,10 @@ try{
  await p.goto(origin+'/play.html?map=grand#online='+code)
  await p.fill('#onlineName','Second')
  await p.click('#joinRoom')
+ await p.waitForSelector('#roomStart')
+ assert(await p.locator('#roomSeats select').first().isDisabled())
+ await p.locator('#roomSeats select').nth(1).selectOption('4')
+ await until(()=>host.status().seats[1]?.team===4)
  await p.click('#roomStart')
  await until(()=>host.status().canStart)
  await host.start()
@@ -114,6 +127,33 @@ try{
  await review.goto(origin+'/play.html?map=grand#online-replay')
  await review.locator('#replaySpeed button').last().click()
  await review.waitForSelector('#replaySpeed[data-verified=true]',{state:'attached',timeout:23000})
+ await review.close()
+ await p.click('#roomStart')
+ await until(()=>host.status().canStart)
+ await host.start()
+ await until(()=>host.status().seconds>1)
+ await host.order({action:'formation',kind:'box'})
+ const context=p.context()
+ await p.goto('about:blank')
+ await p.close()
+ await until(()=>!host.status().seats[1].online)
+ const back=await page('en-US',0,context)
+ await back.p.goto(origin+'/play.html?map=grand#online')
+ await back.p.click('#resumeRoom')
+ await until(()=>host.status().seats[1].online)
+ await back.p.waitForSelector('#splash',{state:'hidden'})
+ assert.equal(host.status().seats[1].team,4)
+ assert.equal(host.status().seats.length,2)
+ const old=host.game
+ await back.p.evaluate(()=>{window.failNextCheck=true})
+ await until(()=>back.log.heads.length===2)
+ await until(()=>host.status().phase==='playing'&&host.game!==old)
+ assert.equal(host.game.match.blue.formation,'box')
+ assert.equal(host.status().round,2)
+ await until(()=>back.log.checks.some(n=>n>back.log.heads[1][0]))
+ assert.equal(host.status().phase,'playing')
+ assert.equal(host.status().code,code)
+ console.log('New tab rejoined the same seat. Chrome and MCP rebuilt round 2 and resumed in sync.')
  assert.deepEqual(errors,[])
  console.log('Two writers, mixed clients, delayed frontier, room reset and full offline replay verified')
 }finally{

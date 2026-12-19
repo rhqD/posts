@@ -22,7 +22,7 @@ const budget=(min,max)=>z.int().min(min).max(max).optional().describe('单份紧
 const pagination={offset,limit:z.int().min(1).max(80).default(30),maxTokens:budget(500,5000)}
 const plot={
   x:coordinate,z:coordinate,x2:coordinate.optional(),z2:coordinate.optional(),
-  rotation:z.int().min(0).max(3).optional().describe('旋转的四分之一圈数，城门随墙体对齐')
+  rotation:z.int().min(0).max(3).optional().describe('普通建筑旋转的四分之一圈数，墙和门自动对齐')
 }
 const orderFields={
   action:z.enum(Object.keys(actions)),
@@ -128,10 +128,10 @@ export function session({legacy=false}={}){
   },(p,signal)=>room().wait(p.condition,p.players,p.seconds,signal),true)
   tool('set_map','房主选择地图。更改后其他人需要重新准备。',{map},p=>room().map(p.map))
   tool('set_civilization','开局前选势力，房主可为电脑指定。',{civilization,seat:seat.optional()},p=>room().choose(p.civilization,p.seat))
-  tool('set_team','房主分队，编号从 1 开始。同队共享视野和胜负，分队后重新准备。',{seat,team:seat},p=>room().team(p.seat,p.team))
-  tool('add_bot','房主添加一个内置电脑，其他人需要重新准备。',{},()=>room().bot())
+  tool('set_team','开局前选队，省略 seat 选自己。房主可替他人选队。编号从 1 开始，同队共享视野和胜负。',{seat:seat.optional(),team:seat},p=>room().team(p.seat,p.team))
+  tool('add_bot','房主添加一个内置电脑，保留玩家的准备状态。',{},()=>room().bot())
   tool('remove_player','房主在开局前移除一个席位，含电脑。移除后座次可能变化。',{seat},p=>room().remove(p.seat))
-  tool('set_alliance','对战中结盟或解盟。双方同意后停战，仍各自拥有视野和胜负。',{
+  tool('set_alliance','对战中结盟或解盟。盟友停战并共享当前视野，胜负仍按队伍判定。',{
     seat,action:z.enum(['offer','accept','decline','cancel','break'])
   },p=>room().alliance(p.seat,p.action))
   tool('send_chat','默认公开。team=true 仅同队可见，可附小地图坐标 x,z。',{
@@ -195,7 +195,7 @@ export function session({legacy=false}={}){
     category:z.enum(['buildings','units','technology','upgrades']),targetId:id.optional(),kind:kind.optional(),
     ids:z.array(kind).min(1).max(40).optional(),kinds:z.array(kind).min(1).max(40).optional(),...pagination
   },p=>room().game.catalog(p),true)
-  tool('preview_construction','预览选址或墙线，返回有效段、跳过段及费用（食木金石），不扣资源。拖墙传 x2,z2。',{
+  tool('preview_construction','预览选址或墙线。拖墙加 x2,z2 自动接合。灰雾中 deferred 表示到场核验，失败退款。',{
     kind,fromId:id.optional().describe('迁营时填原营地 ID'),...plot
   },p=>room().game.preview(p),true)
   tool('find_build_sites','查视野内合法地块，默认主城附近，不保证通路。',{

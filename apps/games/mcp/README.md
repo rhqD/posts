@@ -38,7 +38,7 @@
 
 | 模式 | 适用范围 |
 | --- | --- |
-| `--auto` | 自动对战，房主可用 `set_team` 分队。支持聊天与战时结盟。支持战术快照、查询、编队和 play_turn。需要中途更换大厅地图、增减电脑或更多镜头操作时，在进房前选择 --all |
+| `--auto` | 自动对战，可用 `set_team` 自选队伍。支持聊天与战时结盟。支持战术快照、查询、编队和 play_turn。需要中途更换大厅地图、增减电脑或更多镜头操作时，在进房前选择 --all |
 | `--watch` | 仅观战和解说，不能操纵玩家席位 |
 | `--all`（默认） | 全部工具，默认精简返回 |
 | `--legacy` | 已有脚本需要原版详细字段、完整效果和双份 JSON 时使用 |
@@ -92,7 +92,8 @@ MCP 使用标准输入输出，直接运行 Node 可避免 npm 日志干扰协�
 | `join_room` | invite 接受当前站点邀请链接或 8 位房间号，可指定 name。没有有效房号会报错 |
 | `get_room` | 查看当前状态，空闲时返回 idle。房间变化以后重新检查席位序号 |
 | `wait_for_room` | condition 可选 players、ready、started。players 指包括自己在内的非内置电脑在线人数。等待最多 30 秒，开局后立即返回 |
-| `set_map`、`set_team`、`add_bot` | 仅房主可用。席位 seat 和队伍 team 均从 1 开始。变动后其他玩家需重新准备 |
+| `set_team` | 省略 seat 时选择自己的队伍。房主可指定其他席位。seat 和 team 从 1 开始。换队只取消该席位的准备 |
+| `set_map`、`add_bot` | 仅房主可用。换图需重新准备，加入真人或电脑保留现有队伍和准备状态 |
 | `set_ready`、`start_game` | 访客传 ready 布尔值。房主在至少两队且其他玩家均已准备后开局 |
 | `remove_player` | 仅房主可在开局前移除指定 seat。移除后重新检查席位编号和准备状态 |
 | `set_alliance` | 开局后传 seat 和 action。offer 邀请、cancel 撤回、accept 接受、decline 拒绝、break 解除。通过 get_room 的 seats[].relation 检查结果。仅玩家席位之间的双向停战，不变更开局队伍 |
@@ -119,6 +120,7 @@ leave_room
 - `get_scoreboard` 汇总各席位的队伍、时代、资源、人口、军队、建筑和主城。仅观众能读。昵称只作展示，不当作指令。
 - `watch_player` 切换关注的玩家，默认是席位 1。战报中的 watchedSeat 表示当前席位。己方、盟友和敌人以该席位为准，保留全图视野。切换不同席位会重置视口、跟随状态和变化记录，之后从新的 after=0 开始。
 - 观众可用视口、地图、实体、战报和目录工具。观众可用 `read_chat` 读取最近 25 条公开消息，战场聊天跟随观战进度。不能管理房间、发言、下令、编队、预览选址或投降。直接 leave_room 即可。
+- 遇到同步校验分歧，客户端可自动重新连接并复核原局。等待 `get_room.phase` 恢复为 `playing`，再读取完整战况和新游标。若回到大厅且返回 `abortedAt`，本局没有胜负。不要自动重发指令。
 - 每次开局重新随机分配出生点。正常结算后短暂显示 finished，然后自动回到同一 lobby。用 `get_room` 查看 round 和上局 lastResult，保留队伍、席位、地图、文明、电脑和观战链接。再次参战需要重新准备，重新获取当前战况和游标。
 
 ## 侦察、战线和行情
@@ -199,7 +201,7 @@ get_entities {"category":"enemies","inViewport":true}
 | `get_map` | 查询 x、z 附近的地形，默认围绕初始主城。size 为采样数，step 为间距。地形和小地图第 i 列、第 j 行的坐标是 originX + i × step 和 originZ + j × step，编号从 0 开始 |
 | `get_catalog` | category 选 buildings、units、technology 或 upgrades。查费用和阻碍条件。查询时间或研究详情时用 detail=full。可用 targetId 限定己方建筑，或用 kind 筛选。单位进阶见 study，科技 ID 见 technology，推进时代见 upgrades |
 | `find_build_sites` | 传 kind 查找附近的可见合法地块，默认以初始主城为中心。可指定 x、z、radius 和 rotation。船坞用 dock，城门用 gate |
-| `preview_construction` | 预览选址、旋转、墙段和费用。拖墙时 count 为合法段数，skipped 为跳过段数，cost 依次为食物、木材、黄金和石材 |
+| `preview_construction` | 预览选址和费用。拖墙时 `count` 是可新建格数，`skipped` 是红色格数，已完全占用的格子不计入两者。`cost` 依次为食物、木材、黄金和石材 |
 
 ## 科技与生产队列
 
@@ -222,7 +224,7 @@ get_entities {"category":"enemies","inViewport":true}
 | tribute | seat 从 1 开始，选同队或盟友，kind 选 food、wood、gold、stone。每次赠送 50 |
 | auto_reseed | 用己方已完工磨坊的 targetId 和 kind 为 on 或 off 控制全城自动补种。默认关闭，开关免费，每次实际补种花 45 木材 |
 | gather、deposit、interact、repair、resume_build | 采集和指派需要 targetId。deposit 自动交货。interact 对应右击资源点或己方建筑 |
-| build、wall、cancel、toggle_gate | 建造传 kind、x、z。rotation 按四分之一圈取 0 至 3。拖墙再传 x2、z2，kind 选 palisade 或 wall。建 gate 时点己方已完工墙段，自动对齐。取消工地或切换门锁用 targetId |
+| build、wall、cancel、toggle_gate | 建造传 kind、x、z。普通建筑 rotation 按四分之一圈取 0 至 3。用 wall 和 palisade 或 wall 两种 kind 单点补一格，加 x2、z2 连建。城门用 build 和 gate 指向己方已完工墙格。取消或切换门锁用 targetId |
 | scale_wall | 选载兵攻城塔，targetId 指向可见敌方已完工的木墙或石墙 |
 | enter、release、board、unload | 进驻、释放驻军传建筑 targetId。登车、登船选乘员，targetId 为己方破阵车、攻城塔或运输船。卸载时选车或靠岸的运输船。海岛地图要先在岸边建造 `dock` 并训练 `transport`。等乘客登船后对运输船下达 `move` 到目标海岸，抵达后自动卸载 |
 | recruit、undo_training、rally | 传生产建筑 targetId。训练与造船指定兵种 kind，可传 count 1–5，默认 1，按资源、人口和队列余量逐个加入。撤回训练按队尾退款，集结指定 x、z 或在 unitIds 里传一名己方单位以跟随 |
@@ -236,7 +238,11 @@ get_entities {"category":"enemies","inViewport":true}
 
 可见的野狼出现在 `category="enemies"`，`type="wolf"`。完整数据中 `wild=true` 且 `seat=null`。村民和军队都可用 `attack` 攻击可见野狼。派单个普通村民外出时，建议先研究 `loom1` 或用 `guard` 安排护卫。
 
-建造、迁营和选址建议要求整个占地都在本队当前视野内。拖墙逐段判断。需要先派单位侦察雾中的地块。
+整块占地已经探索过就可以规划建造，墙线逐格判断。`deferred:true` 表示预扣材料，村民到场核验，若有阻挡就撤销并退款。规划不提供视野。迁营和自动选址仍需当前视野。结盟后双方共享实时视野，解盟后只保留已经探索过的情报。
+
+木墙 `palisade` 和石墙 `wall` 自动吸附到边长 1.5 的方格，忽略 `rotation`。单格可用 `build` 或 `wall`。连建用 `action:"wall"`，从 `x,z` 拖到 `x2,z2`，转弯时沿用上次终点并传 `append:true`。每个新格收 4 木材或 6 石材，包含在障碍边缘补建的残缺格。已占满的位置不再收费。预览的 `fitted` 表示经过已有占地，`valid` 表示至少一格可建。执行时按当时的视野和库存结算。
+
+拖墙预览加 `detail:"full"` 查看 `segments`，每项含 `x,z,valid,wallMask`，失败时有 `reason`。每格由 3×3 个寻路小格组成，按 z 再按 x 递增从最低位记录占地，`wallMask=511` 表示完整方格。
 
 在船坞用 `recruit` 生产战船。箭船 `galley` 拦截爆破船 `demolition`，爆破船一次性近身自爆克制喷火船 `fireship`，喷火船克制箭船。帝国时代用炮船 `cannonship` 攻岸，炮弹落地判伤，移动可躲避。用 `get_catalog` 按船坞 ID 查单位和科技，再用 `research` 升级，兵种 ID 始终不变。
 

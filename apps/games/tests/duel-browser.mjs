@@ -25,7 +25,8 @@ try{
  await wait(600);console.log('order',await txt('#personStatus'));
  await page.mouse.click(...east);
  await wait(1000);await snap('fog');
- await page.waitForSelector('.healthBar.hostile',{timeout:19000});
+ // The approaching scout should reveal the enemy even with full HP bars hidden.
+ await page.waitForFunction(()=>Number(document.querySelector('#clock').textContent.split(':')[1])>=12,null,{timeout:19000});
  await wait(1600);await snap('warEast');
  await page.mouse.move(720,360);await wait(360);console.log('enemy',await txt('#cursorInfo'));
  await page.mouse.click(720,360,{button:'right'});

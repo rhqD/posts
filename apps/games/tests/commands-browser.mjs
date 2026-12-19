@@ -6,6 +6,7 @@ const {chromium}=createRequire(import.meta.url)(process.env.PLAYWRIGHT_PATH||'pl
 const file=buildSync({stdin:{contents:"export * from './src/settlement';export * from './src/duel';export {gridWidth,mapWidth} from './src/scale'",resolveDir:process.cwd()},platform:'node',bundle:true,format:'esm',write:false}).outputFiles[0];
 const {Settlement,Duel,gridWidth:N,mapWidth}=await import('data:text/javascript;base64,'+Buffer.from(file.contents).toString('base64'));
 const start=new Settlement(),match=new Duel(start),target=match.red.spawn('guard',-13,29);
+target.damage=1;
 mkdirSync('.test',{recursive:true});
 const browser=await chromium.launch({channel:'chrome',args:['--enable-gpu']});
 try{
@@ -26,19 +27,61 @@ try{
    return page.evaluate(key=>JSON.parse(localStorage.getItem(key)),k)
  };
  const url=new URL('../群雄之地.html',import.meta.url).href;
+ // Town center -> tech tree -> missing lumber camp must never select the economy.
+ for(const mode of ['town','explicit','busy']){
+   const explicit=mode==='explicit';
+   const p=await browser.newPage({viewport:{width:1440,height:900}});
+   if(mode==='busy'){
+     const t=new Settlement(),food=t.sites.find(s=>s.kind==='berry');
+     const crew=t.active.filter(u=>u.role==='worker');
+     assert.equal(t.orders(crew,food,food),crew.length);
+     await p.addInitScript(data=>localStorage.setItem('river-crown.town.2',data),t.save())
+   }
+   await p.goto(url);await p.waitForSelector('#splash',{state:'hidden'});
+   await p.keyboard.press('Space');
+   await p.keyboard.press(explicit?'v':'b');
+   await p.keyboard.press('y');
+   await p.click('[data-school=lumber]');
+   await p.click('[data-branch=lumber]');
+   for(const [x,z] of [[900,333],[512,314],[1100,451],[468,493],[989,568],[740,255],[1027,252],[404,259]]){
+     await p.mouse.move(x,z);await p.waitForTimeout(190);
+     const cursor=await p.textContent('#cursorInfo');
+     if(cursor.startsWith('伐木场 · ')){await p.mouse.click(x,z);break}
+   }
+   if(mode==='busy')assert.match(await p.innerText('#notice'),/没有空闲村民/);
+   await p.click('#settings');await p.click('#save');
+   const town=await p.evaluate(()=>JSON.parse(localStorage.getItem('river-crown.town.2')));
+   const site=town.sites.find(s=>s.kind==='lumber');
+   const villagers=town.units.filter(u=>u.role==='worker');
+   if(mode==='busy'){
+     assert(!site);
+     assert(villagers.every(u=>u.job==='collect'));
+     assert.equal(town.stock[1],240);
+     await p.close();continue
+   }
+   assert(site,'the lumber camp must be placed');
+   const builders=villagers.filter(u=>u.job==='build'&&u.target===site.id);
+   assert.equal(builders.length,explicit?villagers.length:1);
+   if(!explicit){
+     const distance=u=>Math.hypot(u.x-site.x,u.z-site.z);
+     assert(villagers.every(u=>u===builders[0]||u.job==='idle'&&distance(u)>=distance(builders[0])))
+   }
+   console.log('Lumber camp from tech tree, builders',builders.length,'of',villagers.length);
+   await p.close()
+ }
  await page.goto(url);await loaded();
  await page.click('[data-cmd=tab][data-i="2"]');
  await page.click('[data-kind=palisade]');
  await mouse.move(968,398);
  await page.waitForTimeout(280);
- assert.match(await page.innerText('#cursorInfo'),/木墙 · 7×3 格 · 8 木材/);
+ assert.match(await page.innerText('#cursorInfo'),/木墙 · 单击补墙，拖动连建 · 4 木材/);
  await key('r');await page.waitForTimeout(250);
- assert.match(await page.innerText('#cursorInfo'),/木墙 · 3×7 格 · 8 木材/);
+ assert.match(await page.innerText('#cursorInfo'),/木墙 · 单击补墙，拖动连建 · 4 木材/);
  await key('r');
  const drag=async()=>{
    await mouse.move(781,304);await mouse.down();await mouse.move(968,398,{steps:10});
    await page.waitForTimeout(240);
-   assert.match(await page.innerText('#cursorInfo'),/木墙 × 4 · 32 木材/);
+   assert.match(await page.innerText('#cursorInfo'),/木墙 × 7 · 28 木材/);
  };
  await drag();await shot('wall');
  await key('Escape');await mouse.up();
@@ -49,8 +92,10 @@ try{
  const data=await save();
  const walls=data.sites.filter(s=>s.kind==='palisade');
  console.log('built',walls.map(s=>[s.x,s.z]));
- assert.equal(walls.length,4);assert.equal(data.stock[1],208);
- assert.equal(data.units[0].orders.length,3);
+ assert.equal(walls.length,7);assert.equal(data.stock[1],212);
+ const builders=data.units.filter(u=>u.job==='build');
+ assert.equal(builders.length,1);
+ assert.equal(builders[0].orders.length,6);
  await key('b');await page.waitForTimeout(650);
  await mouse.click(540,520,{button:'right'});await mouse.move(1160,170);
  await shot('rally');
@@ -86,10 +131,13 @@ try{
  await page.click('[data-kind=palisade]');
  await mouse.move(781,304);await mouse.down();await mouse.move(968,398,{steps:10});
  await page.waitForTimeout(300);await shot('skip');
- assert.match(await page.innerText('#cursorInfo'),/木墙 × 3 · 24 木材 · 跳过 1 段/);
+ assert.match(await page.innerText('#cursorInfo'),/木墙 × 6 · 24 木材 · 贴合林缘/);
  await mouse.up();
  const partial=await save();
- assert.deepEqual(partial.sites.filter(s=>s.kind==='palisade'&&s.z===17).map(s=>s.x),[-26,-20,-17]);
+ const joined=partial.sites.filter(s=>s.kind==='palisade'&&s.z===16.5);
+ assert.equal(joined.length,6);
+ assert(joined.every(s=>s.w===s.d&&s.rotation===0&&s.wallMask));
+ assert(!joined.some(s=>s.x===-24));
  assert.equal(partial.stock[1],216);
  await mouse.click(510,419);
  assert.equal(await page.locator('[data-cmd=convertGate]').count(),0);
@@ -129,11 +177,11 @@ try{
  await page.click('[data-cmd=tab][data-i="2"]');await page.click('[data-kind=palisade]');
  await mouse.move(427,453);await mouse.down();await mouse.move(635,550,{steps:10});
  await shot('woodline');
- assert.match(await page.innerText('#cursorInfo'),/木墙 × 3 · 24 木材 · 贴合林缘/);
+ assert.match(await page.innerText('#cursorInfo'),/木墙 × 6 · 24 木材 · 贴合林缘/);
  await mouse.up();
  const plans=await save(),sections=plans.sites.filter(s=>s.kind==='palisade');
- assert.equal(plans.stock[1],216);assert.equal(sections.length,3);
- assert(sections.every(s=>s.span===2.5&&s.progress===0));
+ assert.equal(plans.stock[1],216);assert.equal(sections.length,6);
+ assert(sections.every(s=>s.w===s.d&&s.wallMask&&s.progress===0));
  const crossing=(sim,enemy)=>sim.paths.path({x:-23,z:35,enemy},{x:-23,z:29});
  assert(crossing(new Settlement(JSON.stringify(plans)),false));
  await key('t');await key('Space');

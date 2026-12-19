@@ -109,6 +109,15 @@ def valid(c):
     return True
 
 
+class SeatExpired(ValueError):
+    def __init__(self, started):
+        super().__init__("重连凭证已过期")
+        self.started = started
+
+    def packet(self):
+        return dict(type="error", code="SEAT_EXPIRED", started=self.started, text=str(self))
+
+
 class RulesetMismatch(ValueError):
     """No seat has been allocated. Clients may retry once with this exact ruleset."""
     def __init__(self, version):
@@ -197,6 +206,7 @@ class Seat(Peer):
         self.disconnected = False
         self.resigned_at = None
         self.loaded = False
+        self.can_rebuild = False
         self.pending = []
 
     @property
@@ -309,6 +319,10 @@ class Room:
         self.log = []
         self.log_turns = array('I')
         self.hashes = {}
+        self.rebuilt_at = self.aborted_at = 0
+        self.rebuild_until = 0
+        self.rebuild_wait = set()
+        self.rebuild_checks = {}
         self.checkpoints = deque(maxlen=2)
         self.upload = None
         self.fail = ""
@@ -369,6 +383,11 @@ class Room:
             info["round"] = self.round
             if self.started:
                 info["seed"] = self.seed
+                if not observer and self.rebuilt_at:
+                    info["epoch"] = self.rebuilt_at
+                    info["rebuilding"] = bool(self.rebuild_until)
+            elif self.aborted_at:
+                info["abortedAt"] = self.aborted_at
         if not observer and self.seats[0] is peer:
             info["watchCode"] = self.watch_code
         return info
@@ -436,16 +455,45 @@ class Room:
         # Return network slots on the result screen, even if the tab stays open.
         self.cast(dict(type="retired", text=reason))
 
-    def update(self):
+    def update(self, reset=False):
         self.changed = monotonic()
-        for p in self.seats:
-            if not p.bot:
-                p.ready = False
+        if reset:
+            for p in self.seats:
+                p.ready = p.bot
         self.announce()
 
     def stop(self, error):
         self.fail = error
         self.cast(dict(type="error", text=error))
+
+    def abort_round(self, at):
+        # A failed verification is never a victory. Keep invitations and teams.
+        self.reset_game()
+        self.aborted_at = at
+        self.announce()
+
+    def divergence(self, at):
+        print(f"desync version={self.version} map={self.map} round={self.round} "
+              f"turn={at} head={self.turn} checks={self.hashes[at]}", flush=True)
+        if not self.series:
+            self.stop(f"第 {at*2} 步出现不同结果，对局已停止。请所有人刷新后重新建房")
+            return
+        live = {i for i, s in enumerate(self.seats) if s.ws and not s.bot}
+        if self.rebuilt_at or any(not self.seats[i].can_rebuild for i in live):
+            self.abort_round(at)
+            return
+        # Freeze the log. All clients replay the same seed and inputs once,
+        # independently of any peer-supplied snapshot or majority vote.
+        self.rebuilt_at = self.turn
+        self.rebuild_until = monotonic() + GRACE
+        self.rebuild_wait = live
+        self.completed.clear()
+        self.checkpoints.clear()
+        self.upload = None
+        self.hashes.clear()
+        for s in self.seats:
+            s.loaded = False
+        self.announce(players_only=True)
 
     def join(self, hello):
         if self.fail:
@@ -469,9 +517,9 @@ class Room:
                     if p.ws:
                         asyncio.create_task(p.ws.close(4001, "replaced"))
                     return p
-            raise ValueError("重连凭证已过期")
+            raise SeatExpired(self.started)
         if self.started:
-            raise ValueError("对局已开始，须从原标签页重连")
+            raise ValueError("对局已开始，请用原浏览器重回房间")
         if len(self.seats) >= MAX_SEATS:
             raise Busy("roomPlayers", "房间已满")
         name = label(hello.get("name"), 12) or "领主"
@@ -531,6 +579,21 @@ class Room:
                     seat.post(packet)
             return
         if self.started:
+            if self.rebuild_until:
+                value = msg.get("hash")
+                if (typ == "loaded" and msg.get("epoch") == self.turn and isinstance(value, str)
+                        and re.fullmatch("[0-9a-f]{1,8}", value)):
+                    self.rebuild_checks[i] = value
+                    if len(set(self.rebuild_checks.values())) > 1:
+                        self.abort_round(self.turn)
+                        return
+                    p.loaded = True
+                    if msg.get("ended") is True:
+                        self.completed.add(i)
+                    if self.rebuild_wait <= self.rebuild_checks.keys():
+                        self.rebuild_until = 0
+                        self.announce(players_only=True)
+                return
             if typ == "loaded":
                 p.loaded = True
             elif typ == "cmd" and p.loaded and not p.resigned:
@@ -549,12 +612,12 @@ class Room:
                 self.completed.add(i)
             elif typ == "check":
                 t, value = msg.get("at"), msg.get("hash")
-                if (type(t) is int and 0 < t <= self.turn and t % 50 == 0
+                if (type(t) is int and self.rebuilt_at < t <= self.turn and t % 50 == 0
                         and isinstance(value, str) and re.fullmatch("[0-9a-f]{1,8}", value)):
                     checks = self.hashes.setdefault(t, {})
                     checks.setdefault(i, value)
                     if len(set(checks.values())) > 1:
-                        self.stop(f"第 {t*2} 步出现不同结果，对局已停止。请所有人刷新后重新建房")
+                        self.divergence(t)
             return
         if typ == "civilization":
             n, choice = msg.get("seat", i), msg.get("civilization")
@@ -563,6 +626,16 @@ class Room:
             target = self.seats[n]
             if (n == i or (i == 0 and target.bot)) and target.civilization != choice:
                 target.civilization = choice
+                target.ready = target.bot
+                self.update()
+            return
+        if typ == "team":
+            n, team = msg.get("seat", i), msg.get("team")
+            if (type(n) is int and 0 <= n < len(self.seats) and (i == 0 or i == n)
+                    and type(team) is int and 1 <= team <= 8 and self.seats[n].team != team):
+                target = self.seats[n]
+                target.team = team
+                target.ready = target.bot
                 self.update()
             return
         if typ == "ready":
@@ -573,20 +646,17 @@ class Room:
             return
         if typ == "bot" and len(self.seats) < MAX_SEATS:
             self.seats.append(Seat("电脑 " + str(len(self.seats)+1), self.next_team(), True))
-        elif typ == "map" and msg.get("map") in MAPS:
+        elif typ == "map" and msg.get("map") in MAPS and msg["map"] != self.map:
             self.map = msg["map"]
-        elif typ in ("team", "remove"):
+            self.update(reset=True)
+            return
+        elif typ == "remove":
             n = msg.get("seat")
-            if type(n) is not int or not 0 <= n < len(self.seats):
+            if type(n) is not int or not 0 < n < len(self.seats):
                 return
-            if typ == "team" and type(msg.get("team")) is int and 1 <= msg["team"] <= 8:
-                self.seats[n].team = msg["team"]
-            elif typ == "remove" and n > 0:
-                seat = self.seats.pop(n)
-                if seat.ws:
-                    asyncio.create_task(seat.ws.close(4003, "removed"))
-            else:
-                return
+            seat = self.seats.pop(n)
+            if seat.ws:
+                asyncio.create_task(seat.ws.close(4003, "removed"))
         elif typ == "start":
             if len(set(s.team for s in self.seats)) < 2:
                 p.post(dict(type="hint", text="请安排至少两个队伍"))
@@ -606,6 +676,7 @@ class Room:
                 while seed == self.seed:
                     seed = secrets.randbits(32)
                 self.seed = seed
+            self.aborted_at = 0
             self.started = True
             self.first = monotonic()
             self.announce()
@@ -653,6 +724,10 @@ class Room:
                 self.update()
             if now-self.changed > 1800:
                 self.stop("房间等待超时")
+            return
+        if self.rebuild_until:
+            if now >= self.rebuild_until:
+                self.abort_round(self.turn)
             return
         if not live:
             return
@@ -755,11 +830,13 @@ async def client(ws):
         seat.ws = ws
         if not observer:
             seat.disconnected = False
+            seat.can_rebuild = hello.get("rebuild") == 1
         seat.cp = hello.get("cp") == 1 and room.version == hello["version"]
         seat.outbox = asyncio.Queue(160)
         through = room.through(seat)
         start = hello.get("after", 0)
-        if room.series and hello.get("round") != room.round:
+        if room.series and (hello.get("round") != room.round or
+                            (not observer and hello.get("epoch", 0) != room.rebuilt_at)):
             start = 0
         if type(start) is not int or not 0 <= start <= through:
             start = 0
@@ -826,7 +903,7 @@ async def client(ws):
     except ValueError as reason:
         if not seat:
             try:
-                if isinstance(reason, (Busy, RulesetMismatch)):
+                if isinstance(reason, (Busy, RulesetMismatch, SeatExpired)):
                     await ws.send(pack(reason.packet()))
                 else:
                     await ws.send(pack(dict(type="error", text=str(reason) if type(reason) is ValueError else "无效请求")))

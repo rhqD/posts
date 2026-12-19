@@ -271,11 +271,12 @@ for(const kind of ['tree','gold','rock']){
  town.sites=town.sites.slice(0,1);
  const s=town.add(kind,-23.19,34.2,.7,.7);
  town.paths.reset(town.sites);
- assert.match(town.placement('palisade',-20.5,34,0).reason,/重叠/);
- for(const [x,open] of [[-20,false],[-19.5,true]]){
+ assert.match(town.placement('palisade',-22.5,34.5,0).reason,/重叠/);
+ for(const [x,open] of [[-21,false],[-19.5,true]]){
    const p=town.placement('palisade',x,34,0);
    assert.equal(p.reason,'');
-   const b=town.add('palisade',x,34,p.w,p.d,true);
+   const b=town.add('palisade',p.x,p.z,p.w,p.d,true);
+   b.wallMask=p.wallMask;
    town.paths.buildings(town.sites);
    for(const enemy of [false,true]){
      const route=town.paths.path({x:-21.5,z:32,enemy},{x:-21.5,z:36});
@@ -292,12 +293,13 @@ for(const kind of ['tree','gold','rock']){
 }
 console.log('Shared construction cells, resource edges, rotation, save, abutment and one-cell lanes OK');
 
-// These original strokes clip the edge cells of real trees, even though
-// the trunks themselves are clear. The unobstructed panels must survive.
+// Endpoints stop at the requested cell. A grazing tree in the middle
+// splits the line into two fitted runs, leaving no invalid paid segments.
 {
  const sim=new Settlement();sim.age=2;
- assert.deepEqual(sim.wallPlan('wall',{x:-28,z:26},{x:-22,z:32},0).valid,[false,true,true,true]);
- assert.deepEqual(sim.wallPlan('palisade',{x:-29,z:14},{x:-20,z:18},0).valid,[true,false,false,true])
+ assert.deepEqual(sim.wallPlan('wall',{x:-28,z:26},{x:-22,z:32},0).valid,Array(5).fill(true));
+ const clipped=sim.wallPlan('palisade',{x:-29,z:14},{x:-20,z:18},0);
+ assert(clipped.woods);assert.deepEqual(clipped.valid,Array(7).fill(true))
 }
 
 // One drag must behave like one construction order even after saving mid-stroke.
@@ -310,11 +312,12 @@ for(const [kind,a,b] of [
  const sim=new Settlement();sim.age=2;
  const before=sim.stock.slice(),rev=sim.paths.rev;
  const plan=sim.wallPlan(kind,a,b,0);
- assert.equal(plan.reason,'');assert.equal(plan.sites.length,4);
+ const count=1+Math.max(...['x','z'].map(k=>Math.abs(Math.round(b[k]/1.5)-Math.round(a[k]/1.5))));
+ assert.equal(plan.reason,'');assert.equal(plan.sites.length,count);
  const built=sim.buildWall(kind,a,b,0,farmers(sim));
- assert.equal(built.length,4);
+ assert.equal(built.length,count);
  assert.equal(sim.paths.rev,rev);
- assert.deepEqual(sim.stock,before.map((n,i)=>n-4*catalogue[kind].cost[i]));
+ assert.deepEqual(sim.stock,before.map((n,i)=>n-count*catalogue[kind].cost[i]));
  for(const u of farmers(sim)){
    assert.equal(u.target,built[0].id);
    assert.deepEqual(u.orders.map(o=>o.site),built.slice(1).map(s=>s.id))
@@ -323,25 +326,26 @@ for(const [kind,a,b] of [
  const loaded=new Settlement(sim.save());
  until(loaded,()=>built.every(s=>loaded.site(s.id).progress===1),65);
  for(const site of built)assert.equal(loaded.site(site.id).rotation,site.rotation);
- for(let i=1;i<built.length;i++)assert(Math.abs(dist(built[i-1],built[i])-3)<1e-6)
+ for(const s of built)assert(s.w===s.d&&s.w===1.5&&s.rotation===0);
+ for(let i=1;i<built.length;i++)assert.equal(Math.max(Math.abs(built[i-1].x-built[i].x),Math.abs(built[i-1].z-built[i].z)),1.5)
 }
 {
  const sim=new Settlement(),a={x:-26,z:17},b={x:-17,z:17};
  const team=farmers(sim);
  assert.equal(sim.wallPlan('wall',a,b,0).sites.length,0);
- assert.equal(sim.wallPlan('palisade',a,b,0,p=>p.x<-21).sites.length,2);
- sim.stock[1]=17;
+ assert.equal(sim.wallPlan('palisade',a,b,0,p=>p.x<-21).sites.length,3);
+ sim.stock[1]=9;
  const limited=sim.wallPlan('palisade',a,b,0);
  assert.match(limited.reason,/木材不足/);
  assert.equal(limited.sites.length,2);
  const built=sim.buildWall('palisade',a,b,0,team);
  assert.equal(sim.stock[1],1);assert.equal(built.length,2);
- sim.cancel(built[0]);assert.equal(sim.stock[1],9);
+ sim.cancel(built[0]);assert.equal(sim.stock[1],5);
  until(sim,()=>built[1].progress===1);
  sim.stock[1]=100;
  const blocked=sim.wallPlan('palisade',a,b,0);
- assert.match(blocked.reason,/重叠/);assert.deepEqual(blocked.valid,[true,false,true,true]);
- assert.deepEqual(blocked.sites.map(s=>s.x),[-26,-20,-17]);
+ assert.equal(blocked.reason,'');assert(blocked.fitted);assert.deepEqual(blocked.valid,Array(6).fill(true));
+ assert(blocked.sites[0].x<built[1].x&&blocked.sites[1].x>built[1].x);
  assert.equal(sim.buildWall('palisade',a,b,0,[sim.units[3]]),undefined);
  assert.equal(sim.stock[1],100)
 }
@@ -350,7 +354,7 @@ for(const [kind,a,b] of [
  const crew=farmers(sim),first=sim.build('palisade',-17,17,0,crew);
  const chain=sim.buildWall('palisade',a,b,0,crew,true);
  assert.equal(crew[0].target,first.id);
- assert.equal(crew[0].orders.length,3);
+ assert.equal(crew[0].orders.length,5);
  until(sim,()=>chain.every(s=>s.progress===1));
  const snapshot=JSON.parse(sim.save());delete snapshot.mineStock;
  for(const k of ['gold','rock']){
@@ -383,15 +387,15 @@ console.log('Continuous walls, clipped costs, queued construction, old mineral d
  const team=farmers(sim),worker=team[0];
  const path=(x,enemy=false)=>sim.paths.path({x,z:15,enemy},{x,z:19});
  const before=path(-26),stock=sim.stock[1];
- assert.deepEqual(sim.wallPlan('palisade',a,b,0).valid,[true,false,true,true]);
+ assert.deepEqual(sim.wallPlan('palisade',a,b,0).valid,Array(6).fill(true));
  const batch=sim.buildWall('palisade',a,b,0,[worker]);
- assert.deepEqual(batch.map(s=>s.x),[-26,-20,-17]);
+ assert(batch[1].x<trunk.x&&batch[2].x>trunk.x&&batch[3].x>batch[2].x);
  assert.equal(sim.stock[1],stock-24);
  assert.deepEqual(path(-26),before);assert.deepEqual(path(-26,true),before);
  const other=team[1];other.x=-26;other.z=17;
  until(sim,()=>batch[0].progress>0);
  assert(batch[0].progress<1);assert.equal(batch[1].progress,0);
- assert(dist(other,a)>=1);
+ assert(!covers(footprint(batch[0]),tile(other.x),tile(other.z)));
  assert.notDeepEqual(path(-26),before);assert.equal(path(-20).length,8);
  until(sim,()=>batch.every(s=>s.progress===1));
  for(const enemy of [true,false]){
@@ -479,7 +483,7 @@ console.log('Independent worker-built gates, cancellation, construction, legacy 
  const across=(t,enemy=false)=>t.paths.path({x:-25,z:20,enemy},{x:-30,z:16});
  assert(across(town)&&across(town,true));
  const line=town.buildWall('palisade',a,b,0,farmers(town));
- assert.equal(line.length,3);assert(across(town));
+ assert.equal(line.length,5);assert(across(town));
  until(town,()=>line.every(s=>s.progress===1));
  for(const t of [town,new Settlement(town.save())]){
    assert.equal(across(t),null);assert.equal(across(t,true),null);
@@ -508,7 +512,7 @@ function clearing(width,degrees=0){
  const parts=t.buildWall('palisade',a,b,0,t.units);
  until(t,()=>parts.every(s=>s.progress===1));
  const wall=parts[1],gate=t.build('gate',wall.x,wall.z,0,t.units);
- assert(gate&&gate.span===wall.span&&gate.rotation===wall.rotation);
+ assert(gate&&gate.wallMask===wall.wallMask&&wall.rotation===0);
  assert.deepEqual(footprint(gate),footprint(wall));
  assert(!open(t)&&!open(t,true));
  until(t,()=>gate.progress===1);
@@ -543,10 +547,10 @@ for(const angle of [0,17,45,71,90,123,180,233,269,317]){
  t.paths.reset(t.sites);
  const legacy=new Settlement(t.save());assert(open(legacy));
  const stock=legacy.stock[1],patch=legacy.buildWall('palisade',b,a,0,farmers(legacy));
- assert.equal(patch.length,1);assert.equal(patch[0].span,1);
- assert.equal(legacy.stock[1],stock-8);
+ assert.equal(patch.length,1);assert(patch[0].wallMask<511);
+ assert.equal(legacy.stock[1],stock-4);
  const copy=new Settlement(legacy.save()),wall=copy.site(patch[0].id);
- assert.equal(wall.span,1);assert(open(copy));
+ assert.equal(wall.wallMask,patch[0].wallMask);assert(open(copy));
  until(copy,()=>wall.progress===1);
  const restored=new Settlement(copy.save());
  assert.equal(open(restored),null);assert.equal(open(restored,true),null);
@@ -558,7 +562,7 @@ for(const angle of [0,17,45,71,90,123,180,233,269,317]){
 {
  const {t,a,b,open}=clearing(3);
  const plan=t.wallPlan('palisade',a,b,0);assert.equal(plan.sites.length,1);
- assert.equal(plan.sites[0].span,.5);
+ assert(plan.sites[0].wallMask<511);
  const stock=t.stock[1];
  const first=t.buildWall('palisade',a,b,0,t.units)[0];
  t.cancel(first);assert.equal(t.stock[1],stock);assert(open(t));
@@ -568,16 +572,16 @@ for(const angle of [0,17,45,71,90,123,180,233,269,317]){
 }
 {
  const {t,a,b,open}=clearing(11);
- t.stock[1]=16;
+ t.stock[1]=8;
  const plan=t.wallPlan('palisade',a,b,0);
  assert.equal(plan.sites.length,2);assert.match(plan.reason,/木材不足/);
  const built=t.buildWall('palisade',a,b,0,t.units);
  until(t,()=>built.every(s=>s.progress===1));
  assert(open(t)&&open(t,true),'unpaid sections must stay open');
- t.stock[1]=8;
+ t.stock[1]=100;
  const last=t.buildWall('palisade',a,b,0,t.units);
- assert.equal(last.length,1);
- until(t,()=>last[0].progress===1);assert.equal(open(t),null)
+ assert.equal(last.length,plan.points.length-built.length);
+ until(t,()=>last.every(s=>s.progress===1));assert.equal(open(t),null)
 }
 console.log('Forest-to-forest drags, one-cell plugs, budgets, repair, reopening and reload OK');
 
@@ -721,6 +725,22 @@ for(const kind of ['house','field']){
 }
 console.log('Footprint evacuation, field work, saved orders and capped training batches OK');
 
+// A large manual crew must not all cascade onto the next staffed foundation.
+{
+ const t=new Settlement();
+ for(let i=0;i<5;i++)t.spawn('worker',-25+i,20);
+ const [leader,...crew]=farmers(t);
+ const first=t.build('palisade',-26,17,0,crew);
+ const second=t.build('palisade',-23,17,0,[leader]);
+ assert(first&&second&&crew.length>=5);
+ assert(crew.every(u=>u.target===first.id));
+ until(t,()=>first.progress>0);
+ first.progress=.999;
+ until(t,()=>first.progress===1);
+ assert.equal(farmers(t).filter(u=>u.target===second.id).length,2);
+ assert(t.orders(crew,second,second));
+ assert(crew.every(u=>u.target===second.id))
+}
 // Use paid foundations and a separate crew. Completion can join a staffed
 // site, including after reload, without ever picking up a manually stopped unit.
 {
@@ -743,7 +763,7 @@ console.log('Footprint evacuation, field work, saved orders and capped training 
  until(loaded,()=>loaded.site(last.id).progress===1);
  until(loaded,()=>dist(foreman,away)<.55);
  assert.equal(stopped.job,'idle');
- assert.equal(loaded.stock[1],240-24)
+ assert.equal(loaded.stock[1],240-12)
 }
 {
  const t=new Settlement(),[u]=farmers(t);

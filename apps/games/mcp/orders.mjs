@@ -21,7 +21,7 @@ export const actions={
   tribute:'seat 选同队或盟友席位，kind 选 food、wood、gold、stone，赠送 50',
   trade:'集市 targetId，每笔 100，kind 选 food、wood、stone，buy 指买入。查 get_tactical 的 market',
   build:'选工人 + kind + x,z，可给 rotation。建 gate 时点己方完工墙段',
-  wall:'选工人 + kind 选 palisade 或 wall，从 x,z 拖到 x2,z2，跳过不合法地块',
+  wall:'选工人 + kind 为 palisade 或 wall。x,z 补一格，加 x2,z2 连建，自动接合，跳过无效段',
   relocate:'迁营。targetId 选己方可迁营地，x,z 选新址，按势力规则扣费并拆除旧营',
   auto_reseed:'targetId 指定磨坊，kind 选 on 或 off，每次补种消耗 45 木材',
   cancel:'targetId，撤销未完工建筑或墙段',toggle_gate:'targetId，切换城门锁死或允许友方',
@@ -43,23 +43,25 @@ export function commandPort({rules:r,match,side,point,visible,owned,groupIds}){
   const port=new r.RemoteOrders(match,c=>{pending=c;return true})
   function preview({kind,x,z,x2,z2,rotation=0,fromId}){
     requireThat(Object.hasOwn(r.catalogue,kind),'请指定建筑种类')
-    const p=r.snap(point(x,z))
+    const p=r.isWall(kind)?r.wallSnap(point(x,z)):r.snap(point(x,z))
     const from=fromId===undefined?undefined:owned(fromId)
     if(from)requireThat(side.camp(from)&&from.kind===kind,'请选择同类且可迁移的营地')
     const cost=from?side.campCost:r.catalogue[kind].cost
     if(x2!==undefined||z2!==undefined){
       requireThat(r.isWall(kind),'只有木墙和石墙能拖线')
-      const q=r.snap(point(x2,z2))
-      const line=side.wallPlan(kind,p,q,rotation,visible)
-      return {kind,start:p,end:q,rotation,valid:!!line.sites.length,reason:line.reason||undefined,
+      const q=r.wallSnap(point(x2,z2))
+      const line=side.wallPlan(kind,p,q,0,visible)
+      const deferred=new Set(line.sites.filter(s=>s.deferred).map(s=>s.x+','+s.z))
+      return {kind,start:p,end:q,deferred:!!deferred.size||undefined,rotation:line.rot,fitted:line.fitted,valid:!!line.sites.length,reason:line.reason||undefined,
         count:line.sites.length,skipped:line.points.length-line.sites.length,
-        cost:line.cost,segments:line.points.map((t,i)=>({x:t.x,z:t.z,valid:line.valid[i]}))}
+        width:r.catalogue[kind].w,depth:r.catalogue[kind].d,cost:line.cost,
+        segments:line.points.map((t,i)=>({x:t.x,z:t.z,wallMask:t.wallMask,deferred:deferred.has(t.x+','+t.z)||undefined,valid:line.valid[i],reason:line.errors[i]||undefined}))}
     }
-    requireThat(visible(p),'请指定己方视野内的地块')
+    requireThat(visible(p)||!from&&side.explored(p),'请指定己方视野内的地块')
     const plan=side.placement(kind,p.x,p.z,rotation,from)
-    requireThat(visible(plan),'请指定己方视野内的地块')
-    return {kind,valid:!plan.reason,reason:plan.reason||undefined,cost,x:plan.x,z:plan.z,
-      width:plan.w,depth:plan.d,rotation:plan.rotation,wallId:plan.wall?.id}
+    requireThat(visible(plan)||!from&&side.explored(plan),'请指定己方视野内的地块')
+    return {kind,deferred:plan.deferred||undefined,valid:!plan.reason,reason:plan.reason||undefined,cost,x:plan.x,z:plan.z,
+      width:plan.w,depth:plan.d,rotation:plan.rotation,wallMask:plan.wallMask,wallId:plan.wall?.id}
   }
 
   // Check only visible grid centres. Advise using the same placement rules as
@@ -197,10 +199,8 @@ export function commandPort({rules:r,match,side,point,visible,owned,groupIds}){
         requireThat(workers.length,'请选择能够建造的单位')
         const plan=preview(o)
         requireThat(plan.valid,plan.reason||'此处不可建造')
-        if(action==='wall'){
-          requireThat(plan.end,'请指定墙线终点 x2,z2')
-          return port.buildWall(kind,plan.start,plan.end,plan.rotation,workers,append)
-        }
+        if(action==='wall'&&plan.end)return port.buildWall(kind,plan.start,plan.end,0,workers,append)
+        if(action==='wall')requireThat(r.isWall(kind),'只有木墙和石墙能拖线')
         requireThat(!plan.end,'拖线请用 wall')
         return port.build(kind,plan.x,plan.z,plan.rotation,workers,append)
       }

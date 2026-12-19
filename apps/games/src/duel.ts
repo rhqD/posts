@@ -125,6 +125,7 @@ export class Duel{
  private indexed=0
  private previous:number[]=[]
  observed(s:Site,map=this.sight,survey=this.survey){
+   if(s.deferred&&this.blue.owns(s))return s
    const light=map[cell(s.x,s.z)]
    if(light===2)return s
    if(!light||s.building)return undefined
@@ -181,6 +182,7 @@ export class Duel{
    this.reveal()
    blue.observe=s=>this.observed(s)
    blue.canSee=p=>this.visible(p)
+   blue.explored=p=>this.known(p)
  }
  snapshot(){
    const {age,stock,delivered,nextId,research,promotions}=this.red;
@@ -197,14 +199,16 @@ export class Duel{
  }
  visible(p:Point){return this.sight[cell(p.x,p.z)]===2}
  known(p:Point){return !!this.sight[cell(p.x,p.z)]}
- protected reveal(sides=[this.blue],map=this.sight,lit=this.lit,survey=this.survey){
+ protected reveal(sides=[this.blue],map=this.sight,lit=this.lit,survey=this.survey,shared?:number[]){
    this.previous.length=0
    for(const i of lit){map[i]=1;this.previous.push(i)}
    lit.length=0;
-   for(const side of sides)for(const p of [...side.active,...side.buildings]){
+   if(shared){
+     for(const i of shared){map[i]=2;lit.push(i)}
+   }else for(const side of sides)for(const p of [...side.active,...side.buildings]){
      if('kind'in p&&planned(p))continue;
      const extra='kind'in p&&p.progress===1&&(p.kind==='watch'||p.kind==='castle')&&side.learned.has('watch1')?3:0;
-     const r=extra+('kind'in p?grade(side.learned,'sight')*3:0)+('kind'in p?p.kind==='hall'?17:p.kind==='watch'&&p.progress===1?13+2*p.level:p.kind==='castle'?14:8:p.role==='trebuchet'?20:p.role==='cannonship'?15:p.role==='scout'?15:p.role==='tower'?17:p.role==='colossus'?8:9);
+     const r=extra+('kind'in p?grade(side.learned,'sight')*3:0)+('kind'in p?p.kind==='hall'?17:p.kind==='watch'&&p.progress===1?16+2*p.level:p.kind==='castle'?14:8:p.role==='trebuchet'?20:p.role==='cannonship'?15:p.role==='scout'?15:p.role==='tower'?17:p.role==='colossus'?8:9);
      for(let z=Math.max(-span/2,Math.floor(p.z-r));z<=Math.min(span/2-1,p.z+r);z++)
       for(let x=Math.max(-span/2,Math.floor(p.x-r));x<=Math.min(span/2-1,p.x+r);x++)
        if((x+.5-p.x)**2+(z+.5-p.z)**2<=r*r){

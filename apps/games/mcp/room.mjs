@@ -51,9 +51,9 @@ export class Room{
   #checkpointRequest
   constructor(onReset=()=>{}){this.onReset=onReset}
   #adopt(state,me){
-    if(this.#game&&(!state.started||state.round!==this.#state.round)){
+    if(this.#game&&(!state.started||state.round!==this.#state.round||state.epoch!==this.#state.epoch)){
       const m=this.#game.match
-      this.#lastResult=m.winner?{round:this.#state.round,winningTeam:m.winningTeam||null,...(m.winner==='draw'?{draw:true}:{}),seconds:m.frame/20,
+      this.#lastResult=m.winner&&!state.abortedAt&&!state.rebuilding?{round:this.#state.round,winningTeam:m.winningTeam||null,...(m.winner==='draw'?{draw:true}:{}),seconds:m.frame/20,
         players:m.players.map((p,i)=>({seat:i+1,age:p.age,kills:p.events.kills,lost:p.events.lost,razed:p.events.razed,delivered:p.delivered.reduce((a,b)=>a+b,0)}))}:undefined
       this.#game=undefined
       this.#beforeCP=this.#checkpointRequest=undefined
@@ -137,7 +137,7 @@ export class Room{
     if(this.watching&&msg.type!=='watch')throw Error('观战模式只读')
     if(this.#socket?.readyState!==WebSocket.OPEN)throw Error('游戏服未连接')
     const hello=msg.type==='watch'||msg.type==='join'
-    this.#socket.send(JSON.stringify({...msg,round:this.#state?.round,...(hello&&{series:true,chatAfter:this.#messageId,cp:1,beforeCP:this.#beforeCP})}))
+    this.#socket.send(JSON.stringify({...msg,round:this.#state?.round,...(hello&&{series:true,rebuild:1,epoch:this.#state?.epoch,chatAfter:this.#messageId,cp:1,beforeCP:this.#beforeCP})}))
   }
   #receive(m){
     if(globalThis.__rcEnglish&&m.text&&['hint','error','retired'].includes(m.type))
@@ -186,6 +186,13 @@ export class Room{
       return
     }
     if(m.type==='replay'){this.#log.push(...m.rows);return}
+    if(m.type==='room'&&m.rebuilding&&this.#state.epoch!==m.epoch){
+      // Keep the seat. A fresh welcome streams the entire command log,
+      // and #adopt discards the unverified world before replay.
+      this.#online=false
+      this.#socket.close()
+      return
+    }
     if(m.type==='room')this.#adopt(m,m.you)
     else if(m.type!=='caught')return
     const loading=this.#state.started&&!this.#game
@@ -203,7 +210,11 @@ export class Room{
       this.#online=true
       this.#retryUntil=0
     }
-    if(!this.watching&&(loading||this.#game&&m.type==='caught'))this.#send({type:this.#game.match.winner?'ended':'loaded'})
+    if(!this.watching&&(loading||this.#game&&m.type==='caught')){
+      const {match}=this.#game
+      this.#send(this.#state.rebuilding?{type:'loaded',epoch:this.#state.epoch,hash:match.checksum(),ended:!!match.winner}:
+        {type:match.winner?'ended':'loaded'})
+    }
     this.#events.emit('update')
   }
   #advance(turn,actions,replay=false){
@@ -268,7 +279,7 @@ export class Room{
   }
   #check(){
     if(this.#error)throw Error(this.#error)
-    if(!this.#online)throw Error('正在重连，请稍后再试')
+    if(!this.#online||this.#state.rebuilding)throw Error('正在重连，请稍后再试')
   }
   #lobby(host=false){
     this.#check()
@@ -289,7 +300,8 @@ export class Room{
       watching:this.watching,watchers:s.watchers??0,round:s.round,
       ...(!s.started&&this.#lastResult?{lastResult:this.#lastResult}:{}),
       ...(this.watching?{watchedSeat:this.#game?.watchedSeat}:s.watchCode?{watchCode:s.watchCode,watchInvite:watchLink(s.watchCode)}:{}),
-      phase:this.closed?'disconnected':!this.#online?'reconnecting':this.#game?.match.winner?'finished':s.started?'playing':'lobby',
+      phase:this.closed?'disconnected':!this.#online||s.rebuilding?'reconnecting':this.#game?.match.winner?'finished':s.started?'playing':'lobby',
+      ...(s.abortedAt?{abortedAt:s.abortedAt}:{}),
       ...(this.closed?{error:this.#error}:{}),
       ...(s.started?{seconds:this.#game?.match.frame/20,winningTeam:winner||null,...(this.#game?.match.winner==='draw'?{draw:true}:{})}:
         this.watching?{}:{invite:origin+'/play.html?map='+s.map+'#online='+this.code,canStart:this.#online&&this.#me===0&&this.#ready(1)}),
@@ -339,8 +351,9 @@ export class Room{
       await this.#request({type:'civilization',seat:id,civilization},()=>this.#state.seats[id]?.civilization===civilization)
   }
   async team(seat,team){
-    this.#lobby(true)
-    const id=seat-1
+    this.#lobby(false)
+    const id=seat===undefined?this.#me:seat-1
+    if(this.#me!==0&&id!==this.#me)throw Error('只有房主可以调整其他玩家的队伍')
     if(!this.#state.seats[id])throw Error('指定席位不存在')
     if(this.#state.seats[id].team!==team)
       await this.#request({type:'team',seat:id,team},()=>this.#state.seats[id]?.team===team)

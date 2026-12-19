@@ -1,5 +1,6 @@
 import type {Settlement,Person,Site,Point} from './settlement'
 import {wallAxes,isWall,panelSize} from './walls'
+import {wallDirection} from './wall-fit'
 import {gx,gz,index,footprint,covers,tile} from './plots'
 import {gridWidth as width} from './scale'
 import {boltLimit,boltWidth} from './roster'
@@ -8,7 +9,7 @@ export const scaleable=(t:Person|Site):t is Site=>'kind'in t&&isWall(t.kind)&&t.
 // Even when approaching along the end of a wall, the tower must deploy
 // from a broad face. Use the near side and never route through the panel.
 export function bridgeApproach(side:Settlement,cart:Person,wall:Site){
- const a=wallAxes(wall.rotation)
+ const a=wallAxes(wallDirection(side,wall))
  const across=(cart.z-wall.z)*a.x-(cart.x-wall.x)*a.z
  const along=(cart.x-wall.x)*a.x+(cart.z-wall.z)*a.z
  if(Math.abs(across)>=.48&&Math.abs(along)<=.55)return
@@ -31,10 +32,10 @@ function landing(side:Settlement,cart:Person,wall?:Site){
  let first=index(cart.x,cart.z)
  let allowed=(_p:Point)=>true
  if(wall){
-   const axis=wallAxes(wall.rotation),plot=footprint(wall)
+   const axis=wallAxes(wallDirection(side,wall)),plot=footprint(wall)
    const along=(p:Point)=>(p.x-wall.x)*axis.x+(p.z-wall.z)*axis.z
    const across=(p:Point)=>(p.z-wall.z)*axis.x-(p.x-wall.x)*axis.z
-   const face=Math.sign(across(cart)),half=(wall.span??panelSize.w)/2
+   const face=Math.sign(across(cart)),half=(wall.wallMask?wall.w:wall.span??panelSize.w)/2
    if(!face||Math.abs(across(cart))<.48||Math.abs(along(cart))>half+.15)return []
    // Sample the normal at the centre so adjoining corners cannot become a
    // second bridge. Stop on the first obstruction instead of skipping it.

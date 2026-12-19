@@ -1,3 +1,4 @@
+import {comparisonValue} from './checkpoint-codec'
 import {populate,isWolf,wildlifeStep} from './wildlife'
 import {formations,stances,Stance,Link} from './tactics'
 import {savedPack} from './civilizations'
@@ -14,7 +15,7 @@ export type Seat={name:string,team:number,bot:boolean,civilization?:string}
 export type Relation='self'|'team'|'enemy'|'offered'|'invited'|'ally'
 export type AllianceAction='offer'|'accept'|'decline'|'cancel'|'break'
 export type Cmd={op:string,ids?:number[],targets?:number[],target?:number,p?:Point,q?:Point,key?:string,n?:number,append?:boolean}
-type Fog={survey:Survey,sides:Settlement[],map:Uint8Array<ArrayBuffer>,lit:number[]}
+type Fog={survey:Survey,map:Uint8Array<ArrayBuffer>,lit:number[]}
 export const colors=['#52afff','#fa6658','#60df97','#ffd35a','#b69bff','#ff9d52','#55e7ec','#f68fcf']
 const has=(t:object,k:string)=>Object.prototype.hasOwnProperty.call(t,k)
 const inside=(p?:Point):p is Point=>!!p&&Number.isFinite(p.x)&&Number.isFinite(p.z)&&Math.max(Math.abs(p.x),Math.abs(p.z))<=boundary
@@ -86,7 +87,7 @@ function spawnTown(side:Settlement,p:Point){
 export class Match extends Duel{
  readonly players:Settlement[]
  readonly lost=new Set<number>()
- // Bilateral pacts never mutate the starting teams (vision, gates and victory).
+ // Bilateral pacts never mutate the starting teams (gates and victory).
  private relations:Relation[][]
  onAlliance?:(from:number,to:number,action:AllianceAction)=>void
  private fog=new Map<number,Fog>()
@@ -109,19 +110,18 @@ export class Match extends Duel{
      p.pack=savedPack(seats[i].civilization);p.players=sides;p.owner=i;p.team=seats[i].team;p.enemy=i!==me
      p.rival=undefined;p.nextId=(i+1)*1000000;p.treeLayout=root.treeLayout
      spawnTown(p,points[i])
-     if(!this.fog.has(p.team)){
-       const map=new Uint8Array(span*span)
-       this.fog.set(p.team,{map,lit:[],sides:[],survey:new Survey()})
-     }
-     const f=this.fog.get(p.team)!
+     // Exploration history belongs to the viewer. A teammate may sign a
+     // separate pact and must not pass that sight on to the rest of the team.
+     const f:Fog={map:new Uint8Array(span*span),lit:[],survey:new Survey()}
+     this.fog.set(i,f)
      p.canSee=q=>this.sees(p,q)
+     p.explored=q=>!!f.map[cell(q.x,q.z)]
      p.observe=s=>this.observed(s,f.map,f.survey)
-     this.fog.get(p.team)!.sides.push(p)
    }
    root.paths.reset(root.sites)
    this.wolves=populate(root,points,seed)
-   this.survey=this.fog.get(this.blue.team!)!.survey
-   this.sight=this.fog.get(this.blue.team!)!.map
+   this.survey=this.fog.get(me)!.survey
+   this.sight=this.fog.get(me)!.map
    this.refreshSight()
  }
  // Spectators render a separate mask. Never fill a team's fog buffer:
@@ -134,10 +134,21 @@ export class Match extends Duel{
  }
  get otherUnits(){return [...this.players.flatMap(p=>p===this.blue?[]:p.units),...this.wildlife]}
  get otherBuildings(){return this.players.flatMap(p=>p===this.blue?[]:p.buildings)}
- private refreshSight(){
-   for(const f of this.fog.values()){
-     this.reveal(f.sides,f.map,f.lit,f.survey)
-     for(const s of f.sides)if(this.seats[s.owner!].bot){
+ private refreshSight(viewers?:number[]){
+   // Reuse the live cell list for identical coalitions without copying history.
+   const litBySources=new Map<number,number[]>()
+   for(const [i,f] of this.fog){
+     if(viewers&&!viewers.includes(i))continue
+     const s=this.players[i]
+     let mask=0
+     const sources=this.players.filter((p,j)=>{
+       if(!this.friendly(i,j)||p.capital!.removed)return false
+       mask|=1<<j
+       return true
+     })
+     this.reveal(sources,f.map,f.lit,f.survey,litBySources.get(mask))
+     litBySources.set(mask,f.lit)
+     if(this.seats[i].bot){
        for(const [seat,p] of this.players.entries()){
          if(this.friendly(s.owner!,seat)||this.lost.has(seat)||s.scouted.some(t=>t.seat===seat))continue
          const h=p.capital!
@@ -149,7 +160,7 @@ export class Match extends Duel{
  // Search public lanes, never the match's shuffled starts. Only change course
  // once a lane has been explored, or after a long stall.
  private explore(s:Settlement){
-   const h=s.capital!,step=huge?110:76,mask=this.fog.get(s.team!)!.map
+   const h=s.capital!,step=huge?110:76,mask=this.fog.get(s.owner!)!.map
    const lanes=[0,-.5,.5,-1.5,1.5].map(n=>n*step).sort((a,b)=>Math.abs(a-h.z)-Math.abs(b-h.z))
    const points=[-1,1].flatMap(k=>lanes.flatMap(z=>[0,-18,18].map(offset=>({
      x:k*Math.sign(h.x)*(Math.abs(h.x)+offset),z
@@ -161,7 +172,7 @@ export class Match extends Duel{
    }
    return points[start]
  }
- sees(side:Settlement,p:Point){return this.fog.get(side.team!)!.map[cell(p.x,p.z)]===2}
+ sees(side:Settlement,p:Point){return this.fog.get(side.owner!)!.map[cell(p.x,p.z)]===2}
  relation(i:number,j:number){return this.relations[i][j]}
  friendly(i:number,j:number){
    const r=this.relation(i,j)
@@ -185,6 +196,7 @@ export class Match extends Duel{
      this.ceaseFire(this.players[i],this.players[j])
      this.ceaseFire(this.players[j],this.players[i])
    }
+   if(action==='accept'||action==='break')this.refreshSight([i,j])
    this.onAlliance?.(i,j,action)
  }
  private ceaseFire(side:Settlement,friend:Settlement){
@@ -201,6 +213,7 @@ export class Match extends Duel{
    }
  }
  private eliminate(){
+   const before=this.lost.size
    for(const [i,s] of this.players.entries())if(s.capital!.removed&&!this.lost.has(i)){
      this.lost.add(i);s.units=[];this.shells=this.shells.filter(b=>b.owner!==i)
      for(let j=0;j<this.players.length;j++)if(this.seats[i].team!==this.seats[j].team)
@@ -209,6 +222,7 @@ export class Match extends Duel{
      s.paths.buildings(s.structures)
      this.blue.tell(this.seats[i].name+' 已出局')
    }
+   if(before!==this.lost.size)this.refreshSight()
    const left=this.players.filter(p=>!p.capital!.removed)
    if(!left.length)this.winner='draw'
    else if(left.every(p=>p.team===left[0].team)){
@@ -350,10 +364,10 @@ export class Match extends Duel{
        return
      }
      if(c.op==='orders'&&inside(c.p)&&['move','advance','patrol','enter','defend'].includes(key)){
-       if(target&&(!b||b.building&&!s.owns(b)||!this.fog.get(s.team!)!.map[cell(b.x,b.z)])){s.orderFailed('排队指令无法执行');return}
+       if(target&&(!b||b.building&&!s.owns(b)||!this.fog.get(s.owner!)!.map[cell(b.x,b.z)])){s.orderFailed('排队指令无法执行');return}
        s.orders(group,c.p,b,key as Mode,append);return
      }
-     if(c.op==='build'&&inside(c.p)&&visible(c.p)&&has(catalogue,key)&&Number.isFinite(rot)&&Math.abs(rot)<=4){
+     if(c.op==='build'&&inside(c.p)&&s.explored!(c.p)&&has(catalogue,key)&&Number.isFinite(rot)&&Math.abs(rot)<=4){
        if(key==='gate'||Number.isInteger(rot))s.build(key as Kind,c.p.x,c.p.z,rot,group,append)
        return
      }
@@ -402,7 +416,7 @@ export class Match extends Duel{
          for(const cell of n)mix(cell)
          return undefined
        }
-       return typeof n==='number'?Math.round(n*1e6)/1e6:n
+       return comparisonValue(n)
      })
      for(let i=0;i<v.length;i++)mix(v.charCodeAt(i))
    }
@@ -439,8 +453,8 @@ export class RemoteOrders{
  build(key:Kind,x:number,z:number,n:number,g:Person[],append=false){
    return this.send({op:'build',key,p:{x,z},n,ids:ids(g),append})
  }
- buildWall(key:Kind,p:Point,q:Point,n:number,g:Person[],append=false,_visible?:(p:Point)=>boolean){
-   return this.send({op:'wall',key,p:at(p),q:at(q),n,ids:ids(g),append})
+ buildWall(key:Kind,p:Point,q:Point,_n:number,g:Person[],append=false,_visible?:(p:Point)=>boolean){
+   return this.send({op:'wall',key,p:at(p),q:at(q),n:0,ids:ids(g),append})
  }
  groupAction(op:'stop'|'hold'|'deposit'|'unload',g:Person[]){this.send({op,ids:ids(g)})}
  setRally(b:Site,p:Point,u?:Person){this.send({op:'rally',target:b.id,p:at(p),ids:u?[u.id]:undefined})}

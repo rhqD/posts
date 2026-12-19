@@ -14,6 +14,7 @@ export const source=buildSync({
     export {packing,isSource,canGather,catalogue,slots,products,productionLimit} from './src/settlement'
     export {boltMinRange,boltSecondary,ramSpeed,ramDamage,vehicle,canRide,seatsIn,bridgeSeconds,boltWidth,boltLimit,petardRadius,trebuchetTicks,trebuchetMinRange,trebuchetSeconds,roles,warship,fleetLine,blastRadius,navalCounter,builder,vessel,wheeled,civilian,roster,nextTier,roleTitle} from './src/roster'
     export {planned,isWall} from './src/walls'
+    export {wallSnap} from './src/wall-fit'
     export {snap,index} from './src/plots'
     export {water} from './src/water'
     export {ages,upgradePlan,discovery,requiredAge,prerequisites,ageNeeds} from './src/progression'

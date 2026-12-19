@@ -5,7 +5,6 @@ import type {RoomLink} from './room';
 import {spectator} from './spectator';
 import {Settlement,Site,Person,Kind,Role,Source,Point,names,catalogue,resources,roles,label,isSource,dist,Formation,Mode,roster,slots,trainer} from './settlement';
 import {isWall,planned} from './walls';
-import {snap} from './plots';
 import {channels} from './water';
 import {Table,Place} from './table';
 import {preferred,realmButton,remember} from './realm-picker';
@@ -143,7 +142,7 @@ export function colony(session?:RoomLink){
  <p>伐木场和采矿场建成后，参与施工的村民就近开工。羊、鹿、浆果和鱼群都有限，农田可持续供应食物。</p>
  <p>在岸线上建船坞，渔船自动捕鱼并回港。运输船靠岸后选中陆军，右击船身登船，再选船右击另一处岸边登陆。贸易船需要两座水路相通的己方船坞。箭船远射，喷火船近战，爆破船近身自爆，炮船压制岸防。右击敌军指定目标。船只不能穿过低桥。</p>
  <p>修士和颂歌使可右击友军跟随。按 U 查看兵种进阶，点击卡片可查看各自的训练条件、能力和研究费用。多座同类建筑可以同时研究不同兵种。商队在集市和城镇中心之间往返赚取黄金。选中村民，右击资源、工地或受损建筑即可切换工作。</p>
- <p>木墙、石墙可按住左键拖出一排。从一侧树林拖到另一侧可自动贴合林缘。松开后只为绿色段扣费，红色段跳过。金色地标可穿行，动工后挡路。右键或 Esc 取消预览。集结旗跟随选中的生产建筑显示。按住 Shift 连续右击安排路线或连续放置建筑。村民右击受损建筑可用木材维修。封建时代选中村民，在「城防」里选城门，点击己方建好的木墙或石墙。选中城门可锁死或允许友方通行。驻军可增加守军火力。编队占用的数字键可用 Alt 加数字建造。多人可合作建造，右击工地继续施工。磨坊收食物，伐木场收木材，采矿场收金石。城镇中心接收所有物资。右击地面为训练建筑设置集结点。</p>
+ <p>木墙、石墙单击补一格，按住左键拖动连建。拖到旧墙、建筑或树林上自动接合，不用旋转。松开后只为绿色段扣费，红色段跳过。金色地标可穿行，动工后挡路。右键或 Esc 取消预览。集结旗跟随选中的生产建筑显示。按住 Shift 连续右击安排路线或连续放置建筑。村民右击受损建筑可用木材维修。封建时代选中村民，在「城防」里选城门，点击己方建好的木墙或石墙。选中城门可锁死或允许友方通行。驻军可增加守军火力。编队占用的数字键可用 Alt 加数字建造。多人可合作建造，右击工地继续施工。磨坊收食物，伐木场收木材，采矿场收金石。城镇中心接收所有物资。右击地面为训练建筑设置集结点。</p>
  <button class="primary">返回领地</button>`;
  let backup:string|null=null,saveEnabled=true;
  let sim:Settlement,duel:Duel|undefined;
@@ -252,7 +251,8 @@ export function colony(session?:RoomLink){
    world.style.cursor=cursors[next];
    cursor.classList.toggle('attackTarget',next==='attack')
  }
- const cancel=()=>{if(down?.start)down=null;pointerMoved=true;setCursor('default');aim=undefined;active=undefined;movingCamp=undefined;rot=0;land.ghost.visible=false;cursor.hidden=true;dirty=true};
+ let quickBuild=false;
+ const cancel=()=>{quickBuild=false;if(down?.start)down=null;pointerMoved=true;setCursor('default');aim=undefined;active=undefined;movingCamp=undefined;rot=0;land.ghost.visible=false;cursor.hidden=true;dirty=true};
  function clear(){cancel();sel.clear();land.focus=undefined;v.tracking=-1}
  function focus(e:Entity,center=false){
    clear();if('kind'in e)land.focus=e;else sel.add(e.id);
@@ -270,10 +270,24 @@ export function colony(session?:RoomLink){
    focus(list[(nextIdle++)%list.length],true)
  }
  function choose(k:Kind){
-   if(!workers().length)return notice('先选中村民');
+   const quick=!sel.size&&!land.focus;
+   if(!quick&&!workers().length)return notice('先选中村民');
    const block=sim.buildingBlocker(k);if(block)return notice(block);
    if(sim.short(catalogue[k].cost))return notice(sim.short(catalogue[k].cost));
-   cancel();tab=categories.findIndex(a=>a.includes(k));active=k;rot=0;refresh(true);
+   cancel();quickBuild=quick;tab=categories.findIndex(a=>a.includes(k));active=k;rot=0;refresh(true);
+ }
+ // Quick build chooses a single idle villager at placement time. Pass the
+ // actual ID through the normal command path so every peer uses the same crew.
+ function crewAt(point:Point){
+   if(!quickBuild)return workers();
+   const u=sim.active.filter(u=>builder(u.role)&&u.job==='idle'&&!u.orders?.length&&!u.link&&!u.post&&!u.hold&&!u.command)
+     .sort((a,b)=>dist(a,point)-dist(b,point)||a.id-b.id)[0];
+   if(!u){notice('没有空闲村民，请先选定建造者');return []}
+   return [u]
+ }
+ function keepCrew(crew:Person[],shift:boolean){
+   if(!shift||movingCamp)cancel();
+   else if(quickBuild){quickBuild=false;sel.add(crew[0].id)}
  }
  function caption(u:Person){
    if(u.boarding)return sim.units.some(t=>t.id===u.boarding&&vehicle(t.role))?'前往登车':'前往登船';
@@ -427,10 +441,10 @@ export function colony(session?:RoomLink){
    const action=specialized(s.kind)?'':upgradeCard(s);
    return heading+'<div class="management'+(s.kind==='dock'?' dockMenu':'')+(training?' troops batch':'')+(action?'':' fullOffer')+'"><div class="offer">'+activity+'</div>'+action+'</div>'+rack
  }
- const guiders='<button class="go" data-cmd="all">选择村民 V</button><button class="go" data-cmd="base">城镇中心 B</button>';
+ const guiders='<button class="go" data-cmd="all">全选村民 V</button><button class="go" data-cmd="base">城镇中心 B</button>';
  function panel(s:Site|undefined,group:Person[]){
    const builders=group.some(u=>builder(u.role));
-   if(!s&&builders&&!group.some(military))return '<h3><div>'+['城镇','军事','城防'].map((n,i)=>'<button class="'+(i===tab?'chosen':'')+'" data-cmd="tab" data-i="'+i+'">'+n+'</button>').join('')+'</div><div><button data-cmd="enter">驻军</button><button data-cmd="stop">停止</button><button data-cmd="deposit">交付物资</button><button data-cmd="base">城镇中心 B</button></div></h3><div class="cards">'+catalogHtml()+'</div>';
+   if(!s&&(!group.length||builders&&!group.some(military)))return '<h3><div>'+['城镇','军事','城防'].map((n,i)=>'<button class="'+(i===tab?'chosen':'')+'" data-cmd="tab" data-i="'+i+'">'+n+'</button>').join('')+'</div><div>'+(builders?'<button data-cmd="enter">驻军</button><button data-cmd="stop">停止</button><button data-cmd="deposit">交付物资</button>':'<small>就近派 1 名空闲村民</small><button data-cmd="all">全选村民 V</button>')+'<button data-cmd="base">城镇中心 B</button></div></h3><div class="cards">'+catalogHtml()+'</div>';
    if(s&&s.progress<1)return '<h3>施工管理</h3><div class="offer"><p id="workStatus"></p><button class="go" data-cmd="resume">派空闲村民</button><button class="go" data-cmd="cancel">撤销工地</button></div>';
    if(s?.building)return management(s);
    if(s?.kind==='fish')return '<h3>鱼群</h3><div class="offer"><p>剩余 '+s.amount+' 食物 · 选中渔船右击这里捕鱼</p>'+guiders+'</div>';
@@ -484,6 +498,7 @@ export function colony(session?:RoomLink){
    const max=s?(s.building?maximum(s):s.max):group.reduce((a,p)=>a+maximum(p),0);
    const life=s?(s.building?health(s):s.amount):group.reduce((n,p)=>n+health(p),0);
    el('life').textContent=max?life+' / '+max+(s&&!s.building?' 储量':' 生命'):ages[sim.age];
+   el('hp').style.visibility=s&&!s.building||life>0&&life<max?'visible':'hidden';
    el('hp').firstElementChild!.setAttribute('style','width:'+(max?life/max*100:100)+'%');
    const desc=el('personStatus');
    if(s)desc.textContent=buildingInfo(s);
@@ -544,7 +559,7 @@ export function colony(session?:RoomLink){
      unlock.textContent=reason;
      unlock.closest('button')!.classList.toggle('locked',!!reason);
    }
-   tip.textContent=aim==='guard'||aim==='follow'?commands[aim]+' · 选择目标或按编队数字':movingCamp?'迁营 · 左键选址后拆除旧营，撤销只退迁营费 · 右键取消':s&&sim.camp(s)?sim.campBlocker(s)||'可迁营 · 就近指派一名村民，重建用时减少 '+(100-sim.traits.relocate!.timePercent)+'%':s&&sim.traits.serial&&available(s.kind,sim.age,sim.civilization).some(r=>sim.serialFor(r))?'同型单位连续排队，第二件起用时减少 '+(100-sim.traits.serial.timePercent)+'%':active==='gate'?'左键点击己方已建成的木墙或石墙 · 自动对齐 · 右键取消':isWall(active)?'左键拖墙 · 拖到树下自动贴合 · 只为绿色段扣费 · 右键取消':active==='dock'?'船坞中心对准岸线 · R 旋转 · 左键建造':s?.kind==='dock'?'右击水面设置集结点 · 无集结点时渔船自动捕鱼':u&&vehicle(u.role)&&!aim?roles[u.role].description:u&&vessel(u.role)?u.role==='transport'?'右击水面航行 · 右击岸边登陆':u.role==='trader'?'右击另一座己方船坞开始贸易':u.role==='fishing'?'右击鱼群捕鱼 · 满载后自动回港':'右击水面航行 · 右击敌军进攻':aim?commands[aim]+' · 左击目标，Esc 取消':active?catalogue[active].title+' · 左键建造，Shift 连建，R 旋转':paused?'已暂停 · 空格继续':project?.toGate?'改建中 · 取消可退回全部物资':project?'研究中 · 取消可退回全部物资':s?.gateBase?'完工前原墙挡路 · 撤销工地可恢复原墙并退回城门材料':s?.kind==='gate'?'锁死后，双方都无法通行':isWall(s?.kind)?'封建时代选中村民，在「城防」选择城门后点击这段墙':s?.kind==='hall'&&sim.age<maxAge?'下个时代 · '+unlocks[sim.age+1]:s?.building?'每项科技只需研究一次 · 同类建筑共享':workers().length?'右键采集、移动或维修 · 按 1–9 建造':group.length?'Ctrl / ⌘ + 数字编队 · Shift 追加路线 · 双击选同类':s?'按 V 选择全部村民  ·  句号选择空闲村民':'左键选择  ·  右键移动  ·  H 操作说明';
+   tip.textContent=aim==='guard'||aim==='follow'?commands[aim]+' · 选择目标或按编队数字':movingCamp?'迁营 · 左键选址后拆除旧营，撤销只退迁营费 · 右键取消':s&&sim.camp(s)?sim.campBlocker(s)||'可迁营 · 就近指派一名村民，重建用时减少 '+(100-sim.traits.relocate!.timePercent)+'%':s&&sim.traits.serial&&available(s.kind,sim.age,sim.civilization).some(r=>sim.serialFor(r))?'同型单位连续排队，第二件起用时减少 '+(100-sim.traits.serial.timePercent)+'%':active==='gate'?'左键点击己方已建成的木墙或石墙 · 自动对齐 · 右键取消':isWall(active)?'左键拖墙 · 自动接合墙体、建筑和树林 · Shift 连建 · 右键取消':active==='dock'?'船坞中心对准岸线 · R 旋转 · 左键建造':s?.kind==='dock'?'右击水面设置集结点 · 无集结点时渔船自动捕鱼':u&&vehicle(u.role)&&!aim?roles[u.role].description:u&&vessel(u.role)?u.role==='transport'?'右击水面航行 · 右击岸边登陆':u.role==='trader'?'右击另一座己方船坞开始贸易':u.role==='fishing'?'右击鱼群捕鱼 · 满载后自动回港':'右击水面航行 · 右击敌军进攻':aim?commands[aim]+' · 左击目标，Esc 取消':active?catalogue[active].title+' · 左键建造，Shift 连建，R 旋转':paused?'已暂停 · 空格继续':project?.toGate?'改建中 · 取消可退回全部物资':project?'研究中 · 取消可退回全部物资':s?.gateBase?'完工前原墙挡路 · 撤销工地可恢复原墙并退回城门材料':s?.kind==='gate'?'锁死后，双方都无法通行':isWall(s?.kind)?'封建时代选中村民，在「城防」选择城门后点击这段墙':s?.kind==='hall'&&sim.age<maxAge?'下个时代 · '+unlocks[sim.age+1]:s?.building?'每项科技只需研究一次 · 同类建筑共享':workers().length?'右键采集、移动或维修 · 按 1–9 建造':group.length?'Ctrl / ⌘ + 数字编队 · Shift 追加路线 · 双击选同类':s?'按 V 选择全部村民  ·  句号选择空闲村民':'左键选择  ·  右键移动  ·  H 操作说明';
    const got=sim.delivered.reduce((n,m)=>n+m,0)>0,house=sim.buildings.some(b=>b.kind==='house'&&b.progress===1),trained=sim.units.filter(a=>a.role==='worker').length>3;
    const hall=freeHall(),job=sim.projectFor(hall),waiting=job&&job!==hall.upgrade,age=sim.age;
    const percent=job?Math.floor(100*job.elapsed/job.time):0;
@@ -669,7 +684,7 @@ export function colony(session?:RoomLink){
    if(k==='hall')return selectHall();
    if(sim.age<requiredAge(k))return notice(ages[requiredAge(k)]+'开放'+catalogue[k].title);
    const existing=sim.researchAt(k)||sim.buildings.filter(s=>s.kind===k).sort((a,b)=>b.progress-a.progress)[0];
-   if(existing)focus(existing,true);else{pickAll();choose(k)}
+   if(existing)focus(existing,true);else{if(!workers().length)clear();choose(k)}
  };
  function selectArmy(){
    const army=sim.active.filter(u=>!civilian(u.role));
@@ -687,9 +702,7 @@ export function colony(session?:RoomLink){
    prefs.querySelectorAll<HTMLElement>('[data-difficulty]').forEach(b=>b.onclick=()=>{set(Number(b.dataset.difficulty));save()})
  }
  el('modeLink').onclick=()=>{if(save()||confirm('当前进度无法保存，仍然切换模式吗？'))nav(duel?'town':'duel')};
- const overview=watching?undefined:battleHud(sim,hud,caption,()=>{
-   audio.play('impact',0,.67)
- },p=>{if(v.wide)v.inspect();v.center(p.x,p.z)},b=>focus(b,true),(g,center)=>{
+ const overview=watching?undefined:battleHud(sim,hud,caption,p=>{if(v.wide)v.inspect();v.center(p.x,p.z)},b=>focus(b,true),(g,center)=>{
    if(aim==='guard'||aim==='follow')return assignLink(g.map(u=>u.id))
    clear();for(const u of g)sel.add(u.id)
    if(center&&g.length)v.center(g[0].x,g[0].z)
@@ -777,7 +790,7 @@ export function colony(session?:RoomLink){
      }
      if(cmd==='autoReseed')controls(sim).setAutoReseed(s,!sim.autoReseed)
      if(cmd==='undo')controls(sim).undoTraining(s,s.tickets?.at(-1)??s.queue);
-     if(cmd==='cancel'){controls(sim).cancel(s);pickAll()}
+     if(cmd==='cancel'){controls(sim).cancel(s);clear();refresh(true)}
      if(cmd==='resume'||cmd==='gather'){
        const u=free.sort((a,b)=>dist(a,s)-dist(b,s))[0];
        if(!u)notice('没有空闲村民');
@@ -898,10 +911,12 @@ export function colony(session?:RoomLink){
  function action(x:number,z:number,shift:boolean,touch:boolean){
    if(v.wide&&!aim){v.inspect(v.ground(x,z));return}
    if(active){
-     const k=active,plan=land.placement(k,v.ground(x,z),rot,k==='gate'?land.hit(x,z):undefined,movingCamp);
+     const k=active,plan=land.placement(k,isWall(k)?land.screenWall(x,z):v.ground(x,z),rot,k==='gate'?land.hit(x,z):undefined,movingCamp);
      if(plan.reason)return notice(plan.reason);
-     const placed=movingCamp?controls(sim).relocate(movingCamp,plan.x,plan.z,plan.rotation):controls(sim).build(k,plan.x,plan.z,plan.rotation,workers(),shift);
-     if(placed){if(!shift||movingCamp)cancel();notice(typeof placed==='boolean'?'已下达建造指令':label(placed)+(placed.gateBase?'已开工 · 完工前仍挡路':planned(placed)?'已规划':'已开工'));refresh()}
+     const crew=movingCamp?[]:crewAt(plan);
+     if(!movingCamp&&!crew.length)return;
+     const placed=movingCamp?controls(sim).relocate(movingCamp,plan.x,plan.z,plan.rotation):controls(sim).build(k,plan.x,plan.z,plan.rotation,crew,shift);
+     if(placed){keepCrew(crew,shift);notice(typeof placed==='boolean'?'已下达建造指令':label(placed)+(placed.gateBase?'已开工 · 完工前仍挡路':planned(placed)?'已规划':'已开工'));refresh()}
      return
    }
    const item=land.hit(x,z);
@@ -944,7 +959,7 @@ export function colony(session?:RoomLink){
      if(!(err instanceof DOMException&&err.name==='NotFoundError'))throw err
    }
    const btn=e.ctrlKey?2:e.altKey?1:e.button;
-   const start=btn===0&&!v.wide&&isWall(active)?snap(v.ground(e.clientX,e.clientY)):undefined;
+   const start=btn===0&&!v.wide&&isWall(active)?land.screenWall(e.clientX,e.clientY):undefined;
    const gesture:Gesture=btn===2?(v.fixed||v.classic&&v.wide?'order':'rotate'):
      start?'wall':watching||btn===1||e.pointerType==='touch'||active?'pan':'box';
    down={x:e.clientX,z:e.clientY,dx:e.clientX,dz:e.clientY,btn,id:e.pointerId,device:e.pointerType,gesture,drag:false,shift:e.shiftKey,start,time:e.timeStamp};
@@ -1063,9 +1078,11 @@ export function colony(session?:RoomLink){
    if(p.start&&isWall(active)&&p.drag){
      land.ghost.visible=false;cursor.hidden=true;
      if(x<0||z<0||x>=innerWidth||z>=innerHeight)return;
-     const k=active,placed=controls(sim).buildWall(k,p.start,snap(v.ground(x,z)),rot,workers(),e.shiftKey,visibleSite);
+     const crew=crewAt(p.start);
+     if(!crew.length)return;
+     const k=active,placed=controls(sim).buildWall(k,p.start,land.screenWall(x,z),0,crew,e.shiftKey,visibleSite);
      if(placed){
-       if(!e.shiftKey)cancel();
+       keepCrew(crew,e.shiftKey);
        notice(typeof placed==='boolean'?'已下达建墙指令':catalogue[k].title+'已规划 · 共 '+placed.length+' 段');refresh()
      }
      return
@@ -1112,7 +1129,7 @@ export function colony(session?:RoomLink){
    KeyM:toggleAtlas,
    KeyI:()=>tactic('defend'),KeyK:()=>tactic('guard'),KeyL:()=>tactic('follow'),KeyG:selectArmy,KeyY:showTech,KeyU:()=>showUnits(party().find(u=>u.role!=='worker')?.role||(land.focus&&roster(land.focus.kind))||'guard'),KeyF:()=>tactic('advance'),KeyP:()=>tactic('patrol'),KeyX:()=>tactic('hold'),KeyJ:()=>tactic('enter'),
    KeyZ:()=>overview?.jump(),KeyV:pickAll,Period:idle,KeyB:selectHall,Space:pause,KeyT:speed,Home:()=>land.home(),KeyH:()=>menu(help),
-   KeyC:follow,Tab:()=>hud.hidden=!hud.hidden,KeyR:()=>{if(active&&active!=='gate')rot=(rot+1)%4},
+   KeyC:follow,Tab:()=>hud.hidden=!hud.hidden,KeyR:()=>{if(active&&active!=='gate'&&!isWall(active))rot=(rot+1)%4},
    Escape:()=>{if(active||aim)cancel();else if(v.wide||v.tracking>=0)land.home();else if(land.focus||sel.size)clear();else menu(prefs);refresh()}
  };
  let recalled=-1,recallTime=0;
@@ -1167,17 +1184,18 @@ export function colony(session?:RoomLink){
    if(!duel)return;
    const showing=new Set<number>();
    for(const t of [...sim.active,...duel.otherUnits.filter(u=>!u.shelter),...sim.buildings,...duel.otherBuildings]){
-     if(t.enemy&&!duel.visible(t)||!t.enemy&&!t.damage)continue;
+     if(!t.damage||t.enemy&&!duel.visible(t))continue;
      const site='kind'in t;
      if(site&&t.progress<1)continue;
-     const max=maximum(t);
+     const max=maximum(t),hp=health(t);
+     if(hp>=max||hp<=0)continue;
      let bar=bars.get(t.id);
      if(!bar){
        bar=document.createElement('div');bar.className='healthBar'+(t.enemy?' hostile':'')+(site?' site':'');
        bar.appendChild(document.createElement('b'));bars.set(t.id,bar);el('floatLayer').appendChild(bar)
      }
      showing.add(t.id);
-     bar.firstElementChild!.setAttribute('style','width:'+health(t)/max*100+'%');
+     bar.firstElementChild!.setAttribute('style','width:'+hp/max*100+'%');
      bar.classList.toggle('hostile',!!t.enemy&&(!!watching||!duel.ally(t)));
      bar.classList.toggle('hit',sim.time-(t.flash??-1)<.23);
      popup(t,bar,site?(t.kind==='hall'?6:3.6):vessel(t.role)?t.role==='fishing'?3:5.8:mounted(t.role)?3.1:t.role==='siegetower'?5.9:wheeled(t.role)?3.35:2.32)
@@ -1209,19 +1227,22 @@ export function colony(session?:RoomLink){
    cursor.style.left=Math.max(3,x>innerWidth-272?x-263:x+30)+'px';
    cursor.style.top=Math.max(3,z<92?z+20:z-82)+'px';
    if(active){
-     const position=v.ground(x,z);
+     const position=isWall(active)?land.screenWall(x,z):v.ground(x,z);
      if(isWall(active)&&stroke){
-       const plan=sim.wallPlan(active,stroke,position,rot,visibleSite);
+       const plan=sim.wallPlan(active,stroke,position,0,visibleSite);
        land.hover=undefined;land.previewWall(plan);cursor.hidden=false;
        const count=plan.sites.length;
        cursor.textContent=(count?catalogue[active].title+' × '+count+' · '+textCost(plan.cost):'')+
-         (plan.reason?(count?' · 跳过 '+(plan.points.length-count)+' 段，':'')+plan.reason:plan.fitted?' · 贴合林缘':'');
+         (plan.sites.some(s=>s.deferred)?' · 到场核验，无法建造时退款':'')+(plan.reason?(count?' · 跳过 '+(plan.points.length-count)+' 段，':'')+plan.reason:plan.woods?' · 贴合林缘':plan.fitted?' · 自动接合':'');
        cursor.style.color=plan.reason?'#ffb090':'#b9e7b6';return count?'build':'blocked'
      }
      const plan=land.placement(active,position,rot,active==='gate'?land.hit(x,z):undefined,movingCamp);
      const {plot,reason}=plan;
      land.hover=undefined;const suggested=land.preview(active,plan,movingCamp);cursor.hidden=false;
-     const size=plan.wall?'已对齐'+label(plan.wall):(plot.right-plot.left+1)+'×'+(plot.bottom-plot.top+1)+' 格';
+     if(isWall(active)&&plan.wallMask===0&&reason==='与建筑或资源重叠'){
+       cursor.textContent='从这里拖动接墙';cursor.style.color='#ffe3ae';return 'build'
+     }
+     const size=plan.deferred?'到场核验，无法建造时退款':plan.wall?'已对齐'+label(plan.wall):isWall(active)?'单击补墙，拖动连建':(plot.right-plot.left+1)+'×'+(plot.bottom-plot.top+1)+' 格';
      cursor.textContent=reason?reason+(suggested?' · 青色虚线处可建':''):catalogue[active].title+' · '+size+' · '+textCost(movingCamp?sim.campCost:catalogue[active].cost);
      cursor.style.color=reason?'#ffb090':'#b9e7b6';return reason?'blocked':'build'
    }else{
@@ -1278,7 +1299,7 @@ export function colony(session?:RoomLink){
    el('mission').textContent='队伍 '+sim.team+' · 守卫初始主城'
    el('modeLink').textContent='房间 '+session.number+' · 队伍 N'
    el('modeLink').onclick=()=>menu(prefs)
-   el('saveInfo').textContent='离线 120 秒后退出对局。断线时请在原标签页重连。'
+   el('saveInfo').textContent='断线后保留席位 120 秒。可刷新或在同一浏览器的多人大厅重回房间。'
    el('gamesHome').textContent='离开并返回主菜单'
    el('newTown').textContent='投降'
    el('newTown').onclick=()=>{if(confirm('放弃自己的主城和部队？队友仍可继续。')){session.resign();prefs.close()}}
@@ -1307,7 +1328,7 @@ export function colony(session?:RoomLink){
    }
    el('treePanel').querySelector('h2')!.textContent='领地科技树'
  }
- if(!watching)pickAll();
+ if(!watching)refresh(true);
  if(!saveEnabled)notice('存档读取失败，已停用保存以保护原进度');
  else if(backup)notice('领地进度已恢复');
  let prev=0,debt=0;
@@ -1359,6 +1380,8 @@ export function colony(session?:RoomLink){
      while(debt>=.05){land.beforeStep();if(duel)duel.tick(.05);else sim.tick(.05);debt-=.05}
      if(autosave>15){autosave=0;save()}
    }
+   // Keep off-camera attacks audible in XR too, without updating the desktop HUD.
+   if(!watching&&!frozen&&sim.events.attackWarning(sim.time))audio.play('alarm')
    if(table?.active){
      if(xrFrame)table.draw(t,elapsed,debt*20,xrFrame);
      return

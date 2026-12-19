@@ -3,7 +3,7 @@ import {health,maximum} from './duel'
 import {Settlement,Point,Site,Person,roster,names} from './settlement'
 
 const labels={formation:'部队脱节',unreachable:'目标不可达',ping:'队伍标记',capital:'主城遇袭',building:'建筑受袭',workers:'经济单位遇袭',incursion:'敌军逼近主城',battle:'部队交战'}
-export function battleHud(sim:Settlement,hud:HTMLElement,caption:(u:Person)=>string,sound:()=>void,
+export function battleHud(sim:Settlement,hud:HTMLElement,caption:(u:Person)=>string,
  center:(p:Point)=>void,select:(s:Site)=>void,recall:(g:Person[],center:boolean)=>void,recon?:Recon){
  const make=(id:string)=>{
    const node=document.createElement('div')
@@ -23,7 +23,7 @@ export function battleHud(sim:Settlement,hud:HTMLElement,caption:(u:Person)=>str
  prod.onclick=()=>{const list=factories();if(list.length)select(list[factory++%list.length])}
  const members=(n:number)=>sim.active.filter(u=>sim.groups[n]?.includes(u.id))
  const buttons=new Map<number,HTMLButtonElement>()
- let lastId=0,ring=-10,lastUpdate=-1
+ let lastUpdate=-1
  let key=''
  const samples:{time:number;stock:number[];delivered:number[]}[]=[]
  function update(){
@@ -36,8 +36,6 @@ export function battleHud(sim:Settlement,hud:HTMLElement,caption:(u:Person)=>str
      if(tally.textContent!==score)tally.textContent=score
    }
    const recent=sim.events.recent(t).slice(0,3)
-   if(recent.some(a=>a.id>lastId&&a.level>=3)&&t-ring>1.4){ring=t;sound()}
-   lastId=sim.events.sequence
    const next=recent.map(a=>a.id).join('/')
    if(next!==key){
      key=next;alarms.replaceChildren()

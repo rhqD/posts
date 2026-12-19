@@ -1,6 +1,6 @@
 import * as T from 'three';
 import {surface} from './map';
-import {panelSize,wallAxes} from './walls';
+import {panelSize,wallAxes,fullWall,wallSize} from './walls';
 import type {Panel} from './walls';
 
 // The entire stroke shares one mesh and one texture. Subdivide each tile to
@@ -25,7 +25,7 @@ export class WallMarks{
  readonly mesh:T.Mesh<T.BufferGeometry,T.MeshBasicMaterial>;
  private capacity=0;
  private used=0;
- private slots:{x:number,z:number,rot:number,color:number,span:number}[]=[];
+ private slots:{x:number,z:number,rot:number,color:number,span:number,depth:number}[]=[];
  private changed=false;
  constructor(material=chalk()){
    this.mesh=new T.Mesh(new T.BufferGeometry(),material);
@@ -45,15 +45,22 @@ export class WallMarks{
    for(let i=0;i<this.capacity;i++)for(const k of tile.index!.array)index.push(i*count+k);
    geom.setIndex(index);this.mesh.geometry=geom;old.dispose()
  }
- draw(p:Panel,rot:number,color:number){
-   const i=this.used++,last=this.slots[i],span=p.span??panelSize.w;
-   if(last&&last.x===p.x&&last.z===p.z&&last.rot===rot&&last.color===color&&last.span===span)return;
+ draw(p:Panel & {deferred?:boolean,w?:number,d?:number},rot:number,color:number){
+   if(p.deferred&&p.wallMask===undefined&&p.w&&p.d)return this.mark(p,0,color,p.w,p.d);
+   if(p.wallMask===undefined)return this.mark(p,rot,color,p.span??panelSize.w,panelSize.d);
+   if(!p.wallMask||p.wallMask===fullWall)return this.mark(p,0,color,wallSize,wallSize);
+   for(let j=0;j<9;j++)if(p.wallMask&(1<<j))
+     this.mark({x:p.x+j%3*.5-.5,z:p.z+Math.floor(j/3)*.5-.5},0,color,.5,.5)
+ }
+ private mark(p:Panel,rot:number,color:number,span:number,depth:number){
+   const i=this.used++,last=this.slots[i];
+   if(last&&last.x===p.x&&last.z===p.z&&last.rot===rot&&last.color===color&&last.span===span&&last.depth===depth)return;
    if(i===this.capacity)this.grow();
-   this.changed=true;this.slots[i]={x:p.x,z:p.z,rot,color,span};
+   this.changed=true;this.slots[i]={x:p.x,z:p.z,rot,color,span,depth};
    const a=wallAxes(rot),tint=new T.Color(color),v=tile.attributes.position;
    for(let j=0;j<count;j++){
      const along=v.getX(j)*span/panelSize.w;
-     const x=p.x+a.x*along-a.z*v.getZ(j),z=p.z+a.z*along+a.x*v.getZ(j);
+     const x=p.x+a.x*along-a.z*v.getZ(j)*depth,z=p.z+a.z*along+a.x*v.getZ(j)*depth;
      this.mesh.geometry.attributes.position.setXYZ(i*count+j,x,Math.max(0,surface(x,z))+.085,z);
      this.mesh.geometry.attributes.color.setXYZ(i*count+j,tint.r,tint.g,tint.b)
    }

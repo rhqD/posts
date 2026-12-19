@@ -230,6 +230,6 @@ export class RoomComms{
      }
      this.list.append(row)
    }
-   this.list.append(el('p','盟友互不攻击，可随时解除。只有同队才共享视野、城门和胜利。'))
+   this.list.append(el('p','盟友互不攻击，双方共享当前视野，解盟后停止共享。只有同队才共享城门和胜利。'))
  }
 }

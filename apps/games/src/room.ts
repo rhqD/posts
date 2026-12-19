@@ -9,11 +9,24 @@ import {Match,colors,Seat,Cmd,RemoteOrders} from './match'
 
 declare const RULESET:string
 type Player=Seat & {online:boolean,ready:boolean,resigned:boolean}
-type State={started:boolean,round?:number,seed?:number,code:string,map:string,seats:Player[],watching:boolean,watchers:number,watchCode?:string}
+type State={started:boolean,round?:number,seed?:number,code:string,map:string,seats:Player[],watching:boolean,watchers:number,watchCode?:string,epoch?:number,rebuilding?:boolean,abortedAt?:number}
 type Batch=[number,[number,Cmd][]]
 const maps:Record<string,string>={grand:'长河群山 · 16×16',highland:'苍原长川 · 32×32',forest:'黑森林 · 32×32',islands:'海岛 · 32×32'}
 const elem=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T
 const slotKey=(code:string)=>'river-crown.room.'+code
+// Transfer a seat only when leaving its page. Opening an invitation in a
+// second tab while playing must never take over the active connection.
+const returnKey='river-crown.return'
+function lastSeat():{code:string,token:string,until:number}|undefined{
+ try{
+   const seat=JSON.parse(localStorage.getItem(returnKey)||'null')
+   if(seat?.until>Date.now()&&/^[A-Z2-9]{8}$/.test(seat.code)&&typeof seat.token==='string')return seat
+   if(seat)localStorage.removeItem(returnKey)
+ }catch{}
+}
+function tabToken(code:string){
+ try{return sessionStorage.getItem(slotKey(code))||''}catch{return ''}
+}
 const base='./play.html?map=grand#online'
 const server=['localhost','127.0.0.1'].includes(location.hostname)?'ws://127.0.0.1:8791/play':'wss://battle.renhanquan.com/play'
 const url=(map:string,code:string,watch=false)=>'./play.html?map='+map+(watch?'#online-watch=':'#online=')+code
@@ -91,7 +104,7 @@ export class RoomLink{
  readonly comms=new RoomComms((text,team)=>this.post({type:'say',text,team}),c=>this.command(c))
  private command(c:Cmd){
    if(this.viewer||this.match!.lost.has(this.me))return false
-   if(!this.armed||this.offset>40||this.socket?.readyState!==1){this.match!.blue.tell('同步中，指令未发送');return false}
+   if(!this.armed||this.state.rebuilding||this.offset>40||this.socket?.readyState!==1){this.match!.blue.tell('同步中，指令未发送');return false}
    return this.post({type:'cmd',c})
  }
  private onStart:(session:RoomLink)=>void
@@ -145,20 +158,36 @@ export class RoomLink{
      if(join&&!/^[A-Z2-9]{8}$/.test(this.code)){this.status.textContent=observer?'请输入 8 位观战码':'请输入 8 位房间号';return}
      this.nickname=name.value.trim()||'领主'
      if(!observer)try{localStorage.setItem('river-crown.nick',this.nickname)}catch{}
-     this.token=this.code&&!observer?sessionStorage.getItem(slotKey(this.code))||'':''
+     const last=lastSeat()
+     this.token=this.code&&!observer?tabToken(this.code)||(last?.code===this.code?last.token:''):''
      this.connect()
    }
    elem('createRoom').onclick=()=>connect(false);elem('joinRoom').onclick=()=>connect(true)
    elem('watchRoom').onclick=()=>connect(true,true)
    code.onkeydown=e=>{if(e.key==='Enter')connect(true,watch)}
-   if(code.value&&(watch||sessionStorage.getItem(slotKey(code.value))))connect(true,watch)
+   const last=lastSeat()
+   if(!watch&&last&&(!code.value||code.value===last.code)){
+     const back=button('重回房间 '+last.code,()=>{code.value=last.code;connect(true)})
+     back.id='resumeRoom'
+     elem('createRoom').after(back)
+     setTimeout(()=>back.remove(),Math.max(0,last.until-Date.now()))
+   }
+   addEventListener('pagehide',()=>{
+     if(!this.ended&&!this.viewer&&!this.retired&&this.state&&this.token){
+       try{localStorage.setItem(returnKey,JSON.stringify({code:this.code,token:this.token,
+         until:Date.now()+(this.state.started?120000:25000)}))}catch{}
+     }
+     this.ended=true;this.socket?.close()
+   })
+   addEventListener('pageshow',e=>{if(e.persisted)location.reload()})
+   if(code.value&&(watch||tabToken(code.value)))connect(true,watch)
    else if(code.value)name.focus()
  }
  private post(msg:{type:string,[key:string]:unknown}){
    if(this.viewer&&msg.type!=='watch')return false
    if(this.ended||this.socket?.readyState!==1)return false
    const hello=msg.type==='join'||msg.type==='watch'
-   this.socket.send(JSON.stringify({...msg,round:this.state?.round,...(hello&&{series:true,chatAfter:this.chatId,cp:1,
+   this.socket.send(JSON.stringify({...msg,round:this.state?.round,...(hello&&{series:true,rebuild:1,epoch:this.state?.epoch,chatAfter:this.chatId,cp:1,
      beforeCP:this.beforeCP,archive:true,missingPrefix:this.missingPrefix,mounted:!!this.match})}))
    return true
  }
@@ -171,6 +200,13 @@ export class RoomLink{
    this.message(text)
    const where=this.match?this.banner:this.status
    where.append('　',link('重新进入大厅',base),'　',link('主菜单','./'))
+ }
+ private forgetSeat(){
+   try{
+     if(tabToken(this.code)===this.token)sessionStorage.removeItem(slotKey(this.code))
+     if(lastSeat()?.token===this.token)localStorage.removeItem(returnKey)
+   }catch{}
+   this.token=''
  }
  private connect(){
    if(this.ended||this.socket&&this.socket.readyState<2)return
@@ -186,9 +222,9 @@ export class RoomLink{
      discard=true
      if(this.ended||this.retired||ws!==this.socket)return
      this.armed=false
-     if(e.code===4003||e.code===4008||e.code===4001){this.fail('已离开房间');return}
+     if(e.code===4003||e.code===4008||e.code===4001){this.forgetSeat();this.fail('已离开房间');return}
      if(!this.token&&!(this.viewer&&this.state)){this.message('无法连接游戏服，请稍后重试');return}
-     this.message(this.viewer?'连接中断，正在恢复观战…':'连接中断，正在重连 · 席位保留 '+(this.state.started?120:25)+' 秒')
+     this.message(this.viewer?'连接中断，正在恢复观战…':'连接中断，正在重连 · 席位保留 '+(this.state?.started?120:25)+' 秒')
      setTimeout(()=>this.connect(),this.delay);this.delay=Math.min(8000,this.delay*1.6)
    }
    // Decode an optional snapshot before consuming any tail rows/live messages.
@@ -212,7 +248,13 @@ export class RoomLink{
        }
        return
      }
-     if(m.type==='error'){this.fail(m.text);return}
+     if(m.type==='error'){
+       if(m.code==='SEAT_EXPIRED'){
+         this.forgetSeat()
+         if(!this.state&&!m.started){discard=true;ws.close();this.connect();return}
+       }
+       this.fail(m.text);return
+     }
      if(m.type==='retired'){
        if(m.text)this.fail(m.text)
        else this.retired=true // Keep playing the already queued turns through the result.
@@ -220,10 +262,13 @@ export class RoomLink{
      }
      if(m.type==='welcome'){
        if(!!m.state.watching!==this.viewer){this.fail('观战身份不符');return}
-       if(this.match&&(this.state.round!==m.state.round||m.reloadCP)){this.reenter();return}
+       if(this.match&&(this.state.round!==m.state.round||this.state.epoch!==m.state.epoch||m.reloadCP)){this.reenter();return}
        this.state=m.state;this.me=m.you;this.code=m.state.code;this.token=m.token||''
        this.pending=m.through;this.delay=700;accepted=true
-       if(!this.viewer)sessionStorage.setItem(slotKey(this.code),this.token)
+       if(!this.viewer)try{
+         sessionStorage.setItem(slotKey(this.code),this.token)
+         if(lastSeat()?.token===this.token)localStorage.removeItem(returnKey)
+       }catch{}
        history.replaceState(null,'',(this.viewer?'#online-watch=':'#online=')+this.code)
        if(m.checkpoint&&this.state.map===battlefield){
          const cp=m.checkpoint
@@ -261,11 +306,11 @@ export class RoomLink{
        if(!this.viewer&&this.pending>0)this.recovering=true
        const resuming=!!this.match
        this.update()
-       if(resuming&&!this.viewer)this.post({type:this.match!.winner?'ended':'loaded'})
+       if(resuming&&!this.viewer&&!this.syncing)this.loaded()
        return
      }
      if(m.type==='room'){
-       if(this.match&&m.round!==this.state.round){this.reenter();return}
+       if(this.match&&(m.round!==this.state.round||m.epoch!==this.state.epoch)){this.reenter();return}
        this.me=m.you;this.state=m;this.update();return
      }
      if(m.type==='hint')this.message(m.text)
@@ -313,10 +358,17 @@ export class RoomLink{
    }
    m.tick(.05)
  }
- private syncViewer(){
+ private loaded(){
+   const m=this.match!
+   if(this.state.rebuilding){
+     this.post({type:'loaded',epoch:this.state.epoch,hash:m.checksum(),ended:!!m.winner})
+     this.message('正在等待所有玩家复核战况…')
+   }else this.post({type:m.winner?'ended':'loaded'})
+ }
+ private syncBeforeMount(){
    if(this.syncing)return
    this.syncing=true
-   this.message('正在同步观战进度…')
+   this.message(this.viewer?'正在同步观战进度…':'正在恢复对局并复核战况…')
    elem('splash').hidden=false
    // Rebuild only simulation state up to the released spectator turn. Never
    // render history or start the renderer/audio while the backlog is draining.
@@ -332,7 +384,8 @@ export class RoomLink{
        this.syncing=false
        this.mount()
        if(this.match!.winner)this.keepReport()
-       this.message('')
+       if(this.viewer)this.message('')
+       else this.loaded()
      }catch(e){console.error(e);this.fail('战场载入失败，请刷新页面')}
    }
    pump()
@@ -341,7 +394,7 @@ export class RoomLink{
    const s=this.state
    if(s.started){
      if(this.match){
-       if(this.viewer&&!this.mounted)this.syncViewer()
+       if(!this.mounted)this.syncBeforeMount()
        else this.teamList()
        return
      }
@@ -351,19 +404,20 @@ export class RoomLink{
        this.restored=undefined
        if(this.viewer)this.match.revealForSpectator()
        new RemoteOrders(this.match,c=>this.command(c))
-       if(this.viewer&&this.offset>0)this.syncViewer()
-       else this.mount()
+       if((this.viewer||s.rebuilding)&&this.offset>0){this.syncBeforeMount();return}
+       this.mount()
      }catch(e){console.error(e);this.fail('战场载入失败，请刷新页面');return}
-     if(!this.viewer)this.post({type:'loaded'})
+     if(!this.viewer)this.loaded()
      return
    }
    if(this.match){this.reenter();return}
+   if(s.abortedAt)this.message('本局同步校验未通过，未判胜负。原房间和队伍已保留。')
    const host=this.me===0
    this.root.querySelector('.waiting')?.remove()
    const typing=document.activeElement===this.comms.input
    this.room.innerHTML=`<div class="joinLine"><strong id="roomCode"></strong><button id="copyInvite">复制参战链接</button></div>
      <div class="joinLine"><select aria-label="地图" id="roomMap"></select><button id="addBot">添加电脑</button></div>
-     <div id="roomSeats"></div><p>同队共享视野和城门，经济独立。不同队伍互为对手，摧毁各方初始主城获胜。开局后可在原标签页刷新重连。</p>`
+     <div id="roomSeats"></div><p>开局前可自行选队。同队共享视野和城门，经济独立。摧毁各敌队的初始主城获胜。</p>`
    try{
      const last=JSON.parse(sessionStorage.getItem('river.last.'+this.code)||'null')
      if(last?.round===s.round&&last?.rows)
@@ -402,7 +456,7 @@ export class RoomLink{
      const name=document.createElement('b'),tag=document.createElement('span')
      name.textContent=(i+1)+'　'+p.name+(i===this.me?'（我）':'');name.style.color=colors[i]
      for(let n=1;n<=8;n++)team.add(new Option('队伍 '+n,String(n)))
-     team.value=String(p.team);team.disabled=!host
+     team.value=String(p.team);team.disabled=this.viewer||!host&&i!==this.me
      team.ariaLabel='玩家 '+(i+1)+' 队伍'
      team.onchange=()=>this.post({type:'team',seat:i,team:+team.value})
      tag.textContent=!p.online?'离线':!i?'房主':p.bot?'电脑':p.ready?'已准备':'等待'
@@ -480,7 +534,8 @@ export class RoomLink{
      }
      return Math.min(time,.2)
    }
-   if(this.viewer&&this.armed&&this.offset>16){this.syncViewer();return 0}
+   if(this.state.rebuilding)return 0
+   if(this.viewer&&this.armed&&this.offset>16){this.syncBeforeMount();return 0}
    if(this.through===0)return 0
    if(this.armed&&performance.now()-this.lastSync>2800)this.message('等待同步 · '+Math.floor((performance.now()-this.lastSync)/1000)+' 秒')
    else if(this.armed&&this.banner.textContent){

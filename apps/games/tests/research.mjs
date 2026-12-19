@@ -177,7 +177,7 @@ console.log('Single charge, prerequisites, cancellation, persistence, rebuild an
    const site=add(s,'watch',-18,-15);
    const ally=s.spawn('guard',-18,-15);ally.shelter=site.id;
    const enemy=d.red.spawn('guard',-16,-15);enemy.hold=true;
-   run(d,.25);return [enemy.damage,d.visible({x:-1,z:-15})]
+   run(d,.25);assert(d.visible({x:-3,z:-15}));return [enemy.damage,d.visible({x:2,z:-15})]
  };
  const [base,visible]=watch(false),[buff,extended]=watch(true);
  assert.equal(buff,base+2);assert(!visible&&extended);

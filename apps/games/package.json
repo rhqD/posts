@@ -22,7 +22,7 @@
     "prequest": "npm run build:offline",
     "quest": "node quest-server.mjs",
     "test:quest": "node tests/quest-controllers.mjs && node tests/quest-browser.mjs",
-    "test": "node tests/fairness.mjs && node tests/packs.mjs && node tests/simulation.mjs && node tests/settlement.mjs && node tests/ages.mjs && node tests/duel.mjs && node tests/breach.mjs && node tests/military.mjs && node tests/tactics.mjs && node tests/fields-wolves.mjs && node tests/land.mjs && node tests/siege.mjs && node tests/realms.mjs && node tests/traits.mjs && node tests/motion.mjs && node tests/research.mjs && node tests/grand.mjs && node tests/grand.mjs --huge && node tests/maps.mjs && node tests/harbor.mjs && node tests/navy.mjs && node tests/diplomacy.mjs && node tests/match.mjs && node tests/checkpoints.mjs",
+    "test": "node tests/fairness.mjs && node tests/packs.mjs && node tests/simulation.mjs && node tests/settlement.mjs && node tests/walls.mjs && node tests/ages.mjs && node tests/duel.mjs && node tests/breach.mjs && node tests/military.mjs && node tests/tactics.mjs && node tests/fields-wolves.mjs && node tests/land.mjs && node tests/siege.mjs && node tests/realms.mjs && node tests/traits.mjs && node tests/motion.mjs && node tests/research.mjs && node tests/grand.mjs && node tests/grand.mjs --huge && node tests/maps.mjs && node tests/harbor.mjs && node tests/navy.mjs && node tests/diplomacy.mjs && node tests/match.mjs && node tests/checkpoints.mjs",
     "rooms": "node mcp/cli.mjs",
     "mcp": "node mcp/server.mjs",
     "bench:balance": "node tests/balance.mjs",

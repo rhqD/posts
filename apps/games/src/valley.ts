@@ -14,10 +14,12 @@ import {Settlement,Kind,Source,catalogue,roles,Site,Person,Point,treeScale,gap} 
 import {vessel,mounted,wheeled,rankNames,Role,allRoles,belongs} from './roster';
 import {maxAge} from './progression';
 import {Duel,health,maximum,span,buildingRange} from './duel';
-import {barrier,isWall,panelSize,planned} from './walls';
+import {barrier,isWall,panelSize,planned,wallAxes,fullWall,wallSize} from './walls';
+import {snap} from './plots';
 import type {Panel} from './walls';
 import {PlotGuide} from './plot-guide';
 import {WallMarks} from './wall-mark';
+import {WallBlocks,wallBlock} from './wall-blocks';
 import {drawRally} from './rally';
 import {estate,siteFrame,streamers} from './estates';
 import {depositModel} from './people';
@@ -171,6 +173,7 @@ export class Valley{
  }
  get rally(){const s=this.focus;return s?.building&&!s.removed&&!s.enemy&&s.progress===1?s.rally:undefined}
  private readonly plans=new WallMarks();
+ private readonly blocks=new WallBlocks(this.scene);
  private readonly guide=new PlotGuide();
  private checkHint=0
  private hint?:Point
@@ -191,7 +194,7 @@ export class Valley{
    const q=this.hint
    if(!q||Math.hypot(q.x-p.x,q.z-p.z)>5)return
    const trial=sim.placement(k,q.x,q.z,p.rotation,from)
-   if(!trial.reason)return trial.plot
+   if(!trial.reason&&!trial.deferred)return trial.plot
  }
  private readonly stroke=new WallMarks(this.plans.mesh.material);
  ghostColor=new T.MeshBasicMaterial({transparent:true,opacity:.5,depthWrite:false});
@@ -363,6 +366,38 @@ export class Valley{
    }
    return hit
  }
+ // Use the actual rail under the pointer, even if the ray hits the ground
+ // several cells beyond it. Never pull a junction to the panel's centre.
+ wallPoint(p:Point,ray:T.Ray){
+   const pick=this.picker;
+   pick.ray.copy(ray);
+   pick.far=ray.origin.distanceTo(this.projection.set(p.x,ground(p),p.z))+.2;
+   const reach=Math.min(60,6+6/Math.max(.1,-ray.direction.y));
+   let anchor=p;
+   for(const s of this.sim.nearby(p,reach)){
+     if(s.removed||!barrier(s.kind)||!this.sim.owns(s)||planned(s)||this.duel&&!this.duel.visible(s))continue;
+     const {origin,direction}=ray;
+     if(Math.abs((s.x-origin.x)*direction.z-(s.z-origin.z)*direction.x)>3)continue;
+     this.objects.get(s.id)?.traverseVisible(o=>{
+       if(!(o instanceof T.Mesh))return;
+       const hits=this.intersections;hits.length=0;
+       o.raycast(pick,hits);
+       for(const h of hits)if(h.distance<pick.far){
+         pick.far=h.distance;
+         if(s.wallMask!==undefined){anchor=s;continue}
+         const a=wallAxes(s.rotation),half=(s.span??panelSize.w)/2;
+         const t=clamp((h.point.x-s.x)*a.x+(h.point.z-s.z)*a.z,-half,half);
+         anchor={x:s.x+t*a.x,z:s.z+t*a.z}
+       }
+     })
+   }
+   return snap(anchor)
+ }
+ screenWall(x:number,z:number){
+   const p=this.view.ground(x,z);
+   this.picker.setFromCamera(new T.Vector2(x*2/innerWidth-1,1-z*2/innerHeight),this.view.camera);
+   return this.wallPoint(p,this.picker.ray)
+ }
  private previewPanels(points:Panel[],rot:number,valid:boolean[]){
    if(this.ghostKey!=='stroke'){
      this.ghost.clear();this.ghost.add(this.stroke.mesh);this.ghostKey='stroke';
@@ -370,7 +405,7 @@ export class Valley{
    }
    this.ghost.visible=true;
    this.stroke.begin();
-   for(const [i,p] of points.entries())this.stroke.draw(p,rot,valid[i]?0x79ff9c:0xff5144);
+   for(const [i,p] of points.entries())this.stroke.draw(p,rot,valid[i]?0x79ff9c:p.wallMask===0?0xffd477:0xff5144);
    this.stroke.end()
  }
  previewWall(plan:ReturnType<Settlement['wallPlan']>){
@@ -383,7 +418,7 @@ export class Valley{
  placement(k:Kind,ground:Point,rot:number,hit?:Entity,from?:Site){
    const p=k==='gate'&&hit&&'kind' in hit&&barrier(hit.kind)?hit:ground;
    const plan=this.sim.placement(k,p.x,p.z,rot,from);
-   if(this.duel&&!this.duel.visible(plan))plan.reason='需在己方视野内建造';
+   if(this.duel&&!this.duel.known(plan))plan.reason='需在己方视野内建造';
    return plan
  }
  preview(k:Kind,p:ReturnType<Settlement['placement']>,from?:Site){
@@ -399,7 +434,7 @@ export class Valley{
      const m=model(k,level,this.sim.pack);m.traverse(o=>{if(o instanceof T.Mesh){o.material=this.ghostColor;o.castShadow=false}});
      this.ghost.add(m);
    }
-   this.ghost.scale.x=(p.span??panelSize.w)/panelSize.w;
+   this.ghost.scale.x=(p.wallMask?wallSize:p.span??panelSize.w)/panelSize.w;
    this.ghostColor.color.set(valid?0x7ae8a0:0xfa5447);
    this.ghost.position.set(p.x,ground(p)+.14,p.z);this.ghost.rotation.y=rot*Math.PI*.5;
    return !!suggestion
@@ -503,7 +538,7 @@ export class Valley{
      this.flag.scale.setScalar(scale);
      this.ring(rally,.58*scale,0xffd55e)
    }
-   this.plans.begin();
+   this.plans.begin();this.blocks.begin();
    for(const raw of sim.objects){
      const s=this.duel?this.duel.observed(raw):raw
      if(raw.kind==='tree'){
@@ -526,11 +561,14 @@ export class Valley{
        if(g){this.scene.remove(g);this.objects.delete(s.id)}
        continue
      }
+     const square=s.wallMask!==undefined&&isWall(s.kind)&&s.progress===1;
+     if(s.wallMask&&s.kind==='gate')this.blocks.draw(s);
      if(table||grand&&!s.building){
        const margin=distance+58;
        const distant=table?!table.contains(s.x,s.z):far||Math.abs(s.x-target.x)>margin||Math.abs(s.z-target.z)>margin;
        if(g)g.visible=!distant;
        if(distant){
+         if(square)this.blocks.draw(s);
          if(refreshDots&&dots&&(s.kind==='fish'||s.kind==='gold'||s.kind==='rock'||s.kind==='berry')){
            const i=dots.count++;
            stamp(dots,i,s.x,ground(s)+.27,s.z,0,1.18,.97,1.18);
@@ -549,9 +587,12 @@ export class Valley{
        scene.remove(g);g=undefined
      }
      if(!g){
-       g=factionModel(s.kind,era,s.enemy,s.owner,s.building?(this.duel?.sideFor(s)??sim).pack:undefined);g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
+       g=isWall(s.kind)&&s.wallMask?wallBlock(s.kind==='palisade',s.wallMask):
+         factionModel(s.kind,era,s.enemy,s.owner,s.building?(this.duel?.sideFor(s)??sim).pack:undefined);
+       g.userData.level=era;g.userData.kind=s.kind;g.position.set(s.x,ground(s),s.z);
        g.rotation.y=s.building?s.rotation*Math.PI*.5:s.id*4.32;
        if(s.span!==undefined)g.scale.x=s.span/panelSize.w;
+       if(s.kind==='gate'&&s.wallMask)g.scale.x=wallSize/panelSize.w;
        if(s.building&&s.progress<1){
          const frame=siteFrame(s.kind as Kind);frame.name='works';
          if(s.gateBase)frame.add(factionModel(s.gateBase.kind,era,s.enemy,s.owner));
@@ -569,6 +610,10 @@ export class Valley{
          if(!part.userData.startScale)part.userData.startScale=part.scale.y;
          part.scale.y=part.userData.startScale*clamp((s.progress-.59)/.41,.05,1)
        }
+     }
+     if(square){
+       if(s.wallMask===fullWall&&g.parent){scene.remove(g);g.updateMatrixWorld(true)}
+       this.blocks.draw(s,g)
      }
      if(s.kind==='gate')g.getObjectByName('gateDoor')!.visible=!!s.locked&&s.progress===1;
      if(s.kind==='mill')g.getObjectByName('rotor')!.rotation.z=-sim.time*.56+.6;
@@ -597,7 +642,7 @@ export class Valley{
      if(s===this.focus||s===this.hover||table&&s.enemy)this.ring(s,Math.max(.89,s.w*.66),s.enemy?(this.duel?.ally(s)?0x65d99e:0xff5247):s===this.focus?0xffde8b:0xecf8e0,Math.max(.84,s.d*.68));
      stamp(this.shadow,this.shadow.count++,s.x,ground(s)+.055,s.z,0,s.w*1.04,1,s.d);
    }
-   this.plans.end();
+   this.plans.end();this.blocks.end();
    if(dots&&refreshDots){
      this.dotsRevision=sim.paths.rev;
      dots.instanceMatrix.needsUpdate=true;

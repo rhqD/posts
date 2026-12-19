@@ -1,96 +1,66 @@
-import {eachCell,footprint,step,world} from './plots';
-import type {Plot} from './plots';
-import {barrier,panelSize,wallAxes} from './walls';
-import type {Panel,wallLine} from './walls';
+import {covers,footprint,resourceHalf,step,tile} from './plots';
+import {barrier,fullWall,wallSize} from './walls';
+import type {Panel} from './walls';
 import type {Point,Settlement,Site} from './settlement';
-import {buildEdge} from './scale';
+import {boundary} from './scale';
 
-type Contact={lo:number,hi:number,tree:boolean,plot:Plot};
-const reach=panelSize.w; // at most one section beyond the pointer
-const eps=1e-7;
+type Visible=(p:Point)=>boolean;
+const cells=wallSize/step;
+const coord=(n:number)=>Math.round(tile(n)/cells);
+export const wallSnap=(p:Point)=>({x:coord(p.x)*wallSize,z:coord(p.z)*wallSize});
 
-// Intersect the actual occupied cells with the strip swept by a drag.
-// Distances run along the wall, in world units, starting at the first click.
-// A tree's visual scale and the direction of the drag do not affect its edge.
-function contact(s:Site,start:Point,axis:Point):Contact|undefined{
- let lo=Infinity,hi=-Infinity;
- const plot=footprint(s);
- eachCell(plot,(i,j)=>{
-   const x=world(i)-start.x,z=world(j)-start.z;
-   if(Math.abs(z*axis.x-x*axis.z)>=(panelSize.d+step)/2-eps)return;
-   const t=x*axis.x+z*axis.z;
-   lo=Math.min(lo,t);hi=Math.max(hi,t)
- });
- if(lo<=hi)return {lo,hi,tree:s.kind==='tree',plot}
+// One square is three by three navigation cells. Existing terrain and
+// buildings still own their cells. The mask preserves that boundary when
+// a tree is felled, a foundation is cancelled or an old panel is broken.
+export function wallPost(town:Settlement,p:Point,visible?:Visible){
+ const center=wallSnap(p),x=tile(center.x),z=tile(center.z);
+ let wallMask=fullWall,woods=false;
+ if(!(Math.max(Math.abs(center.x),Math.abs(center.z))<=boundary+wallSize)||visible&&!visible(center))
+   return {point:{...center,wallMask},woods};
+ for(const s of town.nearby(center,9)){
+   if(s.removed||s.deferred&&!town.owns(s)||Math.abs(s.x-center.x)>9||Math.abs(s.z-center.z)>9)continue;
+   if((!s.building&&resourceHalf(s.kind)===undefined)||s.kind==='field'||visible&&!visible(s))continue;
+   const b=footprint(s);
+   if(x+1<b.left||x-1>b.right||z+1<b.top||z-1>b.bottom)continue;
+   const before=wallMask;
+   for(let j=0;j<3;j++)for(let i=0;i<3;i++)
+     if(covers(b,x+i-1,z+j-1))wallMask&=~(1<<(i+3*j));
+   if(before!==wallMask&&s.kind==='tree')woods=true;
+   if(!wallMask)break
+ }
+ return {point:{...center,wallMask},woods}
 }
 
-// Staggered trees can touch at a corner while projecting to disjoint
-// intervals. Avoid billing a sliver of wall inside that same tree cluster.
-function joined(a:Contact,b:Contact){
- const p=a.plot,q=b.plot;
- return a.tree&&b.tree&&p.right+1>=q.left&&p.bottom+1>=q.top&&
-   q.right+1>=p.left&&q.bottom+1>=p.top
-}
-
-// Fit the clear runs between woods. Existing friendly sections are retained
-// so a second drag can fill a gap in a saved wall without replacing it.
-export function fitWoodlines(start:Point,end:Point,line:ReturnType<typeof wallLine>,town:Settlement,visible?:(p:Point)=>boolean){
- const dx=end.x-start.x,dz=end.z-start.z,distance=Math.hypot(dx,dz);
- if(!(distance>=step&&distance<=2*Math.SQRT2*buildEdge+reach))return;
- const rot=(4-Math.atan2(dz,dx)*2/Math.PI)%4,axis=wallAxes(rot);
- const obstacles:Contact[]=[],seen=new Set<number>();
- for(const p of line.points){
-   for(const s of town.nearby(p,8)){
-     if(s.removed||Math.abs(p.x-s.x)>8||Math.abs(p.z-s.z)>8||seen.has(s.id))continue;
-     if(s.kind!=='tree'&&(!barrier(s.kind)||!town.owns(s)))continue;
-     seen.add(s.id);
-     if(visible&&!visible(s))continue;
-     const b=contact(s,start,axis);
-     if(!b||b.lo>distance+reach||b.hi< -reach)continue;
-     obstacles.push(b);
-   }
- }
- // Merge overlapping projections and clusters of touching tree cells.
- // Track all recent contacts, since the furthest projection need not be
- // the tree that touches the next one in a staggered woodline.
- const runs:{lo:number,hi:number,tree:boolean}[]=[];
- obstacles.sort((a,b)=>a.lo-b.lo);
- for(let i=0;i<obstacles.length;i++){
-   const b=obstacles[i],last=runs[runs.length-1];
-   let connected=!!last&&b.lo<=last.hi+step+eps;
-   for(let j=i-1;j>=0&&!connected&&obstacles[j].lo>=b.lo-8;j--)
-     connected=joined(obstacles[j],b);
-   if(connected){last.hi=Math.max(last.hi,b.hi);last.tree||=b.tree}
-   else runs.push({lo:b.lo,hi:b.hi,tree:b.tree})
- }
- let left:typeof runs[number]|undefined,right:typeof runs[number]|undefined;
- for(const b of runs){
-   if(b.lo<=eps)left=b;
-   if(b.hi>=distance-eps){right=b;break}
- }
- // Ordinary drags and single clicks must still allow a deliberate lane.
- const between=left&&right&&(left.tree||right.tree);
- if(!between&&!(left?.tree&&left.hi>=0)&&!(right?.tree&&right.lo<=distance))return;
- const first=left?.hi??-panelSize.w/2,last=right?.lo??distance+panelSize.w/2;
+// The nearest tile on each major-axis step gives an 8-connected line.
+// Interpolating absolute integer coordinates keeps half-way ties identical
+// in both directions. Only work order and spending order reverse.
+export function wallStroke(town:Settlement,a:Point,b:Point,visible?:Visible){
  const points:Panel[]=[];
- const fit=(a:number,b:number)=>{
-   const length=b-a;
-   if(length<=eps)return;
-   const n=Math.max(1,Math.ceil((length-step-eps)/panelSize.w));
-   const span=length/n;
-   for(let i=0;i<n;i++){
-     const t=a+(i+.5)*span;
-     points.push({x:start.x+axis.x*t,z:start.z+axis.z*t,span})
-   }
- };
- // The half-cell inset is the inverse of the padding in plots.covers.
- // Never claim a tree cell, even after cutting the same tree down later.
- let from=first+(left?step/2:0);
- for(const b of runs){
-   if(b.hi<=first+eps||b.lo>=last-eps)continue;
-   fit(from,b.lo-step/2);
-   from=b.hi+step/2
+ if(!(Math.max(Math.abs(a.x),Math.abs(a.z),Math.abs(b.x),Math.abs(b.z))<=boundary))
+   return {rot:0,points,fitted:false,woods:false,reason:'超出可建设范围'};
+ const x=coord(a.x),z=coord(a.z),dx=coord(b.x)-x,dz=coord(b.z)-z;
+ const n=Math.max(Math.abs(dx),Math.abs(dz)),den=n||1;
+ let fitted=false,woods=false;
+ for(let k=0;k<=n;k++){
+   const p={x:Math.round((x*den+k*dx)/den)*wallSize,z:Math.round((z*den+k*dz)/den)*wallSize};
+   const post=wallPost(town,p,visible);
+   fitted||=post.point.wallMask!==fullWall;
+   woods||=post.woods;
+   if(post.point.wallMask)points.push(post.point)
  }
- fit(from,last-(right?step/2:0));
- return {points,rot}
+ return {rot:0,points,fitted,woods}
+}
+
+// A wall has no facing. Only a gate or siege bridge needs to know the
+// direction of the line. Legacy panels keep their original orientation.
+export function wallDirection(town:Settlement,wall:Site){
+ if(wall.wallMask===undefined)return wall.rotation;
+ const weights=[0,0,0,0];
+ for(const s of town.nearby(wall,4)){
+   if(s.removed||s===wall||!barrier(s.kind)||s.owner!==wall.owner||!!s.enemy!==!!wall.enemy)continue;
+   const x=s.x-wall.x,z=s.z-wall.z;
+   if(Math.max(Math.abs(x),Math.abs(z))>wallSize+.01||!x&&!z)continue;
+   weights[x===0?2:z===0?0:x*z<0?1:3]++
+ }
+ return weights.indexOf(Math.max(...weights))*.5
 }

@@ -10,7 +10,7 @@ s.units=[];d.red.units=[]
 const foot=s.spawn('guard',-21,29),cart=s.spawn('siegetower',-17,28)
 foot.damage=cart.damage=1;foot.stance='passive'
 const wall=d.red.add('wall',-13,28,1,3,true)
-wall.rotation=1;wall.span=3
+wall.damage=1;wall.rotation=1;wall.span=3
 s.paths.buildings(s.structures)
 const browser=await chromium.launch({channel:'chrome',args:['--enable-gpu','--disable-background-timer-throttling']})
 try{

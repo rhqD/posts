@@ -1,7 +1,7 @@
 import * as T from 'three';
 import {boundary} from './scale';
 import {clamp,surface} from './map';
-import {planned} from './walls';
+import {isWall,planned} from './walls';
 import {gap,treeScale,Person,Point} from './settlement';
 import {mounted,vessel,wheeled} from './roster';
 import type {TreeClearance} from './table-frame';
@@ -156,12 +156,13 @@ export class TablePointer{
      }else if(planned(s)){
        if(!s.enemy&&gap(v,s)<.08)mark(s,d)
      }else if(s.building){
-       const h=s.progress<1?1.65:(roofs[s.kind]??4.3);
+       const wallHeight=s.wallMask&&isWall(s.kind)?w.objects.get(s.id)?.userData.wallHeight:undefined;
+       const h=s.progress<1?1.65:(wallHeight??roofs[s.kind]??4.3);
        const box=this.box;
        box.min.set(s.x-s.w*.47,y-.12,s.z-s.d*.47);
-       box.max.set(s.x+s.w*.47,y+h*.72,s.z+s.d*.47);
+       box.max.set(s.x+s.w*.47,y+h*(wallHeight ? .96 : .72),s.z+s.d*.47);
        if(r.intersectBox(box,q))mark(s,r.origin.distanceTo(q));
-       if(h>2)capsule(s,y,h,Math.min(s.w,s.d)*.2)
+       if(!wallHeight&&h>2)capsule(s,y,h,Math.min(s.w,s.d)*.2)
      }else capsule(s,y,s.kind==='deer'?1.35:.73,Math.max(.6,s.w*.49))
    }
    r.at(target?best:d,this.end).applyMatrix4(this.map.matrix);
@@ -185,7 +186,8 @@ export class TablePointer{
    if(!e&&(Math.abs(v.x)>boundary||Math.abs(v.z)>boundary||!this.contains(v.x,v.z)))return;
    if(!e)r.at(d,this.end).applyMatrix4(this.map.matrix);
    beam.show(ray,this.end,e?.enemy?0xff664f:add?aqua:e?0x94ffbe:gold);
-   return {point:{x:clamp(v.x,-boundary+.5,boundary-.5),z:clamp(v.z,-boundary+.5,boundary-.5)},entity:e,flat:this.flat}
+   const point={x:clamp(v.x,-boundary+.5,boundary-.5),z:clamp(v.z,-boundary+.5,boundary-.5)};
+   return {point:isWall(this.orders.building)?this.w.wallPoint(point,r):point,entity:e,flat:this.flat}
  }
  private drag(g:Extract<Gesture,{start:T.Vector3}>,finish:T.Vector3,commit:boolean){
    const loX=Math.min(g.start.x,finish.x),hiX=Math.max(g.start.x,finish.x);

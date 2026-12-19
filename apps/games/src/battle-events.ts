@@ -46,13 +46,30 @@ export class BattleEvents{
    this.alarms.unshift({id:++this.sequence,x:p.x,z:p.z,kind,level:priority[kind],start:time,time})
    if(this.alarms.length>40)this.alarms.pop()
  }
+ private warningLevel=0
+ private lastHit=-Infinity
+ private lastWarning=-Infinity
+ private lastLevel=0
+ attackWarning(time:number){
+   const level=this.warningLevel
+   this.warningLevel=0
+   if(!level||time-this.lastHit>1)return false
+   // A higher priority hit (especially the keep) can interrupt the cooldown.
+   if(time-this.lastWarning<(level>this.lastLevel?1.2:level>=3?8:14))return false
+   this.lastWarning=time
+   this.lastLevel=level
+   return true
+ }
  hit(t:Person|Site,time:number,down:boolean){
    if('role'in t&&(down||time-(this.attacked.get(t)??-Infinity)>=4)){
      this.attacked.set(t,time)
      this.onAttack?.(t)
    }
    if(down){if('role'in t)this.lost++;else this.destroyed++}
-   this.record(t,'kind'in t?t.kind==='hall'?'capital':'building':civilian(t.role)?'workers':'battle',time)
+   const kind='kind'in t?t.kind==='hall'?'capital':'building':civilian(t.role)?'workers':'battle'
+   this.record(t,kind,time)
+   this.warningLevel=Math.max(priority[kind],time-this.lastHit<1?this.warningLevel:0)
+   this.lastHit=time
  }
  ping(p:Point,time:number){this.record(p,'ping',time)}
  spot(p:Point,time:number){this.record(p,'incursion',time)}

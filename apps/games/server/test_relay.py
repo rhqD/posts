@@ -145,6 +145,25 @@ class RoomTests(unittest.TestCase):
         self.assertFalse(r.checkpoints)
         self.assertIsNone(r.upload)
 
+    def test_guest_can_choose_own_team_without_resetting_others(self):
+        r = self.room
+        host, guest, other = r.seats[:3]
+        r.seats.pop()
+        other.ready = guest.ready = True
+        r.receive(guest, dict(type="team", team=1))
+        self.assertEqual(guest.team, 1)
+        self.assertTrue(other.ready)
+        self.assertFalse(guest.ready)
+        guest.ready = True
+        r.receive(guest, dict(type="team", seat=0, team=3))
+        r.receive(guest, dict(type="team", seat=1, team=1))
+        r.join(dict(version=r.version, name="new"))
+        self.assertEqual([host.team, guest.team], [1, 1])
+        self.assertTrue(other.ready and guest.ready)
+        r.receive(host, dict(type="team", seat=2, team=1))
+        self.assertFalse(other.ready)
+        self.assertTrue(guest.ready)
+
     def test_civilizations(self):
         r, host, guest = self.room, *self.people[:2]
         change = dict(type="civilization", seat=1, civilization="grove")
@@ -262,6 +281,66 @@ class RoomTests(unittest.TestCase):
         self.room.receive(self.people[0], dict(type="check", at=50, hash="123"))
         self.room.receive(self.people[4], dict(type="check", at=50, hash="124"))
         self.assertTrue(self.room.fail)
+
+    def mismatch(self):
+        r = self.room
+        r.seats = r.seats[:2]
+        a, b = r.seats
+        r.series = a.can_rebuild = b.can_rebuild = True
+        b.ready = True
+        r.receive(a, dict(type="start", round=0))
+        for p in r.seats:
+            r.receive(p, dict(type="loaded", round=1))
+        r.receive(a, dict(type="cmd", round=1, c=dict(op="formation", key="box")))
+        for _ in range(53):
+            r.advance(monotonic())
+        self.assertEqual(r.turn, 53)
+        self.assertTrue(r.log)
+        r.receive(a, dict(type="check", round=1, at=50, hash="1"))
+        r.receive(b, dict(type="check", round=1, at=50, hash="2"))
+        self.assertFalse(r.fail)
+        self.assertTrue(r.info(a)["rebuilding"])
+        return r, a, b
+
+    def test_rebuild_checks_current_head_before_resuming(self):
+        r, a, b = self.mismatch()
+        self.assertEqual(r.info(a)["epoch"], 53)
+        r.receive(a, dict(type="loaded", round=1, epoch=53, hash="3"))
+        r.receive(b, dict(type="loaded", round=1, epoch=50, hash="3"))
+        r.receive(a, dict(type="cmd", round=1, c=dict(op="resign")))
+        r.advance(monotonic())
+        self.assertFalse(a.resigned)
+        self.assertEqual(r.turn, 53)
+        r.receive(b, dict(type="loaded", round=1, epoch=53, hash="3"))
+        r.advance(monotonic())
+        self.assertFalse(r.info(a)["rebuilding"])
+        self.assertEqual(r.turn, 54)
+        self.assertTrue(r.log)
+        for _ in range(46):
+            r.advance(monotonic())
+        r.receive(a, dict(type="check", round=1, at=100, hash="1"))
+        r.receive(b, dict(type="check", round=1, at=100, hash="2"))
+        self.assertEqual(r.info(b)["abortedAt"], 100)
+        self.assertFalse(r.started or r.fail or r.log)
+
+    def test_rebuild_failure_or_timeout_preserves_lobby(self):
+        for timeout in (True, False):
+            self.setUp()
+            r, a, b = self.mismatch()
+            teams = [s.team for s in r.seats]
+            if timeout:
+                r.advance(r.rebuild_until + 1)
+            else:
+                r.receive(a, dict(type="loaded", round=1, epoch=53, hash="3"))
+                r.receive(b, dict(type="loaded", round=1, epoch=53, hash="4"))
+            self.assertFalse(r.started or r.fail or r.completed)
+            self.assertIs(relay.ROOMS[r.code], r)
+            self.assertEqual(r.info(b)["abortedAt"], 53)
+            self.assertEqual([s.team for s in r.seats], teams)
+            r.receive(b, dict(type="ready", round=1))
+            r.receive(a, dict(type="start", round=1))
+            self.assertEqual(r.round, 2)
+            self.assertNotIn("abortedAt", r.info(b))
 
     def test_series(self):
         r = self.room

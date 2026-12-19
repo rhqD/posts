@@ -1,7 +1,8 @@
 import {clamp,random,tau} from './map';
-type Sound='walk'|'hoof'|'wood'|'mason'|'grain'|'impact'|'chime'|'cart';
+type Sound='walk'|'hoof'|'wood'|'mason'|'grain'|'impact'|'chime'|'cart'|'alarm';
 const tones:Record<Sound,[number,number,number,number,number[]]>={
  // Length, noise decay, low-pass coefficient, transient gain, resonant modes.
+ alarm:[1.06,12,.25,0,[]],
  walk:[.19,34,.23,.63,[97,142]],hoof:[.24,51,.51,.52,[129,237,492]],
  wood:[.29,32,.66,.63,[194,310,631]],mason:[.4,56,.71,.48,[388,831,1723]],
  grain:[.29,14,.45,.68,[]],impact:[.59,25,.67,.84,[107,232,547,1207,1922]],
@@ -15,6 +16,13 @@ function sample(ctx:AudioContext,name:Sound){
  let low=0,drum=0;
  for(let i=0;i<dst.length;i++){
    const t=i/rate;
+   if(name==='alarm'){
+     // Two rising brass notes with soft attacks and a short release.
+     const second=t>=.38,age=second?t-.38:t,phase=tau*(second?392:294)*age
+     const envelope=Math.min(1,age*52)*Math.max(0,Math.min(1,((second?.68:.34)-age)*9))
+     dst[i]=envelope*(.54*Math.sin(phase)+.23*Math.sin(phase*2)+.13*Math.sin(phase*3))*Math.exp(-age*1.4)
+     continue
+   }
    low+=filter*(rng()*2-1-low);
    drum+=.032*(low-drum);
    let value=noise*(low+drum*3.2)*Math.exp(-decay*t);
@@ -72,12 +80,12 @@ export class FieldSound{
    const now=ctx.currentTime;
    if((this.limits.get(name)??-1)>now)return;
    this.ends=this.ends.filter(t=>t>now);
-   if(this.ends.length>=9&&name!=='chime')return;
+   if(this.ends.length>=9&&name!=='chime'&&name!=='alarm')return;
    this.limits.set(name,now+(name==='chime'?.75:name==='impact'?.085:name==='hoof'?.078:.106));
    if(!this.samples.has(name))this.samples.set(name,sample(ctx,name));
    const clip=ctx.createBufferSource(),volume=ctx.createGain(),stereo=ctx.createStereoPanner();
    clip.buffer=this.samples.get(name)!;
-   clip.playbackRate.value=name==='chime'?1:.82+.34*this.random();
+   clip.playbackRate.value=name==='chime'||name==='alarm'?1:.82+.34*this.random();
    volume.gain.value=gain;stereo.pan.value=clamp(pan,-.87,.87);
    clip.connect(volume).connect(stereo).connect(this.master);clip.start(now);
    this.ends.push(now+clip.buffer.duration/clip.playbackRate.value);

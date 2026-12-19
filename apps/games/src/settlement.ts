@@ -1,6 +1,6 @@
-import {barrier,planned,isWall,Wall,Panel,wallLine,wallAxes,oblique,panelsIntersect,wallGapSquared,panelSize} from './walls';
+import {barrier,planned,isWall,Wall,Panel,wallAxes,oblique,wallGapSquared,panelSize,wallSize} from './walls';
 import {type Plot,address,index,gx,gz,snap,tile,world,treeHalf,resourceHalf,footprint,oriented,overlaps,covers,eachCell,stampPlot} from './plots';
-import {fitWoodlines} from './wall-fit';
+import {wallPost,wallStroke,wallDirection} from './wall-fit';
 import {channels,dockShore,shoals,water} from './water';
 import {byId,subjectId,durability,grade,gathering,smithFamilies,Topic} from './technology';
 import {seaRows} from './geography';
@@ -26,12 +26,12 @@ export const catalogue={
  hall:{title:'城镇中心',desc:'训练村民、存放所有物资，人口上限 +8',cost:[0,180,0,120],w:7.7,d:6.4,time:27,hp:1400},
  market:{title:'集市',desc:'出售物资或用黄金购买资源',cost:[0,85,0,0],w:5.2,d:4.3,time:15,hp:630},
  academy:{title:'大学',desc:'研究建筑、营造、城防、远程与攻城科技',cost:[0,105,0,45],w:5.4,d:4.6,time:20,hp:780},
- palisade:{title:'木墙',desc:'低成本阻挡通行',cost:[0,8,0,0],...panelSize,time:3,hp:240},
+ palisade:{title:'木墙',desc:'低成本阻挡通行',cost:[0,4,0,0],w:wallSize,d:wallSize,time:1.5,hp:240},
  watch:{title:'哨站',desc:'提供视野与警戒',cost:[0,65,0,25],w:2.6,d:2.6,time:14,hp:470},
  range:{title:'射手营',desc:'训练游弓手',cost:[0,95,0,0],w:5.6,d:4.3,time:18,hp:710},
  stable:{title:'马厩',desc:'训练骑兵',cost:[0,110,0,0],w:5.8,d:4.6,time:19,hp:810},
  smith:{title:'铁匠铺',desc:'分兵种研究攻击与防护',cost:[0,75,0,30],w:4.4,d:4,time:16,hp:660},
- wall:{title:'石墙',desc:'阻挡通行',cost:[0,0,0,12],...panelSize,time:5,hp:680},
+ wall:{title:'石墙',desc:'阻挡通行',cost:[0,0,0,6],w:wallSize,d:wallSize,time:2.5,hp:680},
  gate:{title:'城门',desc:'建在己方已完工的木墙或石墙上，可锁死或允许友方通行',cost:[0,25,0,40],...panelSize,time:10,hp:610},
  castle:{title:'城堡',desc:'自动防御、驻军与训练亲卫',cost:[0,100,0,260],w:7,d:6.6,time:45,hp:2300},
  monastery:{title:'修道院',desc:'训练修士',cost:[0,130,30,0],w:5.1,d:4.8,time:22,hp:780},
@@ -67,9 +67,9 @@ export interface Site extends Point{
  // Tickets are local to one building. They order both kinds of paid work
  // and prevent a delayed cancellation from targeting the next slot.
  lastTicket?:number;tickets?:number[];waiting?:Research[];
- reseeding?:boolean; migrated?:boolean;campWood?:number;serial?:boolean;paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
+ deferred?:boolean;reseeding?:boolean; migrated?:boolean;campWood?:number;serial?:boolean;paid?:Goods[];struck?:number;pulse?:number;owner?:number;team?:number;enemy?:boolean;damage?:number;line?:Role[];flash?:number;
  gateBase?:{id:number,kind:Wall,hp:number};
- span?:number;locked?:boolean;durability?:number;level:number;upgrade?:Research;bonus?:Goods;
+ span?:number;wallMask?:number;locked?:boolean;durability?:number;level:number;upgrade?:Research;bonus?:Goods;
  id:number;kind:Source|Kind;building:boolean;w:number;d:number;amount:number;max:number;progress:number;rotation:number;
  queue:number;training:number;ready:number;fallen:number;treeIndex:number;removed:boolean; rally?:Point; rallyUnit?:number
 }
@@ -437,7 +437,13 @@ class Paths{
    return spot
  }
  // Exit at the first traversable work spot. A ring of blocked terrain cannot be jumped.
- path(u:Person,p:Point,site?:Site,people:Person[]=[]){
+ path(u:Person,p:Point,site?:Site,people:Person[]=[],otherPort?:Site):number[]|null{
+   if(site?.deferred){
+     // Approach from this builder's side. Do not require a free centre or
+     // even a free work spot in a footprint hidden by fog.
+     const f=Math.min(1,4.5/Math.max(.01,dist(u,p)))
+     return this.path(u,{x:p.x+(u.x-p.x)*f,z:p.z+(u.z-p.z)*f})??this.path(u,p)
+   }
    const team=u.team??!!u.enemy;
    const start=this.free(u,team),goal=site?-1:this.free(p,team);
    if(this.regions){
@@ -459,6 +465,8 @@ class Paths{
      const dx=gx(k)-p.x,dz=gz(k)-p.z;
      const gap2=axis?wallGapSquared(axis,dx,dz,site.span):
        sq(Math.max(0,Math.abs(dx)-site.w*.5))+sq(Math.max(0,Math.abs(dz)-site.d*.5));
+     // An overlapping delivery zone must not serve both ends of a trade.
+     if(otherPort&&gap2<=radius*radius&&gap({x:gx(k),z:gz(k)},otherPort)<=radius)return false;
      return !this.base[k]&&(!plan||gap2>.34*.34)&&(edge?exposed(edge,grid,center,k):site.kind==='field'
         ?Math.abs(dx)<=site.w*.31&&Math.abs(dz)<=site.d*.31:gap2<=radius*radius)
    }
@@ -1006,8 +1014,9 @@ export class Settlement{
    this.promote(u);this.units.push(u);return u
  }
  private lookup(id:number){return this.index?this.index.byId.get(id):this.sites.find(s=>s.id===id)}
- // The acting side's team mask, independent of local camera and spectator mode.
+ // The acting side's own mask, independent of local camera and spectator mode.
  canSee?:(p:Point)=>boolean
+ explored?:(p:Point)=>boolean
  scouted:(Point & {seat:number})[]=[]
  observe?:(s:Site)=>Site|undefined
  orderTarget(id:number){
@@ -1224,7 +1233,7 @@ export class Settlement{
      for(const s of this.nearby(p,4)){
        if(s.removed||!this.owns(s)||!barrier(s.kind)||!s.building||Math.abs(s.x-p.x)>4||Math.abs(s.z-p.z)>4)continue;
        const d=dist(s,p);
-       if(d>=best||!covers(footprint(s),i,j))continue;
+       if(d>=best||!covers(footprint(s),i,j)&&!(s.wallMask&&d<.01))continue;
        best=d;wall=s
      }
    }
@@ -1236,10 +1245,11 @@ export class Settlement{
      else if(wall.upgrade)reason='这段城墙正在施工或研究';
      else reason=this.short(catalogue.gate.cost)
    }
-   const {x,z,w,d,rotation,span}=wall??{...snap(p),...panelSize,rotation:0,span:undefined};
-   const plot=footprint({kind:'gate',x,z,w,d,rotation,span});
+   const {x,z,w,d,span,wallMask}=wall??{...snap(p),...panelSize,span:undefined,wallMask:undefined};
+   const rotation=wall?wallDirection(this,wall):0;
+   const plot=footprint({kind:'gate',x,z,w,d,rotation,span,wallMask});
    if(!this.plotSeen(plot))reason='需在己方视野内建造'
-   return {x,z,w,d,rotation,span,plot,reason,wall}
+   return {x,z,w,d,rotation,span,wallMask,plot,reason,wall,deferred:false}
  }
  camp(b:Site){
    return !!this.traits.relocate?.kinds.some(k=>k===b.kind)&&this.owns(b)&&b.building
@@ -1273,7 +1283,7 @@ export class Settlement{
  // Site searches for computer players prefer empty plots so they do not
  // repeatedly displace their own economy or a teammate's formation.
  vacant(k:Kind,x:number,z:number){
-   const p=k==='gate'?this.gatePlot({x,z}):this.checkPlot(k,snap({x,z}),0,catalogue[k].cost,this.canSee,true);
+   const p=barrier(k)?this.placement(k,x,z,0):this.checkPlot(k,snap({x,z}),0,catalogue[k].cost,this.canSee,true);
    return !p.reason&&!(this.players??[this]).some(s=>s.units.some(u=>!u.shelter&&covers(p.plot,tile(u.x),tile(u.z))))
  }
  // Read-only, shared by the placement guide and MCP. Do not snap orders to
@@ -1290,7 +1300,7 @@ export class Settlement{
    const sites:ReturnType<Settlement['placement']>[]=[]
    for(const p of candidates){
      const test=this.placement(k,p.x,p.z,rot,from)
-     if(test.reason||sites.some(t=>dist(t,test)<1.5))continue
+     if(test.reason||test.deferred||sites.some(t=>dist(t,test)<1.5))continue
      sites.push(test)
      if(sites.length>=limit)break
    }
@@ -1298,60 +1308,70 @@ export class Settlement{
  }
  placement(k:Kind,x:number,z:number,rot:number,from?:Site){
    if(k==='gate')return this.gatePlot({x,z});
+   if(isWall(k)){
+     const {point}=wallPost(this,snap({x,z}),this.canSee);
+     const test=this.checkPlot(k,point,0);
+     if(this.canSee&&!this.canSee(point)&&!this.explored?.(point))test.reason='需在己方视野内建造';
+     else if(!point.wallMask)test.reason='与建筑或资源重叠';
+     return {...test,rotation:0,span:undefined,wallMask:point.wallMask,wall:undefined}
+   }
    const test=this.checkPlot(k,snap({x,z}),rot,from?this.campCost:catalogue[k].cost);
-   if(from)test.reason=(from.kind===k?this.campBlocker(from):'营地类型不符')||test.reason;
-   return {...test,rotation:rot,span:undefined,wall:undefined}
+   // Relocating dismantles the original camp. Never do that on a guess.
+   if(from&&test.deferred)test.reason='需在己方视野内建造';
+   else if(from)test.reason=(from.kind===k?this.campBlocker(from):'营地类型不符')||test.reason;
+   return {...test,rotation:rot,span:undefined,wallMask:undefined,wall:undefined}
  }
- private checkPlot(k:Kind,{x,z,span}:Panel,rot:number,cost:readonly number[]=catalogue[k].cost,visible=this.canSee,vacancyOnly=false){
+ private checkPlot(k:Kind,{x,z,span,wallMask}:Panel,rot:number,cost:readonly number[]=catalogue[k].cost,visible=this.canSee,vacancyOnly=false,confirm?:Site){
    const spec=catalogue[k],{w,d}=oriented(span??spec.w,spec.d,rot);
-   const plot=footprint({kind:k,x,z,w,d,rotation:rot,span});
+   const plot=footprint({kind:k,x,z,w,d,rotation:rot,span,wallMask});
    let reason=this.buildingBlocker(k)||this.short(cost);
    if(!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(rot)||
      Math.abs(x)+w/2>buildEdge||Math.abs(z)+d/2>buildEdge)
      return {x,z,w,d,plot,reason:'超出可建设范围'};
-   if(!this.plotSeen(plot,visible))return {x,z,w,d,plot,reason:'需在己方视野内建造'}
+   const deferred=!confirm&&!this.plotSeen(plot,visible)
+   if(deferred&&(vacancyOnly||!this.explored||!this.plotSeen(plot,this.explored)))
+     return {x,z,w,d,plot,reason:'需在己方视野内建造'}
    if(!reason&&k==='dock'&&(!dockShore(x,z)||bridges.some(m=>Math.abs(z-m)<5&&Math.abs(x-river(m))<10)))reason='请将船坞中心放在岸线上，避开桥梁';
    // AI scans hundreds of plots and only needs a boolean. Reject occupied
    // sites before sampling terrain, keeping the usual error order for players.
-   const conflict=()=>this.nearby({x,z},14).some(s=>{
-     if(s.removed||Math.abs(x-s.x)>14||Math.abs(z-s.z)>14||!overlaps(plot,footprint(s)))return false;
-     return !(barrier(k)&&barrier(s.kind))||panelsIntersect(x-s.x,z-s.z,rot,s.rotation,span,s.span)
-   })?'与建筑或资源重叠':'';
+   const conflict=()=>this.nearby({x,z},14).some(s=>
+     s!==confirm&&!s.removed&&Math.abs(x-s.x)<=14&&Math.abs(z-s.z)<=14&&
+     (!s.deferred||this.owns(s))&&(!deferred||s.building&&this.owns(s))&&overlaps(plot,footprint(s))
+   )?'与建筑或资源重叠':'';
    if(!reason&&vacancyOnly)reason=conflict();
    if(!reason&&k!=='dock'){
      const y=land(x,z);
      eachCell(plot,(i,j)=>{
        if(reason)return;
        const a=world(i),b=world(j),coast=bank(a,b);
-       if(islands&&coast<1.16)reason='海面上不可建设';
-       else if(coast<1.16||bridges.some(m=>Math.abs(b-m)<2.1&&Math.abs(a-river(m))<6.8))reason='河道和桥梁上不可建设';
-       else if(Math.abs(land(a,b)-y)>.82)reason='地面起伏太大'
+       if(islands&&coast<.85)reason='海面上不可建设';
+       else if(coast<.85||bridges.some(m=>Math.abs(b-m)<2.1&&Math.abs(a-river(m))<6.8))reason='河道和桥梁上不可建设';
+       else if(Math.abs(land(a,b)-y)>1.08)reason='地面起伏太大'
      })
    }
    if(!reason&&!vacancyOnly)reason=conflict();
-   if(!reason&&!barrier(k)){
+   if(!reason&&!deferred&&!barrier(k)){
      for(const side of this.players??[this.rival]){
        if(!side||side===this||this.friendlyTo?.(side))continue;
        if(side.units.some(u=>!u.shelter&&covers(plot,tile(u.x),tile(u.z)))){reason='敌方单位占据此处';break}
      }
    }
-   return {x,z,w,d,plot,reason}
+   return {x,z,w,d,plot,reason,deferred}
  }
- wallPlan(k:Wall,start:Point,end:Point,rotation:number,visible=this.canSee){
-   const spec=catalogue[k],a=snap(start),b=snap(end),line=wallLine(a,b,rotation);
-   const fit=fitWoodlines(a,b,line,this,visible);
-   const {points,rot}=fit??line;
-   let reason='';
-   const sites=[],plots=[],valid:boolean[]=[];
+ wallPlan(k:Wall,start:Point,end:Point,_rotation:number,visible=this.canSee){
+   const spec=catalogue[k],line=wallStroke(this,snap(start),snap(end),visible);
+   const {points,rot,fitted,woods}=line;
+   let reason=line.reason??'';
+   const sites=[],plots=[],valid:boolean[]=[],errors:string[]=[];
    for(const p of points){
      const test=this.checkPlot(k,p,rot,spec.cost,visible);
-     const error=visible&&!visible(p)?'需在己方视野内建造':test.reason||this.short(spec.cost.map(n=>n*(sites.length+1)));
-     plots.push(test.plot);valid.push(!error);
+     const error=visible&&!visible(p)&&!this.explored?.(p)?'需在己方视野内建造':test.reason||this.short(spec.cost.map(n=>n*(sites.length+1)));
+     plots.push(test.plot);valid.push(!error);errors.push(error);
      if(error){reason||=error;continue}
-     sites.push({...p,w:test.w,d:test.d})
+     sites.push({...p,w:test.w,d:test.d,deferred:test.deferred})
    }
-   if(fit&&!points.length)reason='墙线已被树林或城墙占满';
-   return {points,rot,sites,plots,valid,reason,fitted:!!fit,cost:spec.cost.map(n=>n*sites.length)}
+   if(fitted&&!points.length)reason='墙线已被占满';
+   return {points,rot,sites,plots,valid,errors,reason,fitted,woods,cost:spec.cost.map(n=>n*sites.length)}
  }
  build(k:Kind,x:number,z:number,rot:number,party:Person[],append=false){
    const plan=this.placement(k,x,z,rot);
@@ -1397,16 +1417,18 @@ export class Settlement{
    }
    return routes
  }
- private construct(k:Kind,sites:(Panel & {w:number,d:number})[],rot:number,party:Person[],append:boolean,wall?:Site,migrated=false){
+ private construct(k:Kind,sites:(Panel & {w:number,d:number,deferred?:boolean})[],rot:number,party:Person[],append:boolean,wall?:Site,migrated=false){
    const workers=party.filter(u=>builder(u.role)&&!u.shelter&&this.owns(u));
    if(!workers.length){this.tell('请先选择村民');return}
    // Reserve each footprint and price independently. Plans leave both grids open.
    const batch:Site[]=[];
-   for(const {x,z,w,d,span} of sites){
-     const exits=barrier(k)?undefined:this.departures(footprint({kind:k,x,z,w,d,rotation:rot}));
-     if(!barrier(k)&&!exits){this.tell('周围没有可让行的位置');return}
+   for(const {x,z,w,d,span,wallMask,deferred} of sites){
+     const exits=deferred||barrier(k)?undefined:this.departures(footprint({kind:k,x,z,w,d,rotation:rot}));
+     if(!deferred&&!barrier(k)&&!exits){this.tell('周围没有可让行的位置');return}
      const b=this.add(k,x,z,w,d,true);
+     if(deferred)b.deferred=true
      if(span!==undefined)b.span=span;
+     if(wallMask!==undefined)b.wallMask=wallMask;
      b.rotation=rot;b.progress=0;if(migrated){b.migrated=true;b.campWood=this.campCost[1]}
      // The old wall remains the physical barrier until the gate opens.
      // Only retire its ID after a builder can reach the new foundation.
@@ -1415,7 +1437,7 @@ export class Settlement{
        b.damage=wall.damage
      }
      if(!planned(b)&&!wall)this.paths.buildings(this.structures);
-     if(workers.some(u=>{
+     if(deferred||workers.some(u=>{
        const end=exits?.get(u)?.[0]??u.exitRoute?.[0];
        return this.paths.path(end===undefined?u:{...u,x:gx(end),z:gz(end)},b,b)
      })){
@@ -1436,12 +1458,41 @@ export class Settlement{
        (u.orders??=[]).push({x:b.x,z:b.z,mode:'move',site:b.id,construction:true})
      }
    }
-   return batch
+   const first=batch[0]
+   if(first.deferred&&!workers.some(u=>u.target===first.id||u.orders?.some(o=>o.site===first.id))){
+     this.cancel(first);this.orderFailed('村民走不到这块地')
+     batch.shift()
+   }
+   return batch.length?batch:undefined
+ }
+ // A grey-fog reservation is private. It gives no vision, blocks no paths
+ // and moves no occupants until a builder can survey the actual location.
+ private confirmSite(b:Site){
+   const k=b.kind as Kind
+   const plan=this.checkPlot(k,b,b.rotation,[0,0,0,0],this.canSee,false,b)
+   const exits=plan.reason||barrier(k)?undefined:this.departures(plan.plot)
+   if(plan.reason||!barrier(k)&&!exits){
+     this.cancel(b)
+     this.orderFailed(plan.reason||'周围没有可让行的位置')
+     return
+   }
+   delete b.deferred
+   if(exits)for(const [u,route] of exits)u.exitRoute=route
+   if(!barrier(k))this.paths.buildings(this.structures)
+   // A pending route was only to the survey point. Recompute work spots,
+   // including field interiors and the correct side of a planned wall.
+   let assigned=false
+   for(const u of this.units)if(u.job==='build'&&u.target===b.id){
+     if(this.task(u,'build',b))assigned=true
+     else this.stop(u)
+   }
+   if(!assigned){this.cancel(b);this.orderFailed('村民走不到这块地')}
  }
  cancel(b:Site){
    if(!b.building||!this.owns(b)||b.removed||b.progress===1)return;
    // Pre-pack relocation sites always cost 20 wood.
-   this.pay(b.migrated?[0,b.campWood??20,0,0]:catalogue[b.kind as Kind].cost,-1);
+   const refund=catalogue[b.kind as Kind].cost;
+   this.pay(b.migrated?[0,b.campWood??20,0,0]:isWall(b.kind)&&b.wallMask===undefined?refund.map(n=>n*2):refund,-1);
    if(b.reseeding){
      delete b.reseeding;b.progress=1
      for(const u of this.units){
@@ -1585,6 +1636,7 @@ export class Settlement{
    }
    if(u.job==='trade'&&s){
      const next=this.site(s.id===u.originMarket?u.tradeHub!:u.originMarket!);
+     if(next&&u.work+1e-7<dist(s,next)/roles[u.role].speed)return;
      if(next&&u.leg){
        const gold=4+Math.floor(dist(s,next)/6);
        this.stock[2]+=gold;this.delivered[2]+=gold;this.income(s,2,gold)
@@ -1599,11 +1651,16 @@ export class Settlement{
    delete u.scouting;delete u.boarding;delete u.landPassengers;delete u.bridgeAt;
    u.route=[];u.job='idle';u.target=0;u.destination=null;u.moving=false;u.work=0;u.resume=0
  }
+ private oppositePort(u:Person,s?:Site){
+   if(u.role!=='merchant'||!s||u.originMarket===undefined||u.tradeHub===undefined)return;
+   const other=this.site(s.id===u.originMarket?u.tradeHub:u.originMarket);
+   return other&&dist(other,s)<12?other:undefined
+ }
  task(u:Person,job:Job,p:Point|Site,resume=0){
    if(vessel(u.role))return this.sail(u,p);
    const s='kind' in p?p:undefined;
    const end=u.exitRoute?.[0];
-   const route=this.paths.path(end===undefined?u:{...u,x:gx(end),z:gz(end)},p,s,this.units);
+   const route=this.paths.path(end===undefined?u:{...u,x:gx(end),z:gz(end)},p,s,this.units,job==='trade'?this.oppositePort(u,s):undefined);
    if(!route)return false;
    u.job=job;u.target=s?.id||0;u.destination={x:p.x,z:p.z};u.resume=resume;u.route=route;
    u.work=0;u.rev=this.paths.rev;u.moving=route.length>0;return true
@@ -1759,7 +1816,11 @@ export class Settlement{
    }
    if(s){
      if(u.role==='merchant'&&(s.kind==='market'||s.kind==='hall'))return this.tradeRoute(u,s);
-     if(builder(u.role)&&s.progress<1)return this.task(u,'build',s);
+     if(builder(u.role)&&s.progress<1){
+       if(this.task(u,'build',s))return true
+       if(s.deferred&&!this.units.some(v=>v.job==='build'&&v.target===s.id||v.orders?.some(q=>q.site===s.id)))this.cancel(s)
+       return false
+     }
      if(builder(u.role)&&s.kind==='field'&&!s.amount)return this.replant(u,s)
      if(builder(u.role)&&s.building&&s.damage)return this.task(u,'repair',s);
      if(canGather(u,s)&&isSource(s))return this.collect(u,s);
@@ -1917,7 +1978,17 @@ export class Settlement{
    // Keep the same ordering on all peers. Only repair crews may spend wood.
    const sites=this.buildings.filter(b=>b!==s&&dist(u,b)<=25&&(b.progress<1||repairing&&b.damage&&this.stock[1]>0));
    sites.sort((a,b)=>gap(u,a)-gap(u,b)||a.id-b.id);
-   for(const b of sites)if(this.task(u,b.progress<1?'build':'repair',b))return
+   // Automatic help has a small crew budget. Explicit assignments and
+   // queued construction above still honour the player's entire selection.
+   for(const b of sites){
+     let slots=b.kind==='field'?1:2;
+     for(const v of this.units){
+       if(v.target!==b.id||v.job!=='build'&&v.job!=='repair')continue;
+       slots--;
+       if(!slots)break
+     }
+     if(slots&&this.task(u,b.progress<1?'build':'repair',b))return
+   }
  }
  private finishBuilding(s:Site){
    for(const u of this.units)if(u.job==='build'&&u.target===s.id)this.finishWork(u,s)
@@ -2032,6 +2103,9 @@ export class Settlement{
        }
      }
      if(u.returning&&u.job==='idle'){delete u.returning;delete u.anchor}
+     // Each trade leg takes at least the centre-to-centre travel time.
+     // task/sail reset work on departure. Saving or repathing preserves it.
+     if(u.job==='trade')u.work+=dt;
      if(vessel(u.role)){this.navigation(u,dt);continue}
      if(u.escort&&Math.round(this.time*20)%6===0){
        const leader=this.units.find(t=>t.id===u.escort&&!t.shelter);
@@ -2052,10 +2126,18 @@ export class Settlement{
        this.finishWork(u,s);continue
      }
      if((u.target&&!s)||!u.destination&&u.rev!==this.paths.rev){this.resetOrders(u);continue}
+     if(s?.deferred&&u.job==='build'&&(!u.route.length||dist(u,s)<=5)){
+       if(this.canSee?.(s)){this.confirmSite(s);continue}
+       if(!u.route.length){
+         if(dist(u,s)>8){this.cancel(s);this.orderFailed('村民走不到这块地')}
+         continue
+       }
+     }
      if(u.rev!==this.paths.rev&&this.paths.clearRoute(u))u.rev=this.paths.rev;
      if(u.rev!==this.paths.rev){
-       const route=this.paths.path(u,u.destination!,s,this.units);
+       const route=this.paths.path(u,u.destination!,s,this.units,u.job==='trade'?this.oppositePort(u,s):undefined);
        if(!route){
+         if(s?.deferred&&!this.units.some(v=>v!==u&&v.job==='build'&&v.target===s.id))this.cancel(s)
          if(u.job==='collect'&&s?.kind==='tree'&&this.collect(u,s))continue;
          this.events.unreachable(u,this.time,'PATH_BLOCKED',u.command??u.target)
          this.stop(u);delete u.command;delete u.breach;delete u.march;delete u.chasing
@@ -2088,6 +2170,7 @@ export class Settlement{
        const market=this.site(u.originMarket!),hall=this.site(u.tradeHub!);
        if(!market||!hall||u.orders?.length){this.stop(u);continue}
        const atHall=s.id===hall.id;
+       if(u.work+1e-7<dist(hall,market)/this.speedOf(u.role,u))continue;
        if(atHall){
          const gain=3+Math.floor(dist(hall,market)/4)+3*(u.rank||0);
          this.stock[2]+=gain;this.delivered[2]+=gain;this.income(hall,2,gain)
@@ -2125,7 +2208,7 @@ export class Settlement{
        }
      }else if(u.job==='build'){
        const start=planned(s);
-       const seconds=s.reseeding?this.reseedSeconds:catalogue[s.kind as Kind].time*(s.migrated?(this.traits.relocate?.timePercent??100)/100:1);
+       const seconds=s.reseeding?this.reseedSeconds:catalogue[s.kind as Kind].time*(s.migrated?(this.traits.relocate?.timePercent??100)/100:isWall(s.kind)&&s.wallMask===undefined?2:1);
        s.progress=Math.min(1,s.progress+dt*(this.learned.has('works1')?1.25:1)/seconds);
        if(start&&s.progress>0){this.paths.startWall(s);this.clearFootprint(s)}
        if(s.progress===1){

@@ -27,11 +27,20 @@ export async function sha(input:Uint8Array<ArrayBuffer>){
  const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',input))
  return Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('')
 }
+// Restoring JSON drops undefined fields. If a later command assigns one,
+// its insertion order can differ even though both worlds are identical.
+// Only normalize for comparisons. Array order and the payload are untouched.
+export function comparisonValue(v:unknown){
+ if(typeof v==='number')return Number.isInteger(v)?v:Math.round(v*1e6)/1e6
+ if(!v||typeof v!=='object'||Array.isArray(v))return v
+ const result:Record<string,unknown>=Object.create(null)
+ for(const key of Object.keys(v).sort())result[key]=(v as Record<string,unknown>)[key]
+ return result
+}
 // V8 versions can disagree in the last bit of trigonometric values. Compare
 // at Match.checksum precision, but preserve all original bits in the payload.
 export function witness(d:unknown){
- return sha(new TextEncoder().encode(JSON.stringify(d,(_,v)=>
-   typeof v==='number'&&!Number.isInteger(v)?Math.round(v*1e6)/1e6:v)))
+ return sha(new TextEncoder().encode(JSON.stringify(d,(_,v)=>comparisonValue(v))))
 }
 
 export async function prepare(text:string,upload:boolean){

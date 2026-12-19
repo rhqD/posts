@@ -78,7 +78,9 @@ masonry.onBeforeCompile=s=>{
  s.vertexShader=vary+'attribute float surfaceType;\n'+s.vertexShader.replace('#include <begin_vertex>',`
     #include <begin_vertex>
     localP=position;faceN=normal;kind=surfaceType;
-    #ifdef USE_INSTANCING
+    #if defined(USE_INSTANCING) && defined(WALL_BLOCK)
+      localP.xz+=instanceMatrix[3].xz;
+    #elif defined(USE_INSTANCING)
       if(cameraPosition.y<6.8 && distance(instanceMatrix[3].xz,cameraPosition.xz)<3.95)
         transformed.y-=30.;
     #endif`);

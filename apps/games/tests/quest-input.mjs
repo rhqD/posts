@@ -126,9 +126,10 @@ export async function checkOrders(page,path,snap){
  await point(-23,33);await press('right','a-button');await check(/住宅已开工/);
  await snap('order-build');
  await panel(0);await panel(7);await panel(3);await check(/木墙/);
+ assert.doesNotMatch(await line(),/旋转建筑/);
  await point(-24,17);
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',1));await wait(280);
- await point(-18,17);await wait(260);await check(/松开建造 3 段/);
+ await point(-18,17);await wait(260);await check(/松开建造 5 段/);
  await snap('order-wall');
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(460);
  await check(/木墙已规划/);
@@ -139,7 +140,7 @@ export async function checkOrders(page,path,snap){
  await panel(0);await check(/训练 1 名|已加入训练/);await snap('order-hall');
  await end();
  const saved=await save();
- assert.equal(saved.sites.filter(s=>s.kind==='palisade').length,3);
+ assert.equal(saved.sites.filter(s=>s.kind==='palisade').length,5);
  assert(saved.sites.some(s=>s.kind==='house'&&!s.removed&&s.x===-23&&s.z===33));
  assert.equal(saved.units.filter(u=>u.job==='collect'&&saved.sites.some(s=>s.id===u.target&&s.kind==='tree')).length,3);
  assert(saved.sites[0].queue||saved.units.length===5);
@@ -229,7 +230,7 @@ export async function checkOrders(page,path,snap){
  await panel(0);await panel(7);await panel(3);await check(/木墙/);
  await point(-26,18.5);
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',1));await wait(260);
- await point(-16,18.5);await wait(300);await check(/松开建造 3 段.*贴合林缘/);
+ await point(-16,18.5);await wait(300);await check(/松开建造 5 段.*贴合林缘/);
  await page.evaluate(()=>device.controllers.right.updateButtonValue('trigger',0));await wait(460);
  await check(/木墙已规划/);
  await panel(0);await panel(7);await panel(7);await panel(3);await check(/城门/);
@@ -239,9 +240,9 @@ export async function checkOrders(page,path,snap){
  const restored=await save();
  const site=restored.sites.find(s=>s.gateBase);
  assert(site&&site.kind==='gate'&&site.x===-21&&site.z===33&&site.gateBase.kind==='wall');
- assert.equal(restored.stock[1],191);assert.equal(restored.stock[3],110);
+ assert.equal(restored.stock[1],195);assert.equal(restored.stock[3],110);
  assert.equal(restored.sites.find(s=>s.kind==='gate').locked,false);
- assert.deepEqual(restored.sites.filter(s=>s.kind==='palisade').map(s=>s.span),[2.5,2.5,2.5]);
+ assert.deepEqual(restored.sites.filter(s=>s.kind==='palisade').map(s=>[s.w,s.d,s.rotation]),Array(5).fill([1.5,1.5,0]));
  await page.goto(path,{timeout:20000});
  // No resources should be spent when the palette refuses an unaffordable house.
  initial.stock[1]=12;

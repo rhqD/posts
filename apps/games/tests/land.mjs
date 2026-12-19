@@ -98,6 +98,21 @@ console.log(allRoles.length,'distinct units and',total,'promotion steps gated, r
  w.site(b.id).removed=true;run(w,10);assert.equal(w.units.at(-1).job,'idle');
  }
 {
+ // Adjacent buildings have a shared drop-off tile. A stationary merchant
+ // used to generate 300 deliveries in 30 seconds from that one spot.
+ const a=world(),h=a.sites[0];
+ a.units=[];a.sites=[h];add(a,'mill',-32,25);a.paths.reset(a.sites);
+ const x=h.x,z=h.z+6;
+ assert(!a.placement('market',x,z,0).reason);
+ const market=add(a,'market',x,z);a.paths.reset(a.sites);
+ const u=a.spawn('merchant',x,z-2.5),start=a.stock[2],visits=new Set();
+ assert(a.orders([u],market,market));
+ for(let i=0;i<600;i++){a.tick(.05);visits.add(u.x+','+u.z)}
+ assert(visits.size>2);
+ assert(a.stock[2]>start&&a.stock[2]-start<=32);
+ assert.equal(a.delivered[2],a.stock[2]-start);
+}
+{
  // One villager can switch jobs without a change of unit or a new fee.
  const a=world(),u=a.units[0],hall=a.sites[0];
  for(const r of ['artisan','porter']){

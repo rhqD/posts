@@ -1,5 +1,5 @@
 import {gridWidth} from './scale';
-import {barrier,panelSize,wallAxes} from './walls';
+import {barrier,panelSize,wallAxes,fullWall} from './walls';
 import type {Point,Site} from './settlement';
 
 // Cell centres are half a world unit apart. Coordinates are signed here,
@@ -17,8 +17,8 @@ export const index=(x:number,z:number)=>address(tile(x),tile(z));
 export const gx=(k:number)=>world(k%gridWidth-half);
 export const gz=(k:number)=>world(Math.floor(k/gridWidth)-half);
 
-export type Shape=Pick<Site,'kind'|'x'|'z'|'w'|'d'|'rotation'|'span'>;
-export type Plot={left:number,right:number,top:number,bottom:number,axis?:Point,span?:number,x:number,z:number};
+export type Shape=Pick<Site,'kind'|'x'|'z'|'w'|'d'|'rotation'|'span'|'wallMask'>;
+export type Plot={left:number,right:number,top:number,bottom:number,axis?:Point,span?:number,mask?:number,x:number,z:number};
 export function oriented(w:number,d:number,rotation:number){
  if(Number.isInteger(rotation))return rotation%2?{w:d,d:w}:{w,d};
  const a=wallAxes(rotation);
@@ -29,6 +29,7 @@ export function oriented(w:number,d:number,rotation:number){
 // buildings have an odd number of cells so their centre stays on a grid point.
 export function footprint(s:Shape):Plot{
  const x=tile(s.x),z=tile(s.z);
+ if(s.wallMask!==undefined)return {left:x-1,right:x+1,top:z-1,bottom:z+1,x,z,mask:s.wallMask===fullWall?undefined:s.wallMask};
  const fixed=resourceHalf(s.kind);
  const hw=fixed??Math.ceil(s.w-.5),hd=fixed??Math.ceil(s.d-.5);
  if(barrier(s.kind)&&(s.span!==undefined||!Number.isInteger(s.rotation))){
@@ -43,25 +44,26 @@ export function footprint(s:Shape):Plot{
 }
 export function covers(b:Plot,i:number,j:number){
  if(i<b.left||i>b.right||j<b.top||j>b.bottom)return false;
+ if(b.mask!==undefined)return !!(b.mask&(1<<(i-b.left+3*(j-b.top))));
  if(!b.axis)return true;
  const a=b.axis,dx=i-b.x,dz=j-b.z;
  return Math.abs(dx*a.x+dz*a.z)<(b.span??panelSize.w)+.5-1e-7&&Math.abs(dz*a.x-dx*a.z)<panelSize.d+.5-1e-7
 }
 export function eachCell(b:Plot,visit:(i:number,j:number)=>void){
  for(let j=b.top;j<=b.bottom;j++)for(let i=b.left;i<=b.right;i++)
-   if(!b.axis||covers(b,i,j))visit(i,j)
+   if(!b.axis&&b.mask===undefined||covers(b,i,j))visit(i,j)
 }
 export function overlaps(a:Plot,b:Plot){
  const l=Math.max(a.left,b.left),r=Math.min(a.right,b.right);
  const t=Math.max(a.top,b.top),d=Math.min(a.bottom,b.bottom);
  if(l>r||t>d)return false;
- if(!a.axis&&!b.axis)return true;
+ if(!a.axis&&!b.axis&&a.mask===undefined&&b.mask===undefined)return true;
  for(let j=t;j<=d;j++)for(let i=l;i<=r;i++)if(covers(a,i,j)&&covers(b,i,j))return true;
  return false
 }
 // Hot path for dense forests. A row is contiguous for every axis-aligned plot.
 export function stampPlot(grid:Uint8Array,b:Plot){
- if(b.axis){eachCell(b,(i,j)=>{grid[address(i,j)]=1});return}
+ if(b.axis||b.mask!==undefined){eachCell(b,(i,j)=>{grid[address(i,j)]=1});return}
  for(let j=b.top;j<=b.bottom;j++){
    const first=address(b.left,j),last=first+b.right-b.left;
    for(let k=first;k<=last;k++)grid[k]=1

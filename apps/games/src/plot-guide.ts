@@ -58,7 +58,7 @@ export class PlotGuide{
      })
    };
    for(const s of sim.nearby(center,14)){
-     if(s.removed||Math.abs(s.x-center.x)>14||Math.abs(s.z-center.z)>14||duel&&!duel.visible(s))continue;
+     if(s.removed||s.deferred&&!sim.owns(s)||Math.abs(s.x-center.x)>14||Math.abs(s.z-center.z)>14||duel&&!duel.visible(s))continue;
      mark(footprint(s),occupied)
    }
    for(let n=0;n<plots.length;n++)mark(plots[n],valid[n]?good:bad);

@@ -56,7 +56,7 @@ npm run preview
 | 自由建设与人机对战 | `game.ts` → `colony.ts` 的 `frame`。每 0.05 秒推进一次 `Settlement.tick` 或 `Duel.tick`，对战由后者推进双方。`valley.ts` 的 `Valley.frame` 负责画面 | 网页和 VR 共用同一局。避免把模拟步长绑定到显示帧率，或让蓝方每步更新两次 |
 | 经济、建造、行军与战斗 | `settlement.ts` 管资源、工地、队列、`Paths` 与存档。`duel.ts` 管对手、视野与胜负。`water.ts` 管航道，`ferry.ts` 管船只表现 | 伐木场和采矿场完工后自动派工、资源耗尽、过桥、跨海与中途读档 |
 | 地块和建造预览 | `plots.ts` 统一坐标、占地、相交和寻路标记。`Settlement.placement` 与 `wallPlan` 返回的地块直接交给 `plot-guide.ts`，由 `Valley` 在鼠标或手柄落点附近绘制 | `node tests/settlement.mjs` 覆盖贴边、留一格、旋转、资源耗尽和读档。预览网格只在建造时显示，避免在整张地图逐格绘制 |
-| 墙线和城门 | `walls.ts` 管墙段几何，`wall-fit.ts` 计算拖墙与林缘、已有墙段的接缝，`wall-mark.ts` 批量绘制地面标记。`settlement.ts` 的 `wallPlan` 逐段判定，`Paths` 管树木接缝和双方通行。桌面和手柄共用 `Valley.placement`、`Settlement.gatePlot` 和 `toggleGate` | `node tests/settlement.mjs` 验证封闭院落和读档。离线构建后跑 `node tests/commands-browser.mjs` 和 `npm run test:quest -- --orders` |
+| 墙线和城门 | `wall-fit.ts` 共用吸附和连线逻辑，`settlement.ts` 的 `wallPlan` 逐格判定。`wall-mark.ts` 绘制地面标记，`wall-links.ts` 根据可见成墙和城门判断端柱及拐角，`wall-blocks.ts` 合批绘制完整墙格。立柱是同一墙格的模型变体。保留损伤和占地，桌面点选与手柄射线高度随模型更新。桌面和手柄共用 `Valley.wallPoint`、`Settlement.gatePlot` 和 `toggleGate` | `node tests/walls.mjs`、`node tests/settlement.mjs`、`npm run test:mcp`。离线构建后跑 `node tests/commands-browser.mjs` 和 `npm run test:quest -- --orders` |
 | 兵种、时代、研究 | `roster.ts`、`progression.ts`、`technology.ts`、`ratings.ts`。菜单见 `scholar.ts`、`colony.ts` 与 `table-orders.ts` | 同类研究在同一阵营共享，现有及新建建筑都要生效。改数值后运行 `npm run reference`，检查并提交生成的 `兵种与科技.md` |
 | 地图、镜头和性能 | `scale.ts` 选图，`library.ts` 展示地图，`map.ts`、`geography.ts` 管布局。`view.ts`、`navigation.ts` 管相机，`atlas.ts` 管小地图，`terrain.ts`、`forest.ts`、`crowd.ts` 管绘制 | 保留缩放、斜视与自由视角，鼠标贴边不平移。大地图测相同分辨率、画质、人数下的平均 FPS 和 P95 帧耗时，60 FPS 是优化目标 |
 | Quest 3 | `quest.ts` 创建练习场。正式对局从 `colony.ts` 进入 `table.ts`。全景战场用双眼视锥并集筛选目标，`table-frame.ts` 处理地平线与战争迷雾。小地图白框仅标示中央参考范围。`table-controller.ts` 按握柄姿态绘制手柄和按键，`table-pointer.ts` 用目标射线判定命中，再把光线从模型前端画到落点，`table-orders.ts` 下令，`table-build.ts` 处理左手建造菜单的跟踪、绘制和命中，`table-panel.ts` 和 `table-chart.ts` 绘制面板和小地图 | 练习、正式对局各进出 VR 一次，检查手柄转动与按键反馈、左手菜单间距、白框外的选择和下令、按下右摇杆收放面板、缩放、俯角及退出后继续游玩 |
@@ -100,18 +100,18 @@ npm run preview
 - `scale.ts` 的 `storageKey` 按地图和模式分开保存。默认两份为 `river-crown.town.2` 和 `river-crown.duel.1`。`highland` 沿用 `huge` 前缀。网站、预览端口、局域网和离线文件的存档彼此独立。`/quest.html` 练习不写对局存档，俯角偏好单独保存。
 - `colony.ts` 在运行时约每 15 秒保存，隐藏页面和退出 VR 时也会保存。读取失败会停用保存以保护旧档。排查时在隔离的浏览器上下文重现，保留原始数据，避免清空用户存储或点击「重新开局」。
 - 每格边长为 0.5 个世界单位。树、金矿和石矿各占 5×5 格，浆果丛占 3×3 格。保留原始坐标和树木索引，`footprint` 将资源映射到最近的格心。模型在格内的偏移和缩放不改变占地。地块可部分重合，耗尽时需保留相邻资源仍占用的格子。
-- 新建筑与拖墙起止点吸附到格心。标准直墙和城门占 7×3 格，相邻段共享端柱。斜墙保留连续的朝向和段距，用 `covers` 计算占地。新建、读档和双方通行都使用同一套地块。农田、未动工的墙和友方开放的门预留建造位置，同时允许相应单位通行。
+- 新木墙和石墙以 1.5 世界单位为边长，单击和拖墙共用方格，旋转恒为 0。`wallStroke` 沿长轴逐格插值，正反拖经过相同的格子。只有城门和攻城塔需要 `wallDirection` 判断墙线方向。农田、未动工的墙和友方开放的门预留建造位置，同时允许相应单位通行。
 - 海岛从两座主岛和三座中立岛分别标记陆地连通区域。`geography.ts` 的海滩坐标用于道路、资源留白与电脑集结，必须保留以兼容 `tide-isles-1` 存档。不要给陆地网格开水上通道。`island-ai.ts` 通过常规船坞、运输船和乘客指令跨海。旧档里的 `voyage` 仅用于把公共渡船乘客放回出发岸。修改后跑 `tests/maps.mjs`、`tests/harbor.mjs`、`tests/match.mjs` 和 `tests/maps-browser.mjs`。
 - 电脑选址走 `Settlement.vacant`，在检查视野后优先排除重叠地块，减少逐格地形采样。网页、VR 和 MCP 仍走 `placement`，保留原提示顺序。`tests/settlement.mjs` 比较两条路径，电脑额外要求没有单位占位。
 - `src/reachability.ts` 只缓存已经证明互不连通的区域，按通行网格和 `Paths.rev` 隔离。改造墙、门或资源时须同步刷新通行网格。单机电脑用 `command` 保留主城目标，`breach` 临时记录要攻破的墙段。海岛登陆和陆路进攻共用这条规则，联机电脑的侦察坐标不能转为隐藏建筑 ID。运行 `node tests/breach.mjs` 覆盖封城、友军城门、破墙和途中读档。
 - `Paths.reset` 计算不含建筑的自然通路，资源耗尽时从空出的地块向外扩展。`Paths.buildings` 在此基础上叠加双方城防。保留 `tests/settlement.mjs` 的默认地图绕林、林缘伐木与斜角测试，`tests/commands-browser.mjs` 会从小地图实际派一名村民绕过主城西侧树林。
-- 从树林拖到另一片树林时，`fitWoodlines` 沿拖动方向投影树格和已有己方墙段，合并相接的占地，只在空隙里生成新段。林缘墙段的 `span` 是沿墙方向的世界长度，`w` 和 `d` 为旋转后的包围尺寸。旧墙缺少 `span` 时按标准长度处理。预览、施工、模型、城门施工、通行和存档都要保留实际段长。单击放置仍用标准段。回归时从树内拖到树内，用双方寻路验证封闭，检查反向重拖、欠费、取消和砍树后开路。
+- `wallPost` 仅扣除可见障碍已占的寻路格。`wallMask` 按 z 再按 x 递增以低位起存 3×3 格，511 为完整墙格，0 跳过。预览、施工、通行、城门替换和检查点保留同一占地。砍树或拆房后需要手动补缺。没有 `wallMask` 的旧墙沿用 `span`、原朝向、旧工期和旧退款额。回归时验证林缘、拐角、正反重拖、欠费、封闭、拆除和补墙。
 - 建筑和农田的预览只检查敌方占位。确认建造时，`Settlement.departures` 在写入建筑网格前规划让行，使用 `Match.friendly` 区分已生效的盟约和待确认的邀请。临时路线 `exitRoute` 先于原任务执行，保留在存档中。城墙和门沿用原有规则。
 - `Settlement.finishWork` 以村民为圆心，在 25 个世界单位内找建造或维修目标。普通采集接替以资源为圆心，半径 18。农田 `progress===1 && amount===0` 表示空田。`autoReseed` 是玩家偏好，`reseeding` 是已付费的单块补种工地。保留多人同时收尾、取消退款、收粮途中读档和旧档耗尽测试。
 - `wildlife.ts` 管理中立野狼，不占玩家席位，使用 9000000 起的独立 ID 和中立通行层。`Duel` 和 `Match` 按固定顺序处理追击、反击与伤害。`wolf-model.ts` 只做实例化渲染。回归运行 `node tests/fields-wolves.mjs`、构建离线版后执行 `node tests/fields-browser.mjs`，同时检查 MCP 视野和房间校验。
 - 训练卡与图鉴的 Shift 点击共用 `recruit`。联机用一条 `recruit` 指令的 `append` 标识批量，按执行时的空位、人口和库存逐个扣费。科技卡片效果来自 `technology.ts`、`progression.ts` 和 `roster.ts`。回归见 `tests/settlement.mjs`、`tests/match.mjs`、`tests/commands-browser.mjs`、`tests/research-browser.mjs`。
 - 木墙和石墙的 `progress === 0` 表示已扣费的规划，预留建筑位置，允许单位通过。第一步施工才更新寻路。
-- 城门是独立建筑。村民只能在己方已完工、未在研究的木墙或石墙上建门。预览和施工沿用墙段的中心、朝向和占地。到达工地的路线验证成功后，城门工地以新 ID 接替原墙。`gateBase` 保存原墙 ID、种类和耐久上限，原墙记录随存档保留。即使进度为零，工地也要挡路。撤销时恢复原墙、保留损伤并退回建门材料。完工后按比例结转损伤，清除 `gateBase` 并更新寻路。城门缺失 `locked` 时默认仅允许友方通过。
+- 城门是独立建筑。村民只能在己方已完工、未在研究的木墙或石墙上建门。预览和施工沿用墙格中心和占地，朝向由相邻墙格决定。到达工地的路线验证成功后，城门工地以新 ID 接替原墙。`gateBase` 保存原墙 ID、种类和耐久上限，原墙记录随存档保留。即使进度为零，工地也要挡路。撤销时恢复原墙、保留损伤并退回建门材料。完工后按比例结转损伤，清除 `gateBase` 并更新寻路。城门缺失 `locked` 时默认仅允许友方通过。
 - 兼容旧存档中已付费的独立城门规划和 `upgrade.toGate` 改建任务。读档时保留进度，改建任务不参与全城研究去重。
 - `Settlement.save` 写入 `format: 2` 和地图标识 `worldId` 对应的 `world` 字段，红方由 `Duel.snapshot` 一起保存。大地图依赖固定的树木顺序，黑森林和海岛还依赖资源点顺序。改生成算法、ID、队列或存档字段前，先用旧档做恢复测试，必要时写迁移并验证采集量、部队与双方进度。
 - 城镇中心只训练村民（`worker`）。旧存档的专职单位、队列和研究在 `Settlement.restoreVillagers` 中分阵营迁移。保留 `tests/land.mjs` 的跨版本读档、退款和重复保存测试。
@@ -141,6 +141,6 @@ npm run test:quest
 
 ### 人机公平性回归
 
-- 运行 `node tests/fairness.mjs`、`node tests/tactics.mjs` 和 `npm run test:mcp`。房间电脑用本队视野和 `scouted` 记忆。不要用观众的渲染遮罩驱动模拟。整块建造占地按半格占用与整数雾格检查，选址建议只读。
+- 运行 `node tests/fairness.mjs`、`node tests/tactics.mjs` 和 `npm run test:mcp`。房间电脑用本席视野和 `scouted` 记忆。`Match.fog` 按席位编号独立存档，只合并己方、队友和直接盟友的视野来源。灰雾工地 `deferred` 在村民到场核验前不提供视野、占地或触发让行，失败须退款。不要用观众的渲染遮罩驱动模拟。整块建造占地按半格占用与整数雾格检查，选址建议只读。
 - `Duel.beginCombat/resolveCombat` 在同一战斗步收集各方攻击再结算。先结算治疗，已触发的自爆记为己方损失，攻击仍生效。集火按最高单次有效伤害归属，等额按目标 ID 和战斗步轮换。确认战果与真实总数分开存档和传递检查点，旧存档缺失的确认数从零开始。参战端用 `events.battle()`，赛后用真实总数。
 - 桌面、XR 和 MCP 共用训练逻辑。`recruit` 的 `append:true` 保留原 Shift 五连训编码，`n` 表示额外数量。规则版本随模拟代码变化，发布时需同步更新网页、联机服务和签名 MCP 包。

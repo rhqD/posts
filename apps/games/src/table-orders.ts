@@ -6,7 +6,7 @@ import {snap} from './plots';
 import {shieldHint,slopeHint} from './civilizations';
 import {catalogue,resources,roster,names,isSource,canGather,label,dist,slots} from './settlement';
 import type {Kind,Site,Source,Person,Point,Settlement,Mode} from './settlement';
-import {canRide,seatsIn,vehicle,available,builder,civilian,vessel,primary,nextTier,roleTitle,roles,effect} from './roster';
+import {type Role,canRide,seatsIn,vehicle,available,builder,civilian,vessel,primary,nextTier,roleTitle,roles,effect} from './roster';
 import {canEngage,health,shieldLine,downhill,altitude} from './duel';
 import {emblem} from './tech-art';
 import {baseline,researchHome,ages,discovery,upgradePlan,benefit,unlocks} from './progression';
@@ -138,13 +138,15 @@ export class TableOrders {
    this.w.hover=this.project?undefined:target?.entity;
    if(!this.project||!target){this.w.ghost.visible=false;return}
    if(start&&isWall(this.project)){
-     const plan=this.sim.wallPlan(this.project,snap(start),snap(target.point),this.rotation,this.visibleSite);
+     const plan=this.sim.wallPlan(this.project,snap(start),snap(target.point),0,this.visibleSite);
      this.w.previewWall(plan);
-     this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':plan.fitted?' · 贴合林缘':''):plan.reason;
+     this.lineHint=plan.sites.length?'松开建造 '+plan.sites.length+' 段 · '+cost(plan.cost)+(plan.reason?' · 跳过 '+(plan.points.length-plan.sites.length)+' 段':plan.woods?' · 贴合林缘':plan.fitted?' · 自动接合':''):plan.reason;
      return
    }
    const plan=this.w.placement(this.project,target.point,this.rotation,target.entity,this.movingCamp);
    const suggested=this.w.preview(this.project,plan,this.movingCamp)
+   if(isWall(this.project)&&plan.wallMask===0&&plan.reason==='与建筑或资源重叠')this.lineHint='从这里拖动接墙';
+   if(!plan.reason&&plan.deferred)this.lineHint='到场核验，无法建造时退款';
    this.problem=plan.reason+(suggested?' · 青色虚线处可建':'')
  }
  direct({point:p,entity:e}:Target,start?:Point,append=false){
@@ -155,14 +157,14 @@ export class TableOrders {
    if(this.project){
      if(start&&isWall(this.project)){
        const k=this.project;
-       const built=controls(sim).buildWall(k,snap(start),snap(p),this.rotation,this.party,append,this.visibleSite);
-       if(built){this.reset();this.note(typeof built==='boolean'?'已下达建墙指令':catalogue[k].title+'已规划 · '+built.length+' 段')}
+       const built=controls(sim).buildWall(k,snap(start),snap(p),0,this.party,append,this.visibleSite);
+       if(built){if(!append)this.reset();this.note(typeof built==='boolean'?'已下达建墙指令':catalogue[k].title+'已规划 · '+built.length+' 段')}
        return
      }
-     const k=this.project,{x,z,rotation,reason}=this.w.placement(k,p,this.rotation,e,this.movingCamp);
+     const k=this.project,{x,z,rotation,reason,deferred}=this.w.placement(k,p,this.rotation,e,this.movingCamp);
      if(reason){this.note(reason);return}
      const placed=this.movingCamp?controls(sim).relocate(this.movingCamp,x,z,rotation):controls(sim).build(k,x,z,rotation,this.party,append);
-     if(placed){this.reset();this.note(catalogue[k].title+(isWall(k)?'已规划':'已开工'))}
+     if(placed){if(!append||!isWall(k))this.reset();this.note(catalogue[k].title+(deferred||isWall(k)?'已规划':'已开工'))}
      return
    }
    if(focus?.building&&!focus.removed&&focus.progress===1&&!focus.enemy&&roster(focus.kind)){
@@ -261,7 +263,7 @@ export class TableOrders {
    if(this.paused?.())return '已暂停 · 点击面板上的继续';
    if(performance.now()<this.until)return this.feedback;
    if(this.lineHint)return this.lineHint;
-   if(isWall(this.project))return catalogue[this.project].title+' · 按住右扳机拖动建墙，按 A 建一段';
+   if(isWall(this.project))return catalogue[this.project].title+' · 右扳机拖墙，自动接合，按 A 补一格';
    if(this.movingCamp)return this.problem||'按 A 迁营，旧营拆除 · 撤销只退迁营费';
    if(this.project==='gate')return '城门 · '+(target?(this.problem||'按 A 在墙上建造'):'指向己方已建成的城墙');
    if(this.project)return catalogue[this.project].title+' · '+(target?(this.problem||'按 A 确认建造'):'指向建造位置');
@@ -292,7 +294,7 @@ export class TableOrders {
    if(this.ended){add('返回网页',this.leave);return choices}
    if(this.paused?.()){add('继续',this.pause!);add('退出 VR',this.leave);return choices}
    if(this.aiming){
-     if(this.project&&this.project!=='gate')add('旋转建筑',()=>{this.rotation=(this.rotation+1)%4});
+     if(this.project&&this.project!=='gate'&&!isWall(this.project))add('旋转建筑',()=>{this.rotation=(this.rotation+1)%4});
      add('取消',back);return choices
    }
    if(this.comms&&(this.section==='talk'||this.section==='pacts')){

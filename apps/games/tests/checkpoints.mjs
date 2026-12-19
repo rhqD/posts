@@ -42,6 +42,8 @@ for(const map of ['grand','forest','highland','islands']){
    s.setStance(s.active,'passive')
    crew.stance='passive'
    const wall=m.players[1].add('wall',h.x,h.z+7.5,3,1,true)
+   m.apply(0,{op:'wall',key:'palisade',ids:[s.units[2].id],p:{x:h.x+6,z:h.z-7},q:{x:h.x+10,z:h.z-7}})
+   assert(s.structures.some(b=>b.kind==='palisade'&&b.wallMask&&b.w===b.d&&!b.rotation))
    s.paths.buildings(s.structures)
    tower.command=wall.id
    if(map==='grand'){
@@ -57,6 +59,12 @@ for(const map of ['grand','forest','highland','islands']){
    const enemy=m.players[1].capital
    m.players[2].scouted=[{seat:1,x:enemy.x,z:enemy.z}]
  }
+ // The same fields may have been populated in different orders after a JSON restore.
+ const unit=b.match.players[0].units[0],x=unit.x
+ delete unit.x
+ unit.x=x+1
+ assert.notEqual(a.match.checksum(),b.match.checksum())
+ unit.x=x
  assert.equal(a.match.checksum(),b.match.checksum())
  const packet=await snapshot(a,room)
  assert.equal(packet.proof,await snapshot(b,room,false),'proof depends on local seat')
@@ -112,6 +120,8 @@ for(const map of ['grand','forest','highland','islands']){
  mine.amount=0;mine.removed=true
  s.setRetreat([scout],true)
  run(m,590)
+ m.apply(0,{op:'alliance',target:1,key:'offer'})
+ m.apply(1,{op:'alliance',target:0,key:'accept'})
  const packet=await snapshot(a,room)
  const b=await resumeGame(room,2,false,ruleset,packet,300)
  const r=await resumeGame(room,1,false,ruleset,packet,300)
@@ -122,7 +132,13 @@ for(const map of ['grand','forest','highland','islands']){
  assert(b.match.players[0].units[3].retreat)
  assert.deepEqual(read(r),[])
  assert.deepEqual(read(v),[])
- for(const g of [a,b,r,v])run(g.match,600)
+ for(const g of [a,b,r,v]){
+   const match=g.match,[ally,opponent,mate]=match.players
+   assert(match.sees(ally,opponent.capital)&&!match.sees(mate,opponent.capital))
+   match.apply(1,{op:'alliance',target:0,key:'break'})
+   assert(!match.sees(ally,opponent.capital)&&ally.explored(opponent.capital))
+   run(match,600)
+ }
  for(const g of [b,r,v])assert.equal(g.match.checksum(),a.match.checksum())
  console.log('Restored last sighting for teammate, unrelated opponent and spectator independently')
 }

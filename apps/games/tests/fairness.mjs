@@ -58,7 +58,7 @@ for (let map of ['grand','forest','islands']){
    assert(!visible&&!before)
    assert.deepEqual(current,p)
    assert(!current.valid&&current.reason.includes('视野'))
-   const mask=m.checkpointState().fog.get(a.team).map
+   const mask=m.checkpointState().fog.get(a.owner).map
    const original=mask.slice()
    mask.fill(2)
    if(!g.preview(query).valid){mask.set(original);continue}
@@ -127,3 +127,60 @@ assert.equal(g.changes({cursor:0,events:['killed']}).events.length,1)
  assert.equal(b.scouted[0].x,h.x)
 }
 console.log('Fairness checks passed')
+
+// A direct observation is required before a reservation can displace units,
+// grant vision or reveal a new obstruction. All clients use the same order.
+for(const [kind,blocked] of [['house',false],['house',true],['field',false],['palisade',false]]){
+ const {g,m,a,b,step}=probe(),h=a.capital,u=a.units[0]
+ const wall=kind==='palisade'
+ const p={kind,x:h.x+26,z:h.z+2,...(wall?{x2:h.x+29,z2:h.z+2}:{})}
+ if(!wall)assert.throws(()=>g.preview(p),/视野/)
+ const scout=a.spawn('scout',p.x,p.z-2)
+ step(5)
+ assert(g.preview(p).valid&&!g.preview(p).deferred)
+ scout.x=h.x;scout.z=h.z
+ step(5)
+ const before=g.preview(p),wood=a.stock[1]
+ assert(before.valid&&before.deferred)
+ if(blocked){
+   b.add('house',p.x,p.z,4,4,true)
+   a.paths.buildings(a.structures)
+   assert.deepEqual(g.preview(p),before)
+ }
+ const order=g.order({action:wall?'wall':'build',...p,unitIds:[u.id]})
+ m.apply(0,order)
+ const plan=a.site(u.target)
+ assert(plan.deferred)
+ assert.equal(a.stock[1],wood-before.cost[1])
+ step(10)
+ assert(!m.sees(a,plan)&&!plan.removed&&!plan.progress)
+ step(510)
+ assert.equal(plan.removed,blocked)
+ assert.equal(a.stock[1],blocked?wood:wood-before.cost[1])
+ if(!blocked){
+   assert.equal(plan.progress,1)
+   assert(!plan.deferred)
+   if(wall)assert.equal(a.buildings.filter(s=>s.kind===kind&&s.progress===1).length,3)
+ }else{
+   a.cancel(plan)
+   assert.equal(a.stock[1],wood)
+ }
+}
+console.log('Unexplored sites blocked, fog reservations private, refunds once, fields and walls built after arrival')
+{
+ const {a}=probe()
+ const e=a.events,soldier=a.units[3]
+ e.hit(soldier,1,false)
+ assert(e.attackWarning(1))
+ assert(!e.attackWarning(1.1))
+ e.hit(soldier,3,false)
+ assert(!e.attackWarning(3))
+ e.hit(a.capital,3.1,false)
+ assert(e.attackWarning(3.1))
+ e.hit(a.capital,5,false)
+ assert(!e.attackWarning(5))
+ e.hit(a.capital,12,false)
+ assert(e.attackWarning(12))
+ e.hit(a.capital,22,false)
+ assert(!e.attackWarning(40))
+}

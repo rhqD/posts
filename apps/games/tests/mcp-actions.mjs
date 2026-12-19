@@ -167,17 +167,26 @@ test('resources, farms, repairing, queued construction and garrison',()=>{
   assert.equal(a.target,field.id)
 })
 
-test('multi-segment wall with holes, gate construction and lock',()=>{
+test('wall fitted to the hall, skipped sections, gate construction and lock',()=>{
   const {g,s,h,tick,run}=game()
   s.age=h.level=2
   const unitIds=s.units.slice(0,3).map(u=>u.id)
   const line={kind:'palisade',x:h.x-14,z:0,x2:h.x+14,z2:0}
   const before=g.match.checksum(),p=g.preview(line)
-  assert(p.count>0&&p.skipped>0)
+  assert(p.count>0&&p.fitted&&p.skipped===0)
+  assert(p.width===p.depth&&p.segments.every(b=>b.wallMask&&Math.abs(b.x-h.x)>h.w/2-.75))
+  assert.deepEqual(p,g.preview({...line,rotation:3}))
   assert.equal(g.match.checksum(),before)
+  const stock=s.stock[1];s.stock[1]=4
+  const partial=g.preview(line)
+  assert.equal(partial.count,1)
+  assert.equal(partial.skipped,p.count-1)
+  assert.match(partial.segments[1].reason,/木材不足/)
+  s.stock[1]=stock
   const wall=run('wall',{...line,unitIds})
   assert.equal(wall.created.length,p.count)
   assert.equal(-wall.stockDelta.wood,p.cost[1])
+  assert.equal(g.preview({...line,x:line.x2,x2:line.x}).count,0)
   for(const targetId of wall.created)run('cancel',{targetId})
   const plot={kind:'palisade',x:h.x,z:-6}
   const segment=run('build',{...plot,unitIds})
@@ -192,6 +201,26 @@ test('multi-segment wall with holes, gate construction and lock',()=>{
   assert.equal(s.site(door).progress,1)
   assert(run('toggle_gate',{targetId:door}).building.locked)
   assert(!run('toggle_gate',{targetId:door}).building.locked)
+})
+
+test('MCP taps and turns use the same automatic heading and queued sections as the web client',()=>{
+  const {g,s,h,run}=game()
+  const unitIds=[s.units[0].id]
+  const start={kind:'palisade',x:h.x-6,z:h.z-6}
+  const post=run('wall',{...start,rotation:3,unitIds}).created[0]
+  assert.equal(s.site(post).wallMask,511)
+  assert.equal(s.site(post).w,s.site(post).d)
+  const line={...start,x2:h.x+6,z2:start.z}
+  const first=run('wall',{...line,append:true,unitIds})
+  const turn={...start,x:line.x2,x2:line.x2,z2:h.z+4}
+  const plan=g.preview(turn)
+  assert(plan.fitted&&plan.count&&plan.rotation===0)
+  const second=run('wall',{...turn,unitIds,append:true})
+  assert.deepEqual(second.created.map(id=>s.site(id).wallMask),plan.segments.map(p=>p.wallMask))
+  assert.equal(s.units[0].target,post)
+  assert.deepEqual(s.units[0].orders.map(o=>o.site),[...first.created,...second.created])
+  assert.equal(g.preview(turn).count,0)
+  assert.throws(()=>run('wall',{kind:'house',x:h.x,z:h.z+9,unitIds}))
 })
 
 test('research uses its actual lab and production tickets survive slot changes',()=>{
